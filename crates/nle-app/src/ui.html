@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>resolve-rs — Clean-Room Studio NLE</title>
+<style>
+  :root {
+    --bg: #121316;
+    --panel: #1a1c20;
+    --panel-alt: #202328;
+    --border: #2c3037;
+    --text: #e6e8ec;
+    --muted: #8b929e;
+    --accent: #e5484d;
+    --blue: #38bdf8;
+    --amber: #f59e0b;
+    --green: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-size: 12px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+  }
+  .topbar {
+    height: 36px;
+    background: #16181c;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 12px;
+  }
+  .brand { font-weight: 700; letter-spacing: 0.4px; color: #f3f4f6; }
+  .pill {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .pill.active { border-color: var(--blue); color: var(--blue); }
+  .btn {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 3px 9px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .btn:hover { background: #2b2f36; }
+  .main {
+    flex: 1;
+    display: grid;
+    grid-template-rows: 1fr 220px;
+    min-height: 0;
+  }
+  .main.full-page { grid-template-rows: 1fr; }
+  .upper {
+    display: grid;
+    grid-template-columns: 240px 1fr 250px;
+    border-bottom: 1px solid var(--border);
+    min-height: 0;
+  }
+  .pane {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+  }
+  .pane:last-child { border-right: none; }
+  .pane-hdr {
+    padding: 7px 10px;
+    background: #16181c;
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    color: #c8cdd6;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .media-item {
+    padding: 7px 10px;
+    border-bottom: 1px solid #23262c;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .media-item .sub { color: var(--muted); font-size: 10px; }
+  .viewers {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 8px;
+    background: #101114;
+    height: 100%;
+  }
+  .viewer {
+    background: #0a0b0d;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .viewer.focused { border-color: var(--blue); }
+  .viewer-screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at center, #1d222c 0%, #090a0c 72%);
+    color: #9ca3af;
+    gap: 6px;
+  }
+  .tc {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 18px;
+    font-weight: 600;
+    color: #f9fafb;
+    letter-spacing: 1px;
+  }
+  .transport {
+    height: 30px;
+    background: #16181c;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .timeline {
+    background: #15171b;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .tl-toolbar {
+    height: 30px;
+    padding: 0 10px;
+    background: #191b20;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tl-body {
+    flex: 1;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow-x: auto;
+  }
+  .ruler {
+    height: 22px;
+    background: #121316;
+    border-bottom: 1px solid var(--border);
+    margin-left: 56px;
+    position: relative;
+    cursor: pointer;
+  }
+  .track-row {
+    height: 44px;
+    display: flex;
+    border-bottom: 1px solid #242830;
+    position: relative;
+  }
+  .track-hdr {
+    width: 56px;
+    flex-shrink: 0;
+    background: #1b1d22;
+    border-right: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    color: #cbd5e1;
+  }
+  .track-lane {
+    flex: 1;
+    position: relative;
+    background: #14161a;
+    cursor: pointer;
+  }
+  .clip {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    border-radius: 3px;
+    padding: 4px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #f8fafc;
+    border: 1px solid rgba(255,255,255,0.18);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .clip.selected { outline: 2px solid var(--blue); z-index: 3; }
+  .wave {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 16px;
+    opacity: 0.7;
+  }
+  .wave span { flex: 1; background: #a7f3d0; border-radius: 1px 1px 0 0; }
+  .playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 10;
+  }
+  .marker-dot {
+    position: absolute;
+    top: 3px;
+    width: 8px;
+    height: 8px;
+    background: var(--amber);
+    transform: rotate(45deg);
+    margin-left: -4px;
+    z-index: 8;
+  }
+  .io-range {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(56, 189, 248, 0.14);
+    border-left: 2px solid var(--blue);
+    border-right: 2px solid var(--blue);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .pagebar {
+    height: 38px;
+    background: #141518;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .page-tab {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 5px 14px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .page-tab:hover { color: var(--text); background: #1e2126; }
+  .page-tab.active {
+    color: #ffffff;
+    background: #252930;
+    border-color: var(--accent);
+  }
+  .inspector-row {
+    padding: 8px 10px;
+    border-bottom: 1px solid #23262c;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .inspector-row label { color: var(--muted); font-size: 10px; display: flex; justify-content: space-between; }
+  input[type="range"] { width: 100%; accent-color: var(--blue); }
+  .status { color: var(--green); font-size: 11px; }
+  .modal-bg {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.68);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 99;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 520px;
+    max-height: 80vh;
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px;
+  }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #252930; }
+  th { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+  kbd {
+    background: #2a2f38;
+    border: 1px solid #3c4350;
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="brand">resolve-rs</span>
+      <span class="pill" id="projName">CleanRoom_Studio_Demo</span>
+      <span class="pill active" id="toolBadge">Tool: Select</span>
+      <span class="pill" id="shuttleBadge">Stopped</span>
+    </div>
+    <div class="status" id="statusBar">Ready</div>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span class="pill" id="historyBadge">Undo: 0 | Redo: 0</span>
+      <button class="btn" onclick="exportProject()">Save JSON</button>
+      <button class="btn" onclick="toggleHelp()">Shortcuts (?)</button>
+    </div>
+  </div>
+
+  <div class="main" id="mainGrid">
+    <div class="upper" id="upperArea"></div>
+    <div class="timeline" id="timelineArea"></div>
+  </div>
+
+  <div class="pagebar" id="pagebar"></div>
+
+  <div class="modal-bg" id="helpModal" onclick="if(event.target===this)toggleHelp()">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Keyboard Shortcuts (Rust Single Source of Truth)</strong>
+        <button class="btn" onclick="toggleHelp()">Close</button>
+      </div>
+      <table id="shortcutTable"></table>
+    </div>
+  </div>
+
+<script>
+const PAGES = [
+  { id: 'media', label: 'Media', hint: 'Shift+2' },
+  { id: 'cut', label: 'Cut', hint: 'Shift+3' },
+  { id: 'edit', label: 'Edit', hint: 'Shift+4' },
+  { id: 'fusion', label: 'Fusion', hint: 'Shift+5' },
+  { id: 'color', label: 'Color', hint: 'Shift+6' },
+  { id: 'fairlight', label: 'Fairlight', hint: 'Shift+7' },
+  { id: 'deliver', label: 'Deliver', hint: 'Shift+8' },
+];
+
+let STATE = null;
+
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  STATE = await res.json();
+  render();
+}
+
+async function sendKey(payload) {
+  await postJson('/api/key', payload);
+}
+
+async function loadInitial() {
+  const [st, sc] = await Promise.all([
+    fetch('/api/state').then(r => r.json()),
+    fetch('/api/shortcuts').then(r => r.json()),
+  ]);
+  STATE = st;
+  const tbl = document.getElementById('shortcutTable');
+  tbl.innerHTML = '<tr><th>Key</th><th>Action</th><th>Group</th></tr>' +
+    sc.map(s => `<tr><td><kbd>${s.binding}</kbd></td><td>${s.action}</td><td style="color:#8b929e">${s.category}</td></tr>`).join('');
+  render();
+}
+
+function toggleHelp() {
+  document.getElementById('helpModal').classList.toggle('open');
+}
+
+function findSelectedClip() {
+  if (!STATE || STATE.selected_clip_id == null) return null;
+  for (const t of STATE.project.timeline.tracks) {
+    for (const c of t.clips) {
+      if (c.id === STATE.selected_clip_id) return c;
+    }
+  }
+  return null;
+}
+
+function totalFrames() {
+  let max = 1;
+  for (const t of STATE.project.timeline.tracks) {
+    for (const c of t.clips) {
+      if (c.start_frame + c.duration_frames > max) max = c.start_frame + c.duration_frames;
+    }
+  }
+  return max;
+}
+
+function renderUpper() {
+  const page = STATE.active_page;
+  const upper = document.getElementById('upperArea');
+  const tl = STATE.project.timeline;
+  const sel = findSelectedClip();
+
+  if (page === 'media') {
+    upper.innerHTML = `
+      <div class="pane"><div class="pane-hdr">Master Bin</div>${STATE.project.media_pool.map(a => `<div class="media-item"><span>${a.name}</span><span class="sub">${a.resolution} · ${a.codec}</span></div>`).join('')}</div>
+      <div class="pane"><div class="pane-hdr">Media Storage Preview</div><div style="padding:18px;color:#9ca3af">Select any asset from the clean-room media pool. All ingest runs read-only.</div></div>
+      <div class="pane"><div class="pane-hdr">Metadata</div><div class="inspector-row"><label>Assets</label><div>${STATE.project.media_pool.length}</div></div><div class="inspector-row"><label>FPS</label><div>${tl.fps}</div></div></div>`;
+    return;
+  }
+
+  if (page === 'color') {
+    const g = sel ? sel.grade : { lift: 0, gamma: 0, gain: 1, offset: 0, contrast: 1, saturation: 1 };
+    const filter = `brightness(${(g.gain + g.gamma * 0.4 + g.offset * 0.2).toFixed(2)}) contrast(${g.contrast.toFixed(2)}) saturate(${g.saturation.toFixed(2)})`;
+    upper.innerHTML = `
+      <div class="pane"><div class="pane-hdr">Gallery</div><div style="padding:10px;color:#9ca3af">Still 01 — Baseline Rec.709<br><br>Clean-room grading pipeline</div></div>
+      <div class="pane"><div class="pane-hdr">Color Viewer</div><div class="viewer-screen" style="filter:${filter};margin:8px;border-radius:4px;border:1px solid #2c3037"><div class="tc">${STATE.timecode}</div><div>${sel ? sel.name : 'No Clip Selected'}</div></div></div>
+      <div class="pane"><div class="pane-hdr">Primary Wheels (${sel ? sel.name : 'None'})</div>
+        ${['lift','gamma','gain','offset','contrast','saturation'].map(k => `
+          <div class="inspector-row">
+            <label><span>${k.toUpperCase()}</span><span>${g[k].toFixed(2)}</span></label>
+            <input type="range" min="${k==='gain'||k==='contrast'||k==='saturation'?0: -1}" max="${k==='gain'||k==='contrast'||k==='saturation'?2: 1}" step="0.05" value="${g[k]}" onchange="updateGrade('${k}', parseFloat(this.value))">
+          </div>`).join('')}
+      </div>`;
+    return;
+  }
+
+  if (page === 'fusion') {
+    upper.innerHTML = `
+      <div class="pane"><div class="pane-hdr">Tool Library</div><div class="media-item"><span>Merge</span><span class="sub">Compositing</span></div><div class="media-item"><span>Transform</span><span class="sub">2D Spatial</span></div><div class="media-item"><span>ColorCorrector</span><span class="sub">Primary</span></div></div>
+      <div class="pane"><div class="pane-hdr">Node Graph (Preview)</div><div class="viewer-screen"><div>[MediaIn1] ──▶ [Transform1] ──▶ [Merge1] ──▶ [MediaOut1]</div><div style="font-size:11px;color:#64748b">Bounded rayon tile scheduler ready</div></div></div>
+      <div class="pane"><div class="pane-hdr">Node Inspector</div><div class="inspector-row"><label>Thread Pool</label><div>Active (panic-contained)</div></div></div>`;
+    return;
+  }
+
+  if (page === 'fairlight') {
+    upper.innerHTML = `
+      <div class="pane"><div class="pane-hdr">Audio Track Index</div>${tl.tracks.filter(t => t.kind==='audio').map(t => `<div class="media-item"><span>${t.name}</span><span class="sub">${t.clips.length} clip(s)</span></div>`).join('')}</div>
+      <div class="pane"><div class="pane-hdr">Meters & Waveform Bus</div><div class="viewer-screen"><div class="wave" style="width:80%;height:80px">${STATE.waveform_samples.map(v => `<span style="height:${Math.round(v*100)}%"></span>`).join('')}</div><div style="font-size:11px;color:#9ca3af">Stereo Bus · 48kHz / 24-bit</div></div></div>
+      <div class="pane"><div class="pane-hdr">Dynamics</div><div class="inspector-row"><label>Limiter</label><div>-1.0 dBFS (Standby)</div></div></div>`;
+    return;
+  }
+
+  if (page === 'deliver') {
+    upper.innerHTML = `
+      <div class="pane"><div class="pane-hdr">Render Settings</div><div class="inspector-row"><label>Format</label><div>MP4 / H.265 (Stub)</div></div><div class="inspector-row"><label>Resolution</label><div>3840x2160 · ${tl.fps} fps</div></div><div class="inspector-row"><label>Range</label><div>In: ${tl.mark_in ?? 'Start'} / Out: ${tl.mark_out ?? 'End'}</div></div></div>
+      <div class="pane"><div class="pane-hdr">Deliver Preview</div><div class="viewer-screen"><div class="tc">${STATE.total_timecode}</div><div>FFI encoder boundary isolated in nle-core::ffi</div></div></div>
+      <div class="pane"><div class="pane-hdr">Render Queue</div><div class="media-item"><span>Job 1 — ${tl.name}</span><span class="sub">Ready (Clean-Room Stub)</span></div></div>`;
+    return;
+  }
+
+  // Edit / Cut default studio layout
+  upper.innerHTML = `
+    <div class="pane">
+      <div class="pane-hdr"><span>Media Pool</span><span>${STATE.project.media_pool.length}</span></div>
+      ${STATE.project.media_pool.map(a => `<div class="media-item"><div style="display:flex;justify-content:space-between;align-items:center;gap:4px"><span>${a.name}</span><button class="btn" style="padding:1px 5px;font-size:10px" onclick="appendAsset(${a.id},${a.name.endsWith('.wav')?3:1})">+ Add</button></div><span class="sub">${a.resolution} · ${a.duration_frames}f</span></div>`).join('')}
+    </div>
+    <div class="viewers">
+      <div class="viewer ${STATE.viewer_focus==='source'?'focused':''}">
+        <div class="pane-hdr"><span>Source Viewer</span><span>Q</span></div>
+        <div class="viewer-screen"><div>${sel ? sel.name : 'No Clip'}</div><div style="font-size:10px;color:#64748b">Source In: ${sel ? sel.source_in_frame : 0}f</div></div>
+      </div>
+      <div class="viewer ${STATE.viewer_focus==='timeline'?'focused':''}">
+        <div class="pane-hdr"><span>Timeline Viewer</span><span>${tl.name}</span></div>
+        <div class="viewer-screen"><div class="tc">${STATE.timecode}</div><div style="font-size:10px;color:#64748b">Frame ${tl.playhead_frame} / ${totalFrames()}</div></div>
+        <div class="transport">
+          <button class="btn" onclick="sendKey({key:'j'})">J</button>
+          <button class="btn" onclick="sendKey({key:'k'})">K</button>
+          <button class="btn" onclick="sendKey({key:' '})">${STATE.playing?'Pause':'Play'}</button>
+          <button class="btn" onclick="sendKey({key:'l'})">L</button>
+          <button class="btn" onclick="sendKey({key:'b',ctrl:true})">Split</button>
+        </div>
+      </div>
+    </div>
+    <div class="pane">
+      <div class="pane-hdr">Inspector</div>
+      ${sel ? `
+        <div class="inspector-row"><label>Clip</label><div>${sel.name} (#${sel.id})</div></div>
+        <div class="inspector-row"><label>Start / Duration</label><div>${sel.start_frame}f / ${sel.duration_frames}f</div></div>
+        <div class="inspector-row">
+          <label>Trim Left (In: ${sel.source_in_frame}f)</label>
+          <div style="display:flex;gap:4px">
+            <button class="btn" onclick="trimClip(${sel.id},'left',-12)">-12f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'left',-1)">-1f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'left',1)">+1f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'left',12)">+12f</button>
+          </div>
+        </div>
+        <div class="inspector-row">
+          <label>Trim Right (Out: ${sel.start_frame+sel.duration_frames}f)</label>
+          <div style="display:flex;gap:4px">
+            <button class="btn" onclick="trimClip(${sel.id},'right',-12)">-12f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'right',-1)">-1f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'right',1)">+1f</button>
+            <button class="btn" onclick="trimClip(${sel.id},'right',12)">+12f</button>
+          </div>
+        </div>
+        <div class="inspector-row">
+          <label>Nudge Position</label>
+          <div style="display:flex;gap:4px">
+            <button class="btn" onclick="moveClip(${sel.id},${Math.max(0,sel.start_frame-24)},${sel.track_id})">-1s</button>
+            <button class="btn" onclick="moveClip(${sel.id},${sel.start_frame+24},${sel.track_id})">+1s</button>
+          </div>
+        </div>
+        <div class="inspector-row"><label>In / Out Marks</label><div>${tl.mark_in ?? '—'} / ${tl.mark_out ?? '—'}</div></div>
+        <div class="inspector-row"><label>Markers</label><div>${tl.markers.length}</div></div>
+      ` : '<div class="inspector-row"><label>Selection</label><div>Click a clip on the timeline</div></div>'}
+    </div>`;
+}
+
+function renderTimeline() {
+  const tl = STATE.project.timeline;
+  const total = totalFrames();
+  const phPct = (tl.playhead_frame / total) * 100;
+  const area = document.getElementById('timelineArea');
+  const mainGrid = document.getElementById('mainGrid');
+  const showTl = STATE.active_page === 'edit' || STATE.active_page === 'cut' || STATE.active_page === 'color' || STATE.active_page === 'fairlight';
+  mainGrid.classList.toggle('full-page', !showTl);
+  area.style.display = showTl ? 'flex' : 'none';
+  if (!showTl) return;
+
+  let ioHtml = '';
+  if (tl.mark_in != null && tl.mark_out != null && tl.mark_out > tl.mark_in) {
+    const l = (tl.mark_in / total) * 100;
+    const w = ((tl.mark_out - tl.mark_in) / total) * 100;
+    ioHtml = `<div class="io-range" style="left:${l}%;width:${w}%"></div>`;
+  }
+
+  const markersHtml = tl.markers.map(m => `<div class="marker-dot" title="${m.label} (${m.frame}f)" style="left:${(m.frame/total)*100}%"></div>`).join('');
+
+  area.innerHTML = `
+    <div class="tl-toolbar">
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="btn" onclick="sendKey({key:'a'})">Select (A)</button>
+        <button class="btn" onclick="sendKey({key:'b'})">Blade (B)</button>
+        <button class="btn" onclick="sendKey({key:'b',ctrl:true})">Split (Ctrl+B)</button>
+        <button class="btn" onclick="sendKey({key:'m'})">Marker (M)</button>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;color:#9ca3af">
+        <span>In: ${tl.mark_in ?? '—'}</span>
+        <span>Out: ${tl.mark_out ?? '—'}</span>
+        <span>Zoom: ${STATE.zoom_to_fit ? 'Fit' : '200%'}</span>
+      </div>
+    </div>
+    <div class="tl-body">
+      <div class="ruler" onclick="scrubRuler(event)">${markersHtml}<div class="playhead" style="left:${phPct}%"></div></div>
+      ${tl.tracks.map(t => `
+        <div class="track-row" style="opacity:${t.muted?0.5:1}">
+          <div class="track-hdr" style="flex-direction:column;gap:2px;font-size:10px">
+            <span>${t.name}</span>
+            <span style="display:flex;gap:3px">
+              <button class="btn" style="padding:0 3px;font-size:9px;${t.muted?'border-color:#e5484d;color:#e5484d':''}" onclick="toggleTrack(${t.id},'mute')">M</button>
+              <button class="btn" style="padding:0 3px;font-size:9px;${t.locked?'border-color:#f59e0b;color:#f59e0b':''}" onclick="toggleTrack(${t.id},'lock')">L</button>
+            </span>
+          </div>
+          <div class="track-lane" onclick="scrubRuler(event)">
+            ${ioHtml}
+            ${t.clips.map(c => {
+              const left = (c.start_frame / total) * 100;
+              const width = (c.duration_frames / total) * 100;
+              const wave = t.kind === 'audio' ? `<div class="wave">${STATE.waveform_samples.slice(0,28).map(v => `<span style="height:${Math.round(v*100)}%"></span>`).join('')}</div>` : '';
+              return `<div class="clip ${STATE.selected_clip_id===c.id?'selected':''}" onclick="event.stopPropagation();selectClip(${c.id})" style="left:${left}%;width:${width}%;background:${c.color_hex}"><span>${c.name}</span>${wave}</div>`;
+            }).join('')}
+            <div class="playhead" style="left:${phPct}%"></div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function render() {
+  if (!STATE) return;
+  document.getElementById('projName').textContent = STATE.project.name;
+  document.getElementById('toolBadge').textContent = `Tool: ${STATE.active_tool}`;
+  document.getElementById('shuttleBadge').textContent = STATE.playing ? `Playing ${STATE.shuttle_speed}x` : 'Stopped';
+  document.getElementById('statusBar').textContent = STATE.last_status;
+  document.getElementById('historyBadge').textContent = `Undo: ${STATE.undo_depth} | Redo: ${STATE.redo_depth}`;
+  renderUpper();
+  renderTimeline();
+  document.getElementById('pagebar').innerHTML = PAGES.map(p =>
+    `<button class="page-tab ${STATE.active_page===p.id?'active':''}" title="${p.hint}" onclick="sendKey({key:'${p.hint.slice(-1)}',shift:true})">${p.label}</button>`
+  ).join('');
+}
+
+async function scrubRuler(e) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const frame = Math.round(ratio * totalFrames());
+  await postJson('/api/playhead', { frame });
+}
+
+async function selectClip(id) {
+  await postJson('/api/select', { clip_id: id });
+}
+
+async function updateGrade(field, val) {
+  const sel = findSelectedClip();
+  if (!sel) return;
+  const grade = Object.assign({}, sel.grade, { [field]: val });
+  await postJson('/api/grade', grade);
+}
+
+async function trimClip(clip_id, edge, delta) {
+  await postJson('/api/trim', { clip_id, edge, delta });
+}
+
+async function moveClip(clip_id, start_frame, track_id) {
+  await postJson('/api/move', { clip_id, start_frame, track_id });
+}
+
+async function toggleTrack(track_id, op) {
+  await postJson('/api/track', { track_id, op });
+}
+
+async function appendAsset(asset_id, track_id) {
+  await postJson('/api/append', { asset_id, track_id, start_frame: null });
+}
+
+async function exportProject() {
+  const text = await fetch('/api/project').then(r => r.text());
+  const blob = new Blob([text], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${STATE.project.name}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === '?') { toggleHelp(); return; }
+  if ([' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Backspace'].includes(e.key) || (e.ctrlKey && ['b','z','y'].includes(e.key.toLowerCase()))) {
+    e.preventDefault();
+  }
+  sendKey({ key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey });
+});
+
+setInterval(async () => {
+  if (STATE && STATE.playing) {
+    await postJson('/api/tick', { frames: 2 });
+  }
+}, 85);
+
+loadInitial();
+</script>
+</body>
+</html>

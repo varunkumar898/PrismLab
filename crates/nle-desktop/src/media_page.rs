@@ -1,0 +1,442 @@
+use crate::theme;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2,
+};
+use nle_core::{Action, EditorEngine, EditorSnapshot, MediaAsset};
+
+#[derive(Debug)]
+pub struct MediaPageState {
+    pub selected_asset_id: Option<u64>,
+    pub audio_tab: usize, // 0 = Meters, 1 = Waveform
+    pub show_audio: bool,
+    pub show_metadata: bool,
+    pub selected_folder: String,
+    pub folders: Vec<(String, String)>,
+    pub storage_ratio: f32,
+    pub audio_ratio: f32,
+    pub top_ratio: f32,
+    pub bins_ratio: f32,
+    pub meta_ratio: f32,
+}
+
+impl Default for MediaPageState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MediaPageState {
+    pub fn new() -> Self {
+        let mut folders = vec![
+            (r"C:\Users\varun\Desktop\DR".to_owned(), "DR (Workspace)".to_owned()),
+            (r"C:\Users\varun\Videos".to_owned(), "Videos".to_owned()),
+            (r"C:\Users\varun\Music".to_owned(), "Music".to_owned()),
+        ];
+        if let Ok(entries) = std::fs::read_dir(r"C:\Users\varun\Desktop\DR") {
+            for entry in entries.flatten().take(8) {
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    folders.push((path.to_string_lossy().into_owned(), format!("  {name}")));
+                }
+            }
+        }
+        Self {
+            selected_asset_id: None,
+            audio_tab: 0,
+            show_audio: true,
+            show_metadata: true,
+            selected_folder: r"C:\Users\varun\Desktop\DR".to_owned(),
+            folders,
+            storage_ratio: 0.27_f32,
+            audio_ratio: 0.25_f32,
+            top_ratio: 0.56_f32,
+            bins_ratio: 0.14_f32,
+            meta_ratio: 0.25_f32,
+        }
+    }
+}
+
+pub fn draw_media_toolbar(ui: &mut egui::Ui, state: &mut MediaPageState, snap: &EditorSnapshot) {
+    ui.horizontal_centered(|ui| {
+        ui.label(egui::RichText::new("Media Storage").strong().size(11.5_f32).color(Color32::WHITE))
+            .on_hover_text("Browse local drives and folders to ingest media");
+        ui.separator();
+        ui.label(egui::RichText::new("Clone Tool").size(11.5_f32).color(theme::TEXT_MUTED))
+            .on_hover_text("Checksum-verified media backup and card cloning");
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new("Capture").size(11.0_f32).color(theme::TEXT_MUTED))
+                .on_hover_text("Deck / live signal capture controls");
+            ui.separator();
+            ui.selectable_label(state.show_metadata, "Metadata")
+                .on_hover_text("Toggle selected clip metadata inspector")
+                .clicked()
+                .then(|| state.show_metadata = !state.show_metadata);
+            ui.selectable_label(state.show_audio, "Audio")
+                .on_hover_text("Toggle 16-channel embedded audio meters and waveform")
+                .clicked()
+                .then(|| state.show_audio = !state.show_audio);
+            ui.separator();
+            ui.label(
+                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
+                    .size(11.0_f32)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        });
+    });
+}
+
+pub fn draw_media_page(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    state: &mut MediaPageState,
+) {
+    let avail = ui.available_size();
+    let top_h = (avail.y * state.top_ratio).clamp(150.0_f32, (avail.y - 140.0_f32).max(150.0_f32));
+    let bottom_h = (avail.y - top_h - 10.0_f32).max(120.0_f32);
+
+    let storage_w = (avail.x * state.storage_ratio).clamp(160.0_f32, (avail.x * 0.45_f32).max(180.0_f32));
+    let audio_w = if state.show_audio {
+        (avail.x * state.audio_ratio).clamp(160.0_f32, (avail.x * 0.40_f32).max(180.0_f32))
+    } else {
+        0.0_f32
+    };
+    let viewer_w = (avail.x - storage_w - audio_w - if state.show_audio { 20.0_f32 } else { 10.0_f32 }).max(180.0_f32);
+
+    let selected_asset: Option<MediaAsset> = state
+        .selected_asset_id
+        .and_then(|id| snap.project.media_pool.iter().find(|a| a.id == id))
+        .cloned();
+
+    // ── UPPER ROW: Media Storage | Preview Viewer | Embedded Audio ───────────
+    ui.horizontal(|ui| {
+        // Top-Left: Media Storage Browser
+        ui.allocate_ui_with_layout(
+            Vec2::new(storage_w, top_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::NONE
+                    .fill(theme::BG_PANEL)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(storage_w - 12.0_f32, top_h - 12.0_f32));
+                        ui.label(egui::RichText::new("Media Storage").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.separator();
+                        egui::ScrollArea::vertical().id_salt("media_storage_scroll").show(ui, |ui| {
+                            for (full, label) in &state.folders {
+                                let active = &state.selected_folder == full;
+                                if ui.selectable_label(active, egui::RichText::new(label).size(11.0_f32)).clicked() {
+                                    state.selected_folder = full.clone();
+                                }
+                            }
+                            ui.add_space(6.0_f32);
+                            ui.label(egui::RichText::new("Files in selected folder").size(10.0_f32).color(theme::TEXT_MUTED));
+                            ui.separator();
+                            if let Ok(entries) = std::fs::read_dir(&state.selected_folder) {
+                                let mut count = 0_usize;
+                                for entry in entries.flatten().take(12) {
+                                    let name = entry.file_name().to_string_lossy().into_owned();
+                                    ui.label(egui::RichText::new(name).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                                    count += 1;
+                                }
+                                if count == 0 {
+                                    ui.label(egui::RichText::new("(empty)").size(10.0_f32).color(theme::TEXT_MUTED));
+                                }
+                            }
+                        });
+                    });
+            },
+        );
+
+        // Draggable vertical splitter: Storage | Viewer
+        let (sp1_rect, sp1_resp) = ui.allocate_exact_size(Vec2::new(5.0_f32, top_h), egui::Sense::drag());
+        if sp1_resp.hovered() || sp1_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter().rect_filled(sp1_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        }
+        if sp1_resp.dragged() {
+            state.storage_ratio = (state.storage_ratio + sp1_resp.drag_delta().x / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.45_f32);
+        }
+
+        // Top-Center: Preview Viewer + Transport Bar
+        ui.allocate_ui_with_layout(
+            Vec2::new(viewer_w, top_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                let hdr_h = 20.0_f32;
+                let tr_h = 26.0_f32;
+                let screen_h = (top_h - hdr_h - tr_h - 4.0_f32).max(100.0_f32);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("29%").monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(&snap.timecode).monospace().strong().size(10.5_f32).color(theme::TEXT_PRIMARY));
+                    });
+                });
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, screen_h), egui::Sense::hover());
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
+                p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
+                let c = rect.center();
+                if let Some(asset) = &selected_asset {
+                    p.text(Pos2::new(c.x, c.y - 8.0_f32), Align2::CENTER_CENTER, &asset.name, FontId::proportional(14.0_f32), theme::TEXT_PRIMARY);
+                    p.text(Pos2::new(c.x, c.y + 12.0_f32), Align2::CENTER_CENTER, format!("{}  ·  {}  ·  {}f", asset.resolution, asset.codec, asset.duration_frames), FontId::monospace(10.0_f32), theme::TEXT_MUTED);
+                } else {
+                    p.text(c, Align2::CENTER_CENTER, "No Clip Selected", FontId::proportional(12.0_f32), theme::TEXT_MUTED);
+                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("|<").clicked() {
+                        engine.apply_action(Action::JumpBoundary { to_end: false });
+                    }
+                    if ui.small_button("<").clicked() {
+                        engine.apply_action(Action::StepFrame { delta: -1 });
+                    }
+                    if ui.small_button(if snap.playing { "||" } else { ">" }).clicked() {
+                        engine.apply_action(Action::TogglePlayPause);
+                    }
+                    if ui.small_button(">>").clicked() {
+                        engine.apply_action(Action::ShuttleForward);
+                    }
+                    if ui.small_button(">|").clicked() {
+                        engine.apply_action(Action::JumpBoundary { to_end: true });
+                    }
+                });
+            },
+        );
+
+        // Top-Right: Embedded Audio (16-Channel Meters | Waveform)
+        if state.show_audio {
+            let (sp2_rect, sp2_resp) = ui.allocate_exact_size(Vec2::new(5.0_f32, top_h), egui::Sense::drag());
+            if sp2_resp.hovered() || sp2_resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().rect_filled(sp2_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+            }
+            if sp2_resp.dragged() {
+                state.audio_ratio = (state.audio_ratio - sp2_resp.drag_delta().x / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.40_f32);
+            }
+            ui.allocate_ui_with_layout(
+                Vec2::new(audio_w, top_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(theme::BG_PANEL)
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(audio_w - 12.0_f32, top_h - 12.0_f32));
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Embedded Audio").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let wf_resp = ui.selectable_label(state.audio_tab == 1, "Waveform");
+                                    if wf_resp.clicked() {
+                                        state.audio_tab = 1;
+                                    }
+                                    if state.audio_tab == 1 {
+                                        ui.painter().line_segment(
+                                            [Pos2::new(wf_resp.rect.left(), wf_resp.rect.bottom() + 1.0_f32), Pos2::new(wf_resp.rect.right(), wf_resp.rect.bottom() + 1.0_f32)],
+                                            Stroke::new(2.0_f32, theme::ACCENT_RED),
+                                        );
+                                    }
+                                    let mt_resp = ui.selectable_label(state.audio_tab == 0, "Meters");
+                                    if mt_resp.clicked() {
+                                        state.audio_tab = 0;
+                                    }
+                                    if state.audio_tab == 0 {
+                                        ui.painter().line_segment(
+                                            [Pos2::new(mt_resp.rect.left(), mt_resp.rect.bottom() + 1.0_f32), Pos2::new(mt_resp.rect.right(), mt_resp.rect.bottom() + 1.0_f32)],
+                                            Stroke::new(2.0_f32, theme::ACCENT_RED),
+                                        );
+                                    }
+                                });
+                            });
+                            ui.separator();
+                            let m_size = Vec2::new(audio_w - 16.0_f32, (top_h - 54.0_f32).max(80.0_f32));
+                            let (m_rect, _) = ui.allocate_exact_size(m_size, egui::Sense::hover());
+                            let p = ui.painter_at(m_rect);
+                            p.rect_filled(m_rect, CornerRadius::ZERO, theme::BG_VIEWER);
+
+                            if state.audio_tab == 0 {
+                                // 16 numbered vertical channel bars + Monitor column
+                                let cols = 17_usize;
+                                let col_w = (m_rect.width() - 28.0_f32) / cols as f32;
+                                let bar_top = m_rect.top() + 18.0_f32;
+                                let bar_bot = m_rect.bottom() - 8.0_f32;
+                                let bar_h = (bar_bot - bar_top).max(20.0_f32);
+
+                                for db in ["0", "-10", "-20", "-30", "-40", "-50"] {
+                                    let idx = match db { "0" => 0.0_f32, "-10" => 0.2_f32, "-20" => 0.4_f32, "-30" => 0.6_f32, "-40" => 0.8_f32, _ => 0.96_f32 };
+                                    p.text(Pos2::new(m_rect.left() + 3.0_f32, bar_top + bar_h * idx), Align2::LEFT_CENTER, db, FontId::monospace(8.0_f32), theme::TEXT_MUTED);
+                                }
+
+                                for ch in 0..16_usize {
+                                    let bx = m_rect.left() + 24.0_f32 + (ch as f32) * col_w;
+                                    let bw = (col_w - 3.0_f32).max(3.0_f32);
+                                    p.text(Pos2::new(bx + bw * 0.5_f32, m_rect.top() + 9.0_f32), Align2::CENTER_CENTER, format!("{}", ch + 1), FontId::monospace(8.0_f32), theme::TEXT_MUTED);
+                                    let ch_rect = Rect::from_min_size(Pos2::new(bx, bar_top), Vec2::new(bw, bar_h));
+                                    p.rect_stroke(ch_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+                                    if snap.playing && ch < 2 {
+                                        let lvl = if ch == 0 { 0.66_f32 } else { 0.60_f32 };
+                                        let fh = bar_h * lvl;
+                                        p.rect_filled(Rect::from_min_size(Pos2::new(bx + 1.0_f32, bar_bot - fh), Vec2::new((bw - 2.0_f32).max(1.0_f32), fh)), CornerRadius::ZERO, theme::ACCENT_GREEN);
+                                    }
+                                }
+                                let mon_x = m_rect.left() + 24.0_f32 + 16.0_f32 * col_w;
+                                p.text(Pos2::new(mon_x + col_w * 0.45_f32, m_rect.top() + 9.0_f32), Align2::CENTER_CENTER, "M", FontId::monospace(8.0_f32), theme::TEXT_SECONDARY);
+                                p.rect_stroke(Rect::from_min_size(Pos2::new(mon_x, bar_top), Vec2::new((col_w - 2.0_f32).max(4.0_f32), bar_h)), CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+                            } else {
+                                let bars = snap.waveform_samples.len().max(1);
+                                let step = m_rect.width() / bars as f32;
+                                for (i, v) in snap.waveform_samples.iter().enumerate() {
+                                    let h = v * (m_rect.height() - 16.0_f32);
+                                    let x = m_rect.left() + i as f32 * step + step * 0.5_f32;
+                                    p.line_segment([Pos2::new(x, m_rect.center().y - h * 0.5_f32), Pos2::new(x, m_rect.center().y + h * 0.5_f32)], Stroke::new(1.5_f32, theme::ACCENT_GREEN));
+                                }
+                            }
+                        });
+                },
+            );
+        }
+    });
+
+    // Draggable horizontal splitter: Upper | Lower
+    let (hsp_rect, hsp_resp) = ui.allocate_exact_size(Vec2::new(avail.x, 5.0_f32), egui::Sense::drag());
+    if hsp_resp.hovered() || hsp_resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        ui.painter().rect_filled(hsp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+    }
+    if hsp_resp.dragged() {
+        state.top_ratio = (state.top_ratio + hsp_resp.drag_delta().y / avail.y.max(1.0_f32)).clamp(0.30_f32, 0.72_f32);
+    }
+
+    // ── LOWER ROW: Bins/Smart Bins | Master Media Pool | Metadata ────────────
+    let bins_w = (avail.x * state.bins_ratio).clamp(110.0_f32, (avail.x * 0.30_f32).max(140.0_f32));
+    let meta_w = if state.show_metadata {
+        (avail.x * state.meta_ratio).clamp(160.0_f32, (avail.x * 0.40_f32).max(180.0_f32))
+    } else {
+        0.0_f32
+    };
+    let pool_w = (avail.x - bins_w - meta_w - if state.show_metadata { 20.0_f32 } else { 10.0_f32 }).max(180.0_f32);
+
+    ui.horizontal(|ui| {
+        // Bottom-Left: Bins & Smart Bins
+        ui.allocate_ui_with_layout(
+            Vec2::new(bins_w, bottom_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::NONE
+                    .fill(theme::BG_PANEL)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(bins_w - 12.0_f32, bottom_h - 12.0_f32));
+                        ui.label(egui::RichText::new("Bins").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.separator();
+                        let _ = ui.selectable_label(true, "Master");
+                        ui.add_space(12.0_f32);
+                        ui.label(egui::RichText::new("Smart Bins").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.separator();
+                        ui.label(egui::RichText::new("Keywords").size(10.5_f32).color(theme::TEXT_MUTED));
+                        ui.label(egui::RichText::new("Collections").size(10.5_f32).color(theme::TEXT_MUTED));
+                    });
+            },
+        );
+
+        // Draggable vertical splitter: Bins | Master
+        let (bsp_rect, bsp_resp) = ui.allocate_exact_size(Vec2::new(5.0_f32, bottom_h), egui::Sense::drag());
+        if bsp_resp.hovered() || bsp_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter().rect_filled(bsp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        }
+        if bsp_resp.dragged() {
+            state.bins_ratio = (state.bins_ratio + bsp_resp.drag_delta().x / avail.x.max(1.0_f32)).clamp(0.08_f32, 0.30_f32);
+        }
+
+        // Bottom-Center: Master Media Pool List
+        ui.allocate_ui_with_layout(
+            Vec2::new(pool_w, bottom_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::NONE
+                    .fill(theme::BG_PANEL)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(pool_w - 12.0_f32, bottom_h - 12.0_f32));
+                        ui.label(egui::RichText::new("Master").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.separator();
+                        egui::Grid::new("media_pool_table").striped(true).min_col_width(70.0_f32).show(ui, |ui| {
+                            ui.strong("Clip Name");
+                            ui.strong("Resolution");
+                            ui.strong("Codec");
+                            ui.strong("Frames");
+                            ui.strong("Timeline");
+                            ui.end_row();
+                            for asset in &snap.project.media_pool {
+                                let is_sel = state.selected_asset_id == Some(asset.id);
+                                if ui.selectable_label(is_sel, &asset.name).clicked() {
+                                    state.selected_asset_id = Some(asset.id);
+                                }
+                                ui.label(egui::RichText::new(&asset.resolution).monospace().size(10.5_f32));
+                                ui.label(egui::RichText::new(&asset.codec).color(theme::TEXT_MUTED));
+                                ui.label(egui::RichText::new(format!("{}f", asset.duration_frames)).monospace());
+                                if ui.small_button("Add").clicked() {
+                                    let tid = if asset.name.ends_with(".wav") { 3 } else { 1 };
+                                    engine.append_media_asset(asset.id, tid, None);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+            },
+        );
+
+        // Bottom-Right: Metadata Inspector
+        if state.show_metadata {
+            let (msp_rect, msp_resp) = ui.allocate_exact_size(Vec2::new(5.0_f32, bottom_h), egui::Sense::drag());
+            if msp_resp.hovered() || msp_resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().rect_filled(msp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+            }
+            if msp_resp.dragged() {
+                state.meta_ratio = (state.meta_ratio - msp_resp.drag_delta().x / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.40_f32);
+            }
+            ui.allocate_ui_with_layout(
+                Vec2::new(meta_w, bottom_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(theme::BG_PANEL)
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(meta_w - 12.0_f32, bottom_h - 12.0_f32));
+                            ui.label(egui::RichText::new("Metadata").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                            ui.separator();
+                            if let Some(asset) = &selected_asset {
+                                ui.label(egui::RichText::new(&asset.name).strong().size(11.5_f32));
+                                ui.add_space(4.0_f32);
+                                egui::Grid::new("meta_kv").num_columns(2).show(ui, |ui| {
+                                    ui.label(egui::RichText::new("Resolution").color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new(&asset.resolution).monospace());
+                                    ui.end_row();
+                                    ui.label(egui::RichText::new("Codec").color(theme::TEXT_MUTED));
+                                    ui.label(&asset.codec);
+                                    ui.end_row();
+                                    ui.label(egui::RichText::new("Frame Rate").color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new(format!("{} fps", asset.fps)).monospace());
+                                    ui.end_row();
+                                    ui.label(egui::RichText::new("Duration").color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new(format!("{} frames", asset.duration_frames)).monospace());
+                                    ui.end_row();
+                                });
+                            } else {
+                                ui.label(egui::RichText::new("Nothing to inspect").color(theme::TEXT_MUTED));
+                            }
+                        });
+                },
+            );
+        }
+    });
+}

@@ -1,0 +1,378 @@
+mod color_page;
+mod cut_page;
+mod deliver_page;
+mod edit_page;
+mod fairlight_page;
+mod fusion_page;
+mod icons;
+mod media_page;
+mod menus;
+mod nodes;
+mod project_manager;
+mod theme;
+
+use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
+use nle_core::{
+    Action, EditorEngine, EditorSnapshot, KeyEvent, Page, resolve_shortcut, shortcut_catalog,
+};
+use std::process::ExitCode;
+use std::time::Duration;
+
+fn main() -> ExitCode {
+    let engine = match EditorEngine::new_empty() {
+        Ok(e) => e,
+        Err(err) => {
+            eprintln!("failed to start editor engine: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let icon = egui::IconData {
+        rgba: include_bytes!("../assets/app_icon.rgba").to_vec(),
+        width: 128,
+        height: 128,
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("PrismLab")
+            .with_icon(icon)
+            .with_inner_size([1360.0_f32, 840.0_f32])
+            .with_min_inner_size([960.0_f32, 620.0_f32]),
+        ..Default::default()
+    };
+
+    let res = eframe::run_native(
+        "PrismLab",
+        options,
+        Box::new(move |cc| {
+            theme::install_studio_fonts(&cc.egui_ctx);
+            cc.egui_ctx.set_style(theme::studio_style());
+            Ok(Box::new(StudioApp {
+                engine,
+                show_shortcuts: false,
+                show_media_pool: true,
+                show_inspector: true,
+                media_state: media_page::MediaPageState::new(),
+                cut_state: cut_page::CutPageState::new(),
+                edit_state: edit_page::EditPageState::new(),
+                fusion_state: fusion_page::FusionPageState::new(),
+                color_state: color_page::ColorPageState::new(),
+                fairlight_state: fairlight_page::FairlightPageState::new(),
+                deliver_state: deliver_page::DeliverPageState::new(),
+                pm_state: project_manager::ProjectManagerState::load(),
+                fusion_graph: nodes::NodeGraph::fusion_default(),
+                color_graph: nodes::NodeGraph::color_default(),
+            }))
+        }),
+    );
+
+    if let Err(err) = res {
+        eprintln!("desktop runtime error: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+struct StudioApp {
+    engine: EditorEngine,
+    show_shortcuts: bool,
+    show_media_pool: bool,
+    show_inspector: bool,
+    media_state: media_page::MediaPageState,
+    cut_state: cut_page::CutPageState,
+    edit_state: edit_page::EditPageState,
+    fusion_state: fusion_page::FusionPageState,
+    color_state: color_page::ColorPageState,
+    fairlight_state: fairlight_page::FairlightPageState,
+    deliver_state: deliver_page::DeliverPageState,
+    pm_state: project_manager::ProjectManagerState,
+    fusion_graph: nodes::NodeGraph,
+    color_graph: nodes::NodeGraph,
+}
+
+impl StudioApp {
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let mut events = Vec::new();
+        ctx.input(|input| {
+            for evt in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = evt
+                {
+                    if *key == egui::Key::Slash && modifiers.shift {
+                        self.show_shortcuts = !self.show_shortcuts;
+                        continue;
+                    }
+                    if *key == egui::Key::Num0 && modifiers.shift {
+                        self.pm_state.open = !self.pm_state.open;
+                        continue;
+                    }
+                    if let Some(name) = map_egui_key(*key) {
+                        events.push(KeyEvent {
+                            key: name.to_owned(),
+                            ctrl: modifiers.ctrl || modifiers.command,
+                            shift: modifiers.shift,
+                            alt: modifiers.alt,
+                        });
+                    }
+                }
+            }
+        });
+
+        for ke in events {
+            if let Some(action) = resolve_shortcut(&ke) {
+                self.engine.apply_action(action);
+            }
+        }
+    }
+
+    fn draw_top_bars(&mut self, ctx: &egui::Context, snap: &EditorSnapshot) {
+        let mut mc = menus::MenuCtx {
+            engine: &mut self.engine,
+            snap,
+            show_shortcuts: &mut self.show_shortcuts,
+            show_media_pool: &mut self.show_media_pool,
+            show_inspector: &mut self.show_inspector,
+            show_project_manager: &mut self.pm_state.open,
+            fusion_graph: &mut self.fusion_graph,
+            color_graph: &mut self.color_graph,
+        };
+        menus::draw_menu_bar(ctx, &mut mc);
+
+        egui::TopBottomPanel::top("page_toolbar")
+            .exact_height(32.0_f32)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG_HEADER)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ctx, |ui| match snap.active_page {
+                Page::Media => media_page::draw_media_toolbar(ui, &mut self.media_state, snap),
+                Page::Cut => cut_page::draw_cut_toolbar(ui, &mut self.cut_state, snap),
+                Page::Edit => edit_page::draw_edit_toolbar(ui, &mut self.edit_state, snap),
+                Page::Fusion => fusion_page::draw_fusion_toolbar(ui, &mut self.fusion_state, snap),
+                Page::Color => color_page::draw_color_toolbar(ui, &mut self.color_state, snap),
+                Page::Fairlight => {
+                    fairlight_page::draw_fairlight_toolbar(ui, &mut self.fairlight_state, snap)
+                }
+                Page::Deliver => deliver_page::draw_deliver_toolbar(ui, snap),
+            });
+    }
+
+    fn draw_page_bar(&mut self, ctx: &egui::Context, snap: &EditorSnapshot) {
+        egui::TopBottomPanel::bottom("page_bar")
+            .exact_height(36.0_f32)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG_HEADER)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::symmetric(8, 3)),
+            )
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("PrismLab")
+                            .strong()
+                            .size(11.0_f32)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    let total_w = ui.available_width();
+                    let pad = ((total_w - 570.0_f32) * 0.5_f32).max(0.0_f32);
+                    ui.add_space(pad);
+                    for page in Page::ALL {
+                        let active = snap.active_page == page;
+                        let accent = match page {
+                            Page::Media => theme::ACCENT_AMBER,
+                            Page::Cut => theme::ACCENT_RED,
+                            Page::Edit => Color32::from_rgb(190, 190, 198),
+                            Page::Fusion => Color32::from_rgb(218, 128, 66),
+                            Page::Color => Color32::from_rgb(208, 102, 124),
+                            Page::Fairlight => theme::ACCENT_GREEN,
+                            Page::Deliver => Color32::from_rgb(176, 176, 186),
+                        };
+                        let tab_size = Vec2::new(76.0_f32, 26.0_f32);
+                        let (tab_rect, resp) = ui.allocate_exact_size(tab_size, egui::Sense::click());
+                        let fill = if active {
+                            theme::BG_TAB_ACTIVE
+                        } else if resp.hovered() {
+                            theme::BG_PANEL_RAISED
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        ui.painter().rect_filled(tab_rect, egui::CornerRadius::ZERO, fill);
+                        let fg = if active { Color32::WHITE } else { theme::TEXT_SECONDARY };
+                        icons::draw_page_icon(
+                            ui.painter(),
+                            page,
+                            Pos2::new(tab_rect.left() + 14.0_f32, tab_rect.center().y),
+                            13.0_f32,
+                            if active { accent } else { fg },
+                        );
+                        ui.painter().text(
+                            Pos2::new(tab_rect.left() + 26.0_f32, tab_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            page.label(),
+                            egui::FontId::proportional(11.0_f32),
+                            fg,
+                        );
+                        if active {
+                            ui.painter().line_segment(
+                                [Pos2::new(tab_rect.left(), tab_rect.top()), Pos2::new(tab_rect.right(), tab_rect.top())],
+                                Stroke::new(2.5_f32, accent),
+                            );
+                        }
+                        if resp
+                            .on_hover_text(format!("{} Workspace ({})", page.label(), page.shortcut_hint()))
+                            .clicked()
+                        {
+                            self.engine.apply_action(Action::SwitchPage { page });
+                        }
+                        ui.add_space(3.0_f32);
+                    }
+                });
+            });
+    }
+
+    fn draw_shortcut_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_shortcuts {
+            return;
+        }
+        let mut open = self.show_shortcuts;
+        egui::Window::new("Keyboard Shortcuts")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(480.0_f32)
+            .show(ctx, |ui| {
+                egui::Grid::new("sc_grid").striped(true).show(ui, |ui| {
+                    ui.strong("Key");
+                    ui.strong("Action");
+                    ui.strong("Group");
+                    ui.end_row();
+                    for doc in shortcut_catalog() {
+                        ui.label(egui::RichText::new(doc.binding).monospace().color(theme::ACCENT_AMBER));
+                        ui.label(doc.action);
+                        ui.label(egui::RichText::new(doc.category).color(theme::TEXT_MUTED));
+                        ui.end_row();
+                    }
+                });
+            });
+        self.show_shortcuts = open;
+    }
+}
+
+impl eframe::App for StudioApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_shortcuts(ctx);
+
+        let snap_before = self.engine.snapshot();
+        if snap_before.playing {
+            self.engine.tick(1);
+            ctx.request_repaint_after(Duration::from_millis(41));
+        }
+
+        let snap = self.engine.snapshot();
+        self.draw_top_bars(ctx, &snap);
+        self.draw_page_bar(ctx, &snap);
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG_CANVAS)
+                    .inner_margin(egui::Margin::same(6)),
+            )
+            .show(ctx, |ui| match snap.active_page {
+                Page::Media => {
+                    media_page::draw_media_page(ui, &mut self.engine, &snap, &mut self.media_state);
+                }
+                Page::Cut => {
+                    cut_page::draw_cut_page(ui, &mut self.engine, &snap, &mut self.cut_state);
+                }
+                Page::Edit => {
+                    edit_page::draw_edit_page(ui, &mut self.engine, &snap, &mut self.edit_state);
+                }
+                Page::Fusion => {
+                    fusion_page::draw_fusion_page(
+                        ui,
+                        &mut self.engine,
+                        &snap,
+                        &mut self.fusion_graph,
+                        &mut self.fusion_state,
+                    );
+                }
+                Page::Color => {
+                    color_page::draw_color_page(
+                        ui,
+                        &mut self.engine,
+                        &snap,
+                        &mut self.color_graph,
+                        &mut self.color_state,
+                    );
+                }
+                Page::Fairlight => {
+                    fairlight_page::draw_fairlight_page(
+                        ui,
+                        &mut self.engine,
+                        &snap,
+                        &mut self.fairlight_state,
+                    );
+                }
+                Page::Deliver => {
+                    deliver_page::draw_deliver_page(
+                        ui,
+                        &mut self.engine,
+                        &snap,
+                        &mut self.deliver_state,
+                    );
+                }
+            });
+
+        self.draw_shortcut_modal(ctx);
+
+        if let Some(project_manager::PmAction::OpenProject(_entry)) =
+            project_manager::draw_project_manager(ctx, &mut self.pm_state)
+        {
+            if let Ok(fresh) = EditorEngine::new_empty() {
+                self.engine = fresh;
+            }
+        }
+    }
+}
+
+fn map_egui_key(key: egui::Key) -> Option<&'static str> {
+    match key {
+        egui::Key::Space => Some("space"),
+        egui::Key::A => Some("a"),
+        egui::Key::B => Some("b"),
+        egui::Key::I => Some("i"),
+        egui::Key::J => Some("j"),
+        egui::Key::K => Some("k"),
+        egui::Key::L => Some("l"),
+        egui::Key::M => Some("m"),
+        egui::Key::O => Some("o"),
+        egui::Key::Q => Some("q"),
+        egui::Key::X => Some("x"),
+        egui::Key::Y => Some("y"),
+        egui::Key::Z => Some("z"),
+        egui::Key::Num2 => Some("2"),
+        egui::Key::Num3 => Some("3"),
+        egui::Key::Num4 => Some("4"),
+        egui::Key::Num5 => Some("5"),
+        egui::Key::Num6 => Some("6"),
+        egui::Key::Num7 => Some("7"),
+        egui::Key::Num8 => Some("8"),
+        egui::Key::ArrowLeft => Some("arrowleft"),
+        egui::Key::ArrowRight => Some("arrowright"),
+        egui::Key::ArrowUp => Some("arrowup"),
+        egui::Key::ArrowDown => Some("arrowdown"),
+        egui::Key::Home => Some("home"),
+        egui::Key::End => Some("end"),
+        egui::Key::Delete => Some("delete"),
+        egui::Key::Backspace => Some("backspace"),
+        _ => None,
+    }
+}

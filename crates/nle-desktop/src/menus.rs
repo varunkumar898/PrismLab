@@ -1,0 +1,467 @@
+use crate::nodes::NodeGraph;
+use crate::theme;
+use eframe::egui::{self, Color32, Stroke, Ui};
+use nle_core::{Action, ColorGrade, EditorEngine, EditorSnapshot, Page, Tool};
+
+pub struct MenuCtx<'a> {
+    pub engine: &'a mut EditorEngine,
+    pub snap: &'a EditorSnapshot,
+    pub show_shortcuts: &'a mut bool,
+    pub show_media_pool: &'a mut bool,
+    pub show_inspector: &'a mut bool,
+    pub show_project_manager: &'a mut bool,
+    pub fusion_graph: &'a mut NodeGraph,
+    pub color_graph: &'a mut NodeGraph,
+}
+
+fn menu_row(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+    let row_w = ui.available_width().max(210.0_f32);
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(row_w, 19.0_f32),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let hovered = enabled && resp.hovered();
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(1),
+            Color32::from_rgb(18, 18, 22),
+        );
+    }
+    let text_col = if hovered {
+        Color32::WHITE
+    } else if enabled {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_MUTED
+    };
+    let sc_col = if hovered {
+        Color32::WHITE
+    } else if enabled {
+        theme::TEXT_SECONDARY
+    } else {
+        theme::TEXT_MUTED
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 8.0_f32, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.5_f32),
+        text_col,
+    );
+    if !shortcut.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 8.0_f32, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            shortcut,
+            egui::FontId::proportional(10.5_f32),
+            sc_col,
+        );
+    }
+    enabled && resp.clicked()
+}
+
+pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
+    let has_clip = mc.snap.selected_clip_id.is_some();
+    let clip_id = mc.snap.selected_clip_id;
+
+    egui::TopBottomPanel::top("menu_bar")
+        .exact_height(24.0_f32)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG_BAR)
+                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                .inner_margin(egui::Margin::symmetric(8, 2)),
+        )
+        .show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                // 1. File
+                ui.menu_button("File", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "New Project...", "", true);
+                    let _ = menu_row(ui, "Open Recent Project", ">", false);
+                    let _ = menu_row(ui, "New Bin", "Ctrl+Shift+N", false);
+                    let _ = menu_row(ui, "New Smart Bin...", "", false);
+                    let _ = menu_row(ui, "New Timeline...", "Ctrl+N", false);
+                    let _ = menu_row(ui, "Close Timeline", "", false);
+                    if menu_row(ui, "Close Project", "", true) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if menu_row(ui, "Save Project", "Ctrl+S", true) {
+                        if let Ok(json) = mc.engine.export_project_json() {
+                            let _ = std::fs::write("project_export.json", json);
+                        }
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Save Project As...", "Ctrl+Shift+S", true) {
+                        if let Ok(json) = mc.engine.export_project_json() {
+                            let _ = std::fs::write("project_export_copy.json", json);
+                        }
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Create Timeline Backup...", "Ctrl+Alt+S", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Revert to Last Saved Version...", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Import", ">", false);
+                    let _ = menu_row(ui, "Import Project...", "", false);
+                    let _ = menu_row(ui, "Import Metadata To", ">", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Export", ">", false);
+                    if menu_row(ui, "Export Project...", "Ctrl+E", true) {
+                        if let Ok(json) = mc.engine.export_project_json() {
+                            let _ = std::fs::write("project_export.json", json);
+                        }
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Export Metadata From", ">", false);
+                    ui.separator();
+                    if menu_row(ui, "Quick Export...", "", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Deliver });
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if menu_row(ui, "Project Manager...", "Shift+0", true) {
+                        *mc.show_project_manager = true;
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Project Settings...", "Shift+9", false);
+                    let _ = menu_row(ui, "Project Notes...", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Media Management...", "", false);
+                    let _ = menu_row(ui, "Reconform from Bins...", "", false);
+                });
+
+                // 2. Edit
+                ui.menu_button("Edit", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    if menu_row(ui, "Undo", "Ctrl+Z", mc.snap.undo_depth > 0) {
+                        mc.engine.apply_action(Action::Undo);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Redo", "Ctrl+Shift+Z", mc.snap.redo_depth > 0) {
+                        mc.engine.apply_action(Action::Redo);
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "History", ">", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Cut", "Ctrl+X", has_clip);
+                    let _ = menu_row(ui, "Ripple Cut", "Ctrl+Shift+X", has_clip);
+                    let _ = menu_row(ui, "Copy", "Ctrl+C", has_clip);
+                    let _ = menu_row(ui, "Paste", "Ctrl+V", false);
+                    let _ = menu_row(ui, "Paste Insert", "Ctrl+Shift+V", false);
+                    ui.separator();
+                    if menu_row(ui, "Delete Selected", "Backspace", has_clip) {
+                        mc.engine.apply_action(Action::DeleteClip { ripple: false });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Ripple Delete", "Shift+Backspace", has_clip) {
+                        mc.engine.apply_action(Action::DeleteClip { ripple: true });
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Delete Gaps", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Select All", "Ctrl+A", true);
+                    if menu_row(ui, "Deselect All", "Ctrl+Shift+A", has_clip) {
+                        mc.engine.select_clip(None);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Insert", "F9", false);
+                    let _ = menu_row(ui, "Overwrite", "F10", false);
+                    let _ = menu_row(ui, "Replace", "F11", false);
+                    let _ = menu_row(ui, "Place on Top", "F12", false);
+                    let _ = menu_row(ui, "Ripple Overwrite", "Shift+F10", false);
+                    let _ = menu_row(ui, "Fit to Fill", "Shift+F11", false);
+                    let _ = menu_row(ui, "Append to End of Timeline", "Shift+F12", false);
+                });
+
+                // 3. Trim
+                ui.menu_button("Trim", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    if menu_row(ui, "Normal Edit Mode", "A", true) {
+                        mc.engine.apply_action(Action::SelectTool { tool: Tool::Select });
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Trim Mode", "T", false);
+                    let _ = menu_row(ui, "Range Selection Mode", "R", false);
+                    let _ = menu_row(ui, "Dynamic Trim Mode", "W", false);
+                    let _ = menu_row(ui, "Toggle Slip/Slide Mode", "S", false);
+                    if menu_row(ui, "Blade Edit Mode", "B", true) {
+                        mc.engine.apply_action(Action::SelectTool { tool: Tool::Blade });
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if menu_row(ui, "Trim Left -1f", "", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "left", -1);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Trim Left +1f", "", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "left", 1);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Trim Right -1f", "", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "right", -1);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Trim Right +1f", "", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "right", 1);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Trim Start", "Shift+[", false);
+                    let _ = menu_row(ui, "Trim End", "Shift+]", false);
+                    let _ = menu_row(ui, "Extend Edit", "E", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Fade In to Playhead", "Alt+Shift+D", false);
+                    let _ = menu_row(ui, "Fade Out to Playhead", "Alt+Shift+G", false);
+                    let _ = menu_row(ui, "Crossfade Selection", "", false);
+                });
+
+                // 4. Timeline
+                ui.menu_button("Timeline", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "Add Transition", "Ctrl+T", false);
+                    let _ = menu_row(ui, "Add Video Only Transition", "Alt+T", false);
+                    let _ = menu_row(ui, "Add Audio Only Transition", "Shift+T", false);
+                    ui.separator();
+                    if menu_row(ui, "Razor", "Ctrl+B", true) {
+                        mc.engine.apply_action(Action::SplitAtPlayhead);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Split Clips", "Ctrl+\\", true) {
+                        mc.engine.apply_action(Action::SplitAtPlayhead);
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Join Clips", "Alt+\\", false);
+                    let _ = menu_row(ui, "Detect Scene Cuts", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Multicam Editing", "Ctrl+Shift+\\", false);
+                    let _ = menu_row(ui, "Record Voiceover...", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Match Frame", "F", false);
+                    let _ = menu_row(ui, "Snapping", "N", true);
+                    let _ = menu_row(ui, "Linked Selection", "Ctrl+Shift+L", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Track Lock", ">", false);
+                    let _ = menu_row(ui, "Sync Lock", ">", false);
+                });
+
+                // 5. Clip
+                ui.menu_button("Clip", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "New Compound Clip...", "", false);
+                    let _ = menu_row(ui, "New Fusion Clip...", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Enable/Disable Clip", "D", has_clip);
+                    let _ = menu_row(ui, "Link Clips", "Ctrl+Alt+L", false);
+                    let _ = menu_row(ui, "Change Clip Duration...", "Ctrl+D", has_clip);
+                    let _ = menu_row(ui, "Clip Speed", ">", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Auto Align Clips", "", false);
+                    let _ = menu_row(ui, "Audio Operations", ">", false);
+                    let _ = menu_row(ui, "Render Cache", ">", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Find Clip in Media Pool", "Alt+F", has_clip);
+                });
+
+                // 6. Mark
+                ui.menu_button("Mark", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    if menu_row(ui, "Mark In", "I", true) {
+                        mc.engine.apply_action(Action::MarkIn);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Mark Out", "O", true) {
+                        mc.engine.apply_action(Action::MarkOut);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Clear In", "Alt+I", false);
+                    let _ = menu_row(ui, "Clear Out", "Alt+O", false);
+                    if menu_row(ui, "Clear In and Out", "Alt+X", true) {
+                        mc.engine.apply_action(Action::ClearMarks);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Mark Clip", "X", has_clip);
+                    let _ = menu_row(ui, "Create Subclip", "Alt+B", false);
+                    ui.separator();
+                    if menu_row(ui, "Add Marker", "M", true) {
+                        mc.engine.apply_action(Action::AddMarker);
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Modify Marker...", "Shift+M", false);
+                    let _ = menu_row(ui, "Delete Marker", "Alt+M", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Add Flag", ">", false);
+                    let _ = menu_row(ui, "Set Clip Color", ">", false);
+                });
+
+                // 7. View
+                ui.menu_button("View", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "Bypass Color and Fusion", ">", false);
+                    if menu_row(ui, "Source/Timeline Viewer", "Q", true) {
+                        mc.engine.apply_action(Action::ToggleViewerFocus);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if menu_row(ui, "Zoom to Fit", "Shift+Z", true) {
+                        mc.engine.apply_action(Action::ZoomToFit);
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Safe Area", ">", false);
+                    let _ = menu_row(ui, "Rulers", ">", false);
+                    let _ = menu_row(ui, "Guides", ">", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Show File Names", "", true);
+                    let _ = menu_row(ui, "Show Markers", ">", true);
+                    let _ = menu_row(ui, "Show Flags", ">", true);
+                });
+
+                // 8. Playback
+                ui.menu_button("Playback", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "Use Optimized Media if Available", "", true);
+                    let _ = menu_row(ui, "Proxy Handling", ">", false);
+                    let _ = menu_row(ui, "Timeline Playback Resolution", ">", false);
+                    let _ = menu_row(ui, "Render Cache", ">", false);
+                    ui.separator();
+                    if menu_row(ui, "Play Reverse", "J", true) {
+                        mc.engine.apply_action(Action::ShuttleReverse);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Stop", "K", true) {
+                        mc.engine.apply_action(Action::ShuttleStop);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Play Forward", "L", true) {
+                        mc.engine.apply_action(Action::ShuttleForward);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Pause/Start Playback", "Space", true) {
+                        mc.engine.apply_action(Action::TogglePlayPause);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if menu_row(ui, "Go to Start", "Home", true) {
+                        mc.engine.apply_action(Action::JumpBoundary { to_end: false });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Go to End", "End", true) {
+                        mc.engine.apply_action(Action::JumpBoundary { to_end: true });
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Loop/Unloop", "Ctrl+/", false);
+                });
+
+                // 9. Fusion
+                ui.menu_button("Fusion", |ui| {
+                    ui.set_min_width(200.0_f32);
+                    let _ = menu_row(ui, "Show Toolbar", "", true);
+                    let _ = menu_row(ui, "Fusion Settings...", "", false);
+                    if menu_row(ui, "Reset Composition", "", true) {
+                        *mc.fusion_graph = NodeGraph::fusion_default();
+                        ui.close_menu();
+                    }
+                    let _ = menu_row(ui, "Macro Editor...", "", false);
+                    let _ = menu_row(ui, "Import", ">", false);
+                    let _ = menu_row(ui, "Render All Savers", "", false);
+                });
+
+                // 10. Color
+                ui.menu_button("Color", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "Nodes", ">", true);
+                    if menu_row(ui, "Reset Selected Grade", "", has_clip) {
+                        mc.engine.update_selected_grade(ColorGrade::default());
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Reset Node Graph", "", true) {
+                        *mc.color_graph = NodeGraph::color_default();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Stills", ">", false);
+                    let _ = menu_row(ui, "Apply Grade", "", false);
+                    let _ = menu_row(ui, "Append Node Graph", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Auto Color", "Alt+Shift+C", false);
+                    let _ = menu_row(ui, "Printer Light Hotkeys", "Ctrl+Alt+`", false);
+                });
+
+                // 11. Fairlight
+                ui.menu_button("Fairlight", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    let _ = menu_row(ui, "Bus Format...", "", false);
+                    let _ = menu_row(ui, "Bus Assign...", "", false);
+                    let _ = menu_row(ui, "Presets Library...", "", false);
+                    let _ = menu_row(ui, "Link Group...", "", false);
+                    let _ = menu_row(ui, "VCA Assign...", "", false);
+                    let _ = menu_row(ui, "Patch Input/Output...", "", false);
+                    ui.separator();
+                    let _ = menu_row(ui, "Monitoring", ">", true);
+                    let _ = menu_row(ui, "Exclusive Solo", "", true);
+                    let _ = menu_row(ui, "Automation", ">", false);
+                    let _ = menu_row(ui, "Show Clip Gain Line", "", true);
+                });
+
+                // 12. Workspace
+                ui.menu_button("Workspace", |ui| {
+                    ui.set_min_width(220.0_f32);
+                    ui.menu_button("Switch to Page", |ui| {
+                        for page in Page::ALL {
+                            if ui
+                                .button(format!("{}    {}", page.label(), page.shortcut_hint()))
+                                .clicked()
+                            {
+                                mc.engine.apply_action(Action::SwitchPage { page });
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if menu_row(ui, "Toggle Media Pool", "", true) {
+                        *mc.show_media_pool = !*mc.show_media_pool;
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Toggle Inspector", "", true) {
+                        *mc.show_inspector = !*mc.show_inspector;
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Reset UI Layout", "", true) {
+                        *mc.show_media_pool = true;
+                        *mc.show_inspector = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let _ = menu_row(ui, "Video Scopes", ">", true);
+                    let _ = menu_row(ui, "Console", "F6", false);
+                    let _ = menu_row(ui, "Scripts", ">", false);
+                });
+
+                // 13. Help
+                ui.menu_button("Help", |ui| {
+                    if menu_row(ui, "Keyboard Shortcuts", "?", true) {
+                        *mc.show_shortcuts = true;
+                        ui.close_menu();
+                    }
+                });
+            });
+        });
+}

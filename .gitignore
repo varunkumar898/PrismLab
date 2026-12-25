@@ -1,0 +1,7 @@
+/target
+/project_export*.json
+/render_job.json
+/projects_index.json
+*.log
+.DS_Store
+Thumbs.db
