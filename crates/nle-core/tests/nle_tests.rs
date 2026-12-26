@@ -1,8 +1,10 @@
 use nle_core::{
-    Action, BitDepth, CodecFamily, ColorGrade, ContainerFormat, CoreError, EditorEngine,
-    FrameCache, FrameKey, KeyEvent, KeyframeEntry, KeyframeIndex, MediaDecoder, MediaStreamInfo,
-    Page, PixelFormat, RenderPolicy, StreamProfile, SyntheticFrameDecoder, Timecode, Tool,
-    ViewerFocus, detect_container, resolve_shortcut, select_render_policy,
+    Action, BitDepth, CodecFamily, ColorGrade, ColorPrimaries, ColorRange, ContainerFormat,
+    CoreError, EditorEngine, FrameCache, FrameKey, KeyEvent, KeyframeEntry, KeyframeIndex,
+    MatrixCoefficients, MediaDecoder, MediaStreamInfo, Page, PixelFormat, RationalFps,
+    RenderPolicy, StreamProfile, SyntheticFrameDecoder, Timecode, Tool, TransferCharacteristics,
+    ViewerFocus, compute_pcm_peaks, detect_container, relink_media_path, resolve_shortcut,
+    select_render_policy, validate_project,
 };
 
 fn key(k: &str, ctrl: bool, shift: bool, alt: bool) -> KeyEvent {
@@ -183,16 +185,104 @@ fn trim_move_track_controls_and_media_append() -> Result<(), CoreError> {
         .map(|t| t.id);
     assert_eq!(moved_track, Some(2));
 
+    // Verify revision-based Arc<Project> sharing avoids deep clone per frame.
+    let s1 = engine.snapshot();
+    let s2 = engine.snapshot();
+    assert_eq!(s1.revision, s2.revision);
+    assert!(std::sync::Arc::ptr_eq(&s1.project, &s2.project));
+
     // Append media asset onto track 1 and verify JSON round-trip.
     let new_id = engine.append_media_asset(3, 1, None);
     assert!(new_id.is_some());
     let json = engine
         .export_project_json()
         .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
-    engine
-        .import_project_json(&json)
-        .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
+    engine.import_project_json(&json)?;
     assert_eq!(engine.snapshot().project.name, "CleanRoom_Studio_Demo");
+    Ok(())
+}
+
+#[test]
+fn phase1_validation_source_clamp_reject_track_undo_and_autosave() -> Result<(), CoreError> {
+    let mut engine = EditorEngine::new_demo()?;
+
+    // 1. Source media length clamping on right trim (clip 101 -> asset 1, duration 180).
+    assert!(engine.trim_clip(101, "right", 500));
+    let dur = engine
+        .snapshot()
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter())
+        .find(|c| c.id == 101)
+        .map(|c| c.duration_frames);
+    assert_eq!(dur, Some(180));
+
+    // 2. Reject invalid destination track ID (no silent fallback to source track).
+    assert!(!engine.move_clip(101, 48, Some(999)));
+
+    // 3. Mute, lock, and In/Out marks are all undoable.
+    let u0 = engine.snapshot().undo_depth;
+    assert!(engine.toggle_track_mute(3));
+    assert!(engine.snapshot().undo_depth == u0 + 1);
+    engine.apply_action(Action::Undo);
+    let a1_muted = engine
+        .snapshot()
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .find(|t| t.id == 3)
+        .map(|t| t.muted);
+    assert_eq!(a1_muted, Some(false));
+
+    engine.apply_action(Action::MarkIn);
+    assert!(engine.snapshot().project.timeline.mark_in.is_some());
+    engine.apply_action(Action::Undo);
+    assert!(engine.snapshot().project.timeline.mark_in.is_none());
+
+    // 4. Validation catches bad FPS, negative duration, overflow, missing asset, mark order.
+    let base = (*engine.snapshot().project).clone();
+    let mut bad_fps = base.clone();
+    bad_fps.timeline.fps = 0;
+    assert!(validate_project(&bad_fps).is_err());
+
+    let mut bad_marks = base.clone();
+    bad_marks.timeline.mark_in = Some(50);
+    bad_marks.timeline.mark_out = Some(10);
+    assert!(validate_project(&bad_marks).is_err());
+
+    let mut overflow = base.clone();
+    overflow.timeline.tracks[0].clips[0].start_frame = i64::MAX - 5;
+    overflow.timeline.tracks[0].clips[0].duration_frames = 20;
+    assert!(validate_project(&overflow).is_err());
+
+    let mut bad_asset = base;
+    bad_asset.timeline.tracks[0].clips[0].asset_id = Some(42_424);
+    assert!(validate_project(&bad_asset).is_err());
+
+    // 5. Atomic save, load, autosave, and crash recovery.
+    let tmp_dir = std::env::temp_dir().join("prismlab_phase1_test");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let proj_path = tmp_dir.join("test.plp.json");
+    engine.save_project_atomic(&proj_path)?;
+    assert!(!engine.is_dirty());
+
+    engine.apply_action(Action::AddMarker);
+    assert!(engine.is_dirty());
+    let recovered = engine.autosave_to(&tmp_dir.join("autosave"))?;
+    assert!(recovered.is_some());
+
+    let mut fresh = EditorEngine::new_empty()?;
+    assert!(fresh.recover_latest_autosave(&tmp_dir.join("autosave"))?.is_some());
+    assert_eq!(fresh.snapshot().project.name, "CleanRoom_Studio_Demo");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    // 6. PrismLab renamed page labels.
+    assert_eq!(Page::Fusion.label(), "Compose");
+    assert_eq!(Page::Fairlight.label(), "Audio");
+    assert_eq!(Page::Deliver.label(), "Export");
     Ok(())
 }
 
@@ -202,21 +292,86 @@ fn synthetic_ffi_decoder_produces_expected_descriptors() {
         MediaStreamInfo {
             width: 3840,
             height: 2160,
-            fps: 24,
+            fps: RationalFps { num: 24_000, den: 1_001 },
             duration_frames: 100,
             sample_rate_hz: 48_000,
             channels: 2,
+            primaries: ColorPrimaries::Bt709,
+            transfer: TransferCharacteristics::Bt709,
+            matrix: MatrixCoefficients::Bt709,
+            range: ColorRange::Limited,
         },
         PixelFormat::Rgba8,
     );
     let v = decoder.decode_video_desc(10);
-    assert_eq!(v.map(|d| d.stride_bytes), Some(3840 * 4));
+    assert_eq!(v.map(|d| d.planes[0].stride_bytes), Some(3840 * 4));
+    assert_eq!(v.map(|d| d.plane_count), Some(1));
     assert_eq!(v.map(|d| d.pts_frame), Some(10));
     assert!(decoder.decode_video_desc(100).is_none());
 
+    // Verify NV12 vs P010 multi-plane stride fix.
+    let nv12 = nle_core::VideoFrameDesc::build(
+        1920,
+        1080,
+        PixelFormat::Nv12,
+        0,
+        nle_core::ColorInfo::default(),
+    );
+    assert_eq!(nv12.plane_count, 2);
+    assert_eq!(nv12.planes[0].stride_bytes, 1920);
+    assert_eq!(nv12.planes[1].stride_bytes, 1920);
+    assert_eq!(nv12.planes[1].height, 540);
+    assert_eq!(nv12.planes[1].offset_bytes, 1920 * 1080);
+
+    let p010 = nle_core::VideoFrameDesc::build(
+        1920,
+        1080,
+        PixelFormat::P010,
+        0,
+        nle_core::ColorInfo {
+            primaries: ColorPrimaries::Bt2020,
+            transfer: TransferCharacteristics::Pq,
+            matrix: MatrixCoefficients::Bt2020Ncl,
+            range: ColorRange::Limited,
+        },
+    );
+    assert_eq!(p010.plane_count, 2);
+    assert_eq!(p010.planes[0].stride_bytes, 3840);
+    assert_eq!(p010.planes[1].stride_bytes, 3840);
+    assert_eq!(p010.planes[1].height, 540);
+    assert_eq!(p010.planes[1].offset_bytes, 3840 * 1080);
+
+    // Rational 24000/1001 fps cadence: 48000 / 23.976 = 2002 samples per frame (not 48000/23).
     let a = decoder.decode_audio_desc(10);
-    assert_eq!(a.map(|d| d.frame_count), Some(2000));
+    assert_eq!(a.map(|d| d.frame_count), Some((48_000 * 1001) / 24_000));
     assert_eq!(a.map(|d| d.channels), Some(2));
+}
+
+#[test]
+fn phase2_keyframe_autosort_pcm_peaks_and_relinking() -> Result<(), CoreError> {
+    // Out-of-order inserts must stay sorted automatically.
+    let mut idx = KeyframeIndex::default();
+    idx.push(KeyframeEntry { pts_frame: 96, byte_offset: 300, size_bytes: 50 });
+    idx.push(KeyframeEntry { pts_frame: 0, byte_offset: 0, size_bytes: 50 });
+    idx.push(KeyframeEntry { pts_frame: 48, byte_offset: 150, size_bytes: 50 });
+    assert_eq!(idx.lookup_floor(50).map(|e| e.pts_frame), Some(48));
+    assert_eq!(idx.lookup_floor(0).map(|e| e.pts_frame), Some(0));
+
+    // Real PCM peak extraction.
+    let peaks = compute_pcm_peaks(&[0, 16_383, -32_767, 0], 2);
+    assert_eq!(peaks.len(), 2);
+    assert!(peaks[0] > 0.49 && peaks[0] < 0.51);
+    assert!(peaks[1] > 0.99);
+
+    // Relinking finds moved file by filename in search dirs.
+    let dir = std::env::temp_dir().join("prismlab_relink_test");
+    std::fs::create_dir_all(&dir)?;
+    let moved = dir.join("clip_a.mov");
+    std::fs::write(&moved, b"stub")?;
+    let found = relink_media_path(std::path::Path::new("/nonexistent/clip_a.mov"), std::slice::from_ref(&dir));
+    assert_eq!(found, Some(moved));
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
 }
 
 #[test]

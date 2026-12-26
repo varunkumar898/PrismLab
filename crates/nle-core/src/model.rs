@@ -1,20 +1,28 @@
+use crate::ffi::{ColorInfo, RationalFps};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::PathBuf;
 
-/// Studio workflow pages modeled after professional color/NLE suites.
+/// Studio workflow pages using PrismLab's own naming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Page {
     Media,
     Cut,
     Edit,
+    #[serde(alias = "compose")]
     Fusion,
     Color,
+    #[serde(alias = "audio")]
     Fairlight,
+    #[serde(alias = "export")]
     Deliver,
+    Plugins,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Media,
         Self::Cut,
         Self::Edit,
@@ -22,6 +30,7 @@ impl Page {
         Self::Color,
         Self::Fairlight,
         Self::Deliver,
+        Self::Plugins,
     ];
 
     #[must_use]
@@ -30,10 +39,11 @@ impl Page {
             Self::Media => "Media",
             Self::Cut => "Cut",
             Self::Edit => "Edit",
-            Self::Fusion => "Fusion",
+            Self::Fusion => "Compose",
             Self::Color => "Color",
-            Self::Fairlight => "Fairlight",
-            Self::Deliver => "Deliver",
+            Self::Fairlight => "Audio",
+            Self::Deliver => "Export",
+            Self::Plugins => "Plugins",
         }
     }
 
@@ -47,6 +57,7 @@ impl Page {
             Self::Color => "Shift+6",
             Self::Fairlight => "Shift+7",
             Self::Deliver => "Shift+8",
+            Self::Plugins => "Shift+9",
         }
     }
 }
@@ -121,6 +132,8 @@ impl Default for ColorGrade {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: u64,
+    #[serde(default)]
+    pub asset_id: Option<u64>,
     pub name: String,
     pub track_id: u64,
     pub start_frame: i64,
@@ -133,7 +146,7 @@ pub struct Clip {
 impl Clip {
     #[must_use]
     pub const fn end_frame(&self) -> i64 {
-        self.start_frame + self.duration_frames
+        self.start_frame.saturating_add(self.duration_frames)
     }
 }
 
@@ -163,6 +176,92 @@ pub struct MediaAsset {
     pub resolution: String,
     pub codec: String,
     pub fps: u32,
+    /// Absolute or project-relative media location. Missing files are reported as offline and can be relinked.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub fps_rational: Option<RationalFps>,
+    #[serde(default)]
+    pub color: Option<ColorInfo>,
+    #[serde(default)]
+    pub has_audio: bool,
+    #[serde(default)]
+    pub sample_rate_hz: u32,
+    #[serde(default)]
+    pub channels: u16,
+    #[serde(default)]
+    pub proxy_path: Option<PathBuf>,
+}
+
+impl MediaAsset {
+    /// True when the asset points at a file that currently exists on disk.
+    #[must_use]
+    pub fn is_online(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| path.is_file())
+    }
+
+    /// Effective stream profile used by the lossless-first export planner.
+    #[must_use]
+    pub fn stream_profile(&self) -> crate::media_engine::StreamProfile {
+        use crate::media_engine::{BitDepth, CodecFamily, ContainerFormat, StreamProfile};
+        let codec_text = self.codec.to_ascii_lowercase();
+        let codec = if codec_text.contains("prores") {
+            CodecFamily::ProRes
+        } else if codec_text.contains("dnx") {
+            CodecFamily::DnxHr
+        } else if codec_text.contains("hevc") || codec_text.contains("h265") || codec_text.contains("h.265") {
+            CodecFamily::Hevc
+        } else if codec_text.contains("av1") {
+            CodecFamily::Av1
+        } else if codec_text.contains("vp9") {
+            CodecFamily::Vp9
+        } else if codec_text.contains("h264") || codec_text.contains("h.264") {
+            CodecFamily::H264
+        } else if codec_text.contains("pcm") || codec_text.contains("wav") {
+            CodecFamily::Pcm
+        } else if codec_text.contains("raw") {
+            CodecFamily::Raw
+        } else {
+            CodecFamily::Unknown
+        };
+        let bit_depth = if codec_text.contains("12") {
+            BitDepth::Bit12
+        } else if codec_text.contains("16f") || codec_text.contains("float16") {
+            BitDepth::Float16
+        } else if codec_text.contains("10") {
+            BitDepth::Bit10
+        } else {
+            BitDepth::Bit8
+        };
+        let container = match self
+            .path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("mov") => ContainerFormat::Mov,
+            Some("mp4" | "m4v") => ContainerFormat::Mp4,
+            Some("mkv") => ContainerFormat::Mkv,
+            Some("mxf") => ContainerFormat::Mxf,
+            Some("avi") => ContainerFormat::Avi,
+            Some("wav") => ContainerFormat::Wav,
+            _ => ContainerFormat::Unknown,
+        };
+        StreamProfile {
+            container,
+            codec,
+            bit_depth,
+            width: self.width,
+            height: self.height,
+            fps: self.fps,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -207,4 +306,210 @@ pub struct Project {
     pub name: String,
     pub media_pool: Vec<MediaAsset>,
     pub timeline: Timeline,
+}
+
+/// Validation failure returned when loading or importing a malformed project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationError {
+    pub message: String,
+}
+
+impl ValidationError {
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+/// Validates project integrity: unique IDs, valid FPS, non-negative bounds,
+/// overflow safety, valid media/track references, and marker/mark invariants.
+pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
+    let tl = &project.timeline;
+    if tl.fps == 0 || tl.fps > 240 {
+        return Err(ValidationError::new(format!(
+            "invalid timeline fps: {} (expected 1..=240)",
+            tl.fps
+        )));
+    }
+    if tl.playhead_frame < 0 {
+        return Err(ValidationError::new(format!(
+            "negative playhead_frame: {}",
+            tl.playhead_frame
+        )));
+    }
+    if let Some(mi) = tl.mark_in
+        && mi < 0
+    {
+        return Err(ValidationError::new(format!("negative mark_in: {mi}")));
+    }
+    if let Some(mo) = tl.mark_out
+        && mo < 0
+    {
+        return Err(ValidationError::new(format!("negative mark_out: {mo}")));
+    }
+    if let (Some(mi), Some(mo)) = (tl.mark_in, tl.mark_out)
+        && mo < mi
+    {
+        return Err(ValidationError::new(format!(
+            "mark_out ({mo}) must be >= mark_in ({mi})"
+        )));
+    }
+
+    // Validate media pool assets and collect valid IDs.
+    let mut asset_ids = BTreeSet::new();
+    for asset in &project.media_pool {
+        if !asset_ids.insert(asset.id) {
+            return Err(ValidationError::new(format!(
+                "duplicate media asset id: {}",
+                asset.id
+            )));
+        }
+        if asset.fps == 0 || asset.fps > 240 {
+            return Err(ValidationError::new(format!(
+                "invalid media asset {} fps: {}",
+                asset.id, asset.fps
+            )));
+        }
+        if asset.duration_frames <= 0 {
+            return Err(ValidationError::new(format!(
+                "media asset {} duration_frames must be > 0, got {}",
+                asset.id, asset.duration_frames
+            )));
+        }
+        if asset.width > 16_384 || asset.height > 16_384 {
+            return Err(ValidationError::new(format!(
+                "media asset {} dimensions {}x{} exceed the 16384 px limit",
+                asset.id, asset.width, asset.height
+            )));
+        }
+        if let Some(path) = &asset.path {
+            let raw = path.to_string_lossy();
+            if raw.trim().is_empty() || raw.contains('\0') {
+                return Err(ValidationError::new(format!(
+                    "media asset {} has an invalid media path reference",
+                    asset.id
+                )));
+            }
+        }
+        if let Some(fps) = asset.fps_rational
+            && (fps.num == 0 || fps.den == 0 || fps.num > 1000 * fps.den)
+        {
+            return Err(ValidationError::new(format!(
+                "media asset {} has invalid rational fps {}/{}",
+                asset.id, fps.num, fps.den
+            )));
+        }
+        if asset.sample_rate_hz > 384_000 || asset.channels > 32 {
+            return Err(ValidationError::new(format!(
+                "media asset {} has invalid audio parameters ({} Hz, {} ch)",
+                asset.id, asset.sample_rate_hz, asset.channels
+            )));
+        }
+    }
+
+    // Validate tracks & clips.
+    let mut track_ids = BTreeSet::new();
+    let mut clip_ids = BTreeSet::new();
+    for track in &tl.tracks {
+        if !track_ids.insert(track.id) {
+            return Err(ValidationError::new(format!(
+                "duplicate track id: {}",
+                track.id
+            )));
+        }
+        for clip in &track.clips {
+            if !clip_ids.insert(clip.id) {
+                return Err(ValidationError::new(format!(
+                    "duplicate clip id: {}",
+                    clip.id
+                )));
+            }
+            if clip.track_id != track.id {
+                return Err(ValidationError::new(format!(
+                    "clip {} track_id ({}) does not match parent track {}",
+                    clip.id, clip.track_id, track.id
+                )));
+            }
+            if clip.start_frame < 0 {
+                return Err(ValidationError::new(format!(
+                    "clip {} has negative start_frame: {}",
+                    clip.id, clip.start_frame
+                )));
+            }
+            if clip.duration_frames <= 0 {
+                return Err(ValidationError::new(format!(
+                    "clip {} duration_frames must be > 0, got {}",
+                    clip.id, clip.duration_frames
+                )));
+            }
+            if clip.source_in_frame < 0 {
+                return Err(ValidationError::new(format!(
+                    "clip {} has negative source_in_frame: {}",
+                    clip.id, clip.source_in_frame
+                )));
+            }
+            if clip.start_frame.checked_add(clip.duration_frames).is_none() {
+                return Err(ValidationError::new(format!(
+                    "clip {} overflows end_frame ({} + {})",
+                    clip.id, clip.start_frame, clip.duration_frames
+                )));
+            }
+            if let Some(aid) = clip.asset_id
+                && !asset_ids.contains(&aid)
+            {
+                return Err(ValidationError::new(format!(
+                    "clip {} references missing media asset id {aid}",
+                    clip.id
+                )));
+            }
+        }
+    }
+
+    // Validate markers.
+    let mut marker_ids = BTreeSet::new();
+    for marker in &tl.markers {
+        if !marker_ids.insert(marker.id) {
+            return Err(ValidationError::new(format!(
+                "duplicate marker id: {}",
+                marker.id
+            )));
+        }
+        if marker.frame < 0 {
+            return Err(ValidationError::new(format!(
+                "marker {} has negative frame: {}",
+                marker.id, marker.frame
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+/// Computes the next safe unused entity ID across tracks, clips, assets, and markers.
+#[must_use]
+pub fn next_available_id(project: &Project) -> u64 {
+    let mut max_id = 0_u64;
+    for asset in &project.media_pool {
+        max_id = max_id.max(asset.id);
+    }
+    for track in &project.timeline.tracks {
+        max_id = max_id.max(track.id);
+        for clip in &track.clips {
+            max_id = max_id.max(clip.id);
+        }
+    }
+    for marker in &project.timeline.markers {
+        max_id = max_id.max(marker.id);
+    }
+    max_id.saturating_add(1)
 }

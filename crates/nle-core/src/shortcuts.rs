@@ -56,6 +56,7 @@ pub fn shortcut_catalog() -> Vec<ShortcutDoc> {
         ShortcutDoc { binding: "Shift+6", action: "Color Page", category: "Pages" },
         ShortcutDoc { binding: "Shift+7", action: "Fairlight Page", category: "Pages" },
         ShortcutDoc { binding: "Shift+8", action: "Deliver Page", category: "Pages" },
+        ShortcutDoc { binding: "Shift+9", action: "Plugins Page", category: "Pages" },
         ShortcutDoc { binding: "Space", action: "Play / Pause", category: "Transport" },
         ShortcutDoc { binding: "J / K / L", action: "Reverse / Stop / Forward Shuttle", category: "Transport" },
         ShortcutDoc { binding: "Left / Right", action: "Step Frame -1 / +1", category: "Transport" },
@@ -107,6 +108,7 @@ pub fn resolve_shortcut(event: &KeyEvent) -> Option<Action> {
             "6" | "^" => return Some(Action::SwitchPage { page: Page::Color }),
             "7" | "&" => return Some(Action::SwitchPage { page: Page::Fairlight }),
             "8" | "*" => return Some(Action::SwitchPage { page: Page::Deliver }),
+            "9" | "(" => return Some(Action::SwitchPage { page: Page::Plugins }),
             "z" => return Some(Action::ZoomToFit),
             _ => {}
         }

@@ -1,0 +1,38 @@
+PrismLab - Third-Party Licenses
+===============================
+
+PrismLab contains only original source code and depends solely on open-source Rust crates
+published on crates.io under permissive licenses. No proprietary SDKs, decompiled code, or
+third-party application binaries are included or linked.
+
+Direct dependencies (locked versions from Cargo.lock):
+
+| Crate       | Version | License               | Purpose                                                        |
+|-------------|---------|-----------------------|----------------------------------------------------------------|
+| eframe      | 0.31.1  | MIT OR Apache-2.0     | Native desktop windowing and OpenGL frame host                 |
+| egui        | 0.31.1  | MIT OR Apache-2.0     | Immediate-mode UI rendering and widgets                        |
+| rayon       | 1.12.0  | MIT OR Apache-2.0     | Bounded work-stealing CPU thread pool                          |
+| serde       | 1.0.229 | MIT OR Apache-2.0     | Serialization/deserialization traits                           |
+| serde_json  | 1.0.157 | MIT OR Apache-2.0     | Project/manifest JSON persistence, plugin JSON-lines protocol  |
+| image       | 0.25.10 | MIT OR Apache-2.0     | PNG/JPEG/TIFF/WebP encode and decode (no default features)     |
+| wgpu        | 24.0.5  | MIT OR Apache-2.0     | Optional GPU grading backend (WGSL compute shader)             |
+| pollster    | 0.4.0   | Apache-2.0 OR MIT     | Minimal executor used to block on wgpu device/buffer futures   |
+| quick-xml   | 0.37.5  | MIT OR Apache-2.0     | Safe XML parsing for SVG title subset and FCPXML validation   |
+| tokio       | 1.54.1  | MIT                   | Async runtime for the localhost HTTP API server (nle-app)      |
+| httparse    | 1.10.1  | MIT OR Apache-2.0     | Strict HTTP/1.x request parser (nle-app)                       |
+| proptest    | 1.12.0  | MIT OR Apache-2.0     | Development-only property/fuzz tests for parsers and codecs    |
+
+Transitive crates are locked in Cargo.lock and remain under their respective permissive
+open-source licenses (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, MPL-2.0,
+Unicode-3.0, CC0-1.0, BSL-1.0). Their full license texts are available from the crates.io
+packages recorded in Cargo.lock.
+
+Optional external tools (not distributed with PrismLab):
+- FFmpeg / ffprobe are invoked only as optional subprocesses when present on PATH for media
+  probing, transcoding and export. They are not bundled or linked. Their license depends on
+  how the user's system build was configured (LGPL-2.1+ or GPL-2.0+).
+- OpenColorIO / ACES configuration files and third-party fonts, LUTs, SVG/Lottie assets and
+  plugins loaded by the user keep their own licenses; PrismLab surfaces license metadata and
+  warnings for plugin bundles and font files but does not relicense user-supplied content.
+
+All PrismLab crate sources are dual-licensed MIT OR Apache-2.0.

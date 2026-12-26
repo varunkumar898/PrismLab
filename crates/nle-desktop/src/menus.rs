@@ -370,11 +370,11 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Loop/Unloop", "Ctrl+/", false);
                 });
 
-                // 9. Fusion
-                ui.menu_button("Fusion", |ui| {
+                // 9. Compose
+                ui.menu_button("Compose", |ui| {
                     ui.set_min_width(200.0_f32);
                     let _ = menu_row(ui, "Show Toolbar", "", true);
-                    let _ = menu_row(ui, "Fusion Settings...", "", false);
+                    let _ = menu_row(ui, "Compose Settings...", "", false);
                     if menu_row(ui, "Reset Composition", "", true) {
                         *mc.fusion_graph = NodeGraph::fusion_default();
                         ui.close_menu();
@@ -405,8 +405,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Printer Light Hotkeys", "Ctrl+Alt+`", false);
                 });
 
-                // 11. Fairlight
-                ui.menu_button("Fairlight", |ui| {
+                // 11. Audio
+                ui.menu_button("Audio", |ui| {
                     ui.set_min_width(220.0_f32);
                     let _ = menu_row(ui, "Bus Format...", "", false);
                     let _ = menu_row(ui, "Bus Assign...", "", false);

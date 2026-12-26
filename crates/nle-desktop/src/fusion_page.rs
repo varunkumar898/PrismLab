@@ -1,7 +1,18 @@
 use crate::nodes::{self, NodeGraph, NodeKind};
+use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Pos2, Sense, Stroke, Vec2};
-use nle_core::{Action, EditorEngine, EditorSnapshot};
+use nle_core::{Action, EditorEngine, EditorSnapshot, RgbaImage};
+
+#[derive(Debug)]
+struct GraphEvalCache {
+    graph_fp: u64,
+    revision: u64,
+    frame: i64,
+    output: RgbaImage,
+    status: String,
+    ok: bool,
+}
 
 #[derive(Debug)]
 pub struct FusionPageState {
@@ -12,6 +23,9 @@ pub struct FusionPageState {
     pub fx_ratio: f32,
     pub insp_ratio: f32,
     pub viewer_ratio: f32,
+    pub preview: PreviewTexture,
+    pub preview_input: PreviewTexture,
+    eval_cache: Option<GraphEvalCache>,
 }
 
 impl Default for FusionPageState {
@@ -21,7 +35,7 @@ impl Default for FusionPageState {
 }
 
 impl FusionPageState {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             show_effects: true,
             show_inspector: true,
@@ -30,7 +44,53 @@ impl FusionPageState {
             fx_ratio: 0.17_f32,
             insp_ratio: 0.22_f32,
             viewer_ratio: 0.50_f32,
+            preview: PreviewTexture::default(),
+            preview_input: PreviewTexture::default(),
+            eval_cache: None,
         }
+    }
+
+    fn evaluate_if_needed(
+        &mut self,
+        graph: &NodeGraph,
+        engine: &mut EditorEngine,
+        revision: u64,
+        frame: i64,
+    ) -> RgbaImage {
+        let base = engine.preview_frame(320, 180);
+        let fp = graph.fingerprint();
+        let fresh = self.eval_cache.as_ref().is_some_and(|cache| {
+            cache.graph_fp == fp && cache.revision == revision && cache.frame == frame
+        });
+        if fresh {
+            if let Some(cache) = &self.eval_cache {
+                return cache.output.clone();
+            }
+        }
+        let (output, status, ok) = match graph.to_exec_graph().evaluate(&base, frame) {
+            Ok(image) => {
+                let order = graph
+                    .to_exec_graph()
+                    .topological_order()
+                    .map(|o| o.len())
+                    .unwrap_or(0);
+                (
+                    image,
+                    format!("ExecGraph OK · {order} nodes evaluated · frame {frame}"),
+                    true,
+                )
+            }
+            Err(err) => (base.clone(), format!("ExecGraph error: {err}"), false),
+        };
+        self.eval_cache = Some(GraphEvalCache {
+            graph_fp: fp,
+            revision,
+            frame,
+            output: output.clone(),
+            status,
+            ok,
+        });
+        output
     }
 }
 
@@ -168,13 +228,46 @@ pub fn draw_fusion_page(
         // Center: Dual Viewers + Splitter + Frame Ruler/Toolbar + Nodes Canvas
         ui.allocate_ui_with_layout(Vec2::new(center_w, avail.y), egui::Layout::top_down(egui::Align::Min), |ui| {
             let vw = (center_w - 6.0_f32) * 0.5_f32;
+            let frame_idx = snap.project.timeline.playhead_frame;
+            let input_img = engine.preview_frame(320, 180);
+            let output_img = state.evaluate_if_needed(graph, engine, snap.revision, frame_idx);
+            let graph_fp = graph.fingerprint();
+            let (eval_status, eval_ok) = state
+                .eval_cache
+                .as_ref()
+                .map(|c| (c.status.clone(), c.ok))
+                .unwrap_or_else(|| ("ExecGraph idle".to_owned(), true));
             ui.horizontal(|ui| {
-                for title in ["100%  Viewer 1  [1]", "100%  Viewer 2  [2]"] {
+                for (idx, title) in ["100%  Viewer 1  [1]", "100%  Viewer 2  [2]"].into_iter().enumerate() {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(vw, viewer_h), Sense::hover());
                     let p = ui.painter_at(r);
                     p.rect_filled(r, CornerRadius::ZERO, theme::BG_VIEWER);
                     p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), egui::StrokeKind::Inside);
+                    if idx == 0 {
+                        state.preview.paint_with_source(
+                            ui,
+                            r,
+                            &output_img,
+                            (snap.revision, frame_idx, graph_fp, "fusion_viewer1"),
+                        );
+                    } else {
+                        state.preview_input.paint_with_source(
+                            ui,
+                            r,
+                            &input_img,
+                            (snap.revision, frame_idx, 0, "fusion_viewer2"),
+                        );
+                    }
                     p.text(Pos2::new(r.left() + 8.0_f32, r.top() + 6.0_f32), egui::Align2::LEFT_TOP, title, egui::FontId::monospace(9.5_f32), theme::TEXT_MUTED);
+                    if idx == 0 {
+                        p.text(
+                            Pos2::new(r.left() + 8.0_f32, r.bottom() - 6.0_f32),
+                            egui::Align2::LEFT_BOTTOM,
+                            &eval_status,
+                            egui::FontId::monospace(9.0_f32),
+                            if eval_ok { theme::ACCENT_GREEN } else { theme::ACCENT_RED },
+                        );
+                    }
                 }
             });
 
