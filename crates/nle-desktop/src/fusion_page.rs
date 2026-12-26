@@ -57,7 +57,8 @@ impl FusionPageState {
         revision: u64,
         frame: i64,
     ) -> RgbaImage {
-        let base = engine.preview_frame(320, 180);
+        let (pw, ph) = engine.preview_dimensions(1920, 1080);
+        let base = engine.preview_frame(pw, ph);
         let fp = graph.fingerprint();
         let fresh = self.eval_cache.as_ref().is_some_and(|cache| {
             cache.graph_fp == fp && cache.revision == revision && cache.frame == frame

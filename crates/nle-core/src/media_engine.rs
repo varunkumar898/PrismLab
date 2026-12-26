@@ -461,10 +461,11 @@ pub fn relink_media_path(original_path: &Path, search_dirs: &[PathBuf]) -> Optio
     None
 }
 
-/// Probes whether `ffmpeg` is available on the host PATH without shell invocation.
+/// Probes whether `ffmpeg` is available next to PrismLab or on `PATH` without shell invocation.
 #[must_use]
 pub fn probe_ffmpeg_version() -> Option<String> {
-    let output = Command::new("ffmpeg").arg("-version").output().ok()?;
+    let ffmpeg = crate::ffi::resolve_tool("ffmpeg")?;
+    let output = Command::new(ffmpeg).arg("-version").output().ok()?;
     if !output.status.success() {
         return None;
     }

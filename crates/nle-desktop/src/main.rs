@@ -18,7 +18,7 @@ use nle_core::{
     Action, EditorEngine, EditorSnapshot, KeyEvent, Page, resolve_shortcut, shortcut_catalog,
 };
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn main() -> ExitCode {
     let engine = match EditorEngine::new_empty() {
@@ -65,6 +65,8 @@ fn main() -> ExitCode {
                 pm_state: project_manager::ProjectManagerState::load(),
                 fusion_graph: nodes::NodeGraph::fusion_default(),
                 color_graph: nodes::NodeGraph::color_default(),
+                last_playback_tick: Instant::now(),
+                last_autosave: Instant::now(),
             }))
         }),
     );
@@ -92,9 +94,51 @@ struct StudioApp {
     pm_state: project_manager::ProjectManagerState,
     fusion_graph: nodes::NodeGraph,
     color_graph: nodes::NodeGraph,
+    last_playback_tick: Instant,
+    last_autosave: Instant,
 }
 
 impl StudioApp {
+    /// Imports files or folders dragged onto the window on a background thread (Task 1.3).
+    /// On Edit or Cut, imported clips are also placed directly on the timeline.
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let paths: Vec<std::path::PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if paths.is_empty() {
+            return;
+        }
+        let append_to_timeline = matches!(
+            self.engine.snapshot().active_page,
+            Page::Edit | Page::Cut
+        );
+        if paths.len() == 1 && paths[0].is_dir() {
+            self.engine.start_import_folder(&paths[0], append_to_timeline);
+        } else {
+            let mut expanded = Vec::new();
+            for path in paths {
+                if path.is_dir() {
+                    if let Ok(entries) = std::fs::read_dir(&path) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_file() {
+                                expanded.push(p);
+                            }
+                        }
+                    }
+                } else {
+                    expanded.push(path);
+                }
+            }
+            self.engine.start_import_paths(expanded, append_to_timeline);
+        }
+        self.media_state.status_msg = self.engine.snapshot().last_status;
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let mut events = Vec::new();
         ctx.input(|input| {
@@ -276,11 +320,27 @@ impl StudioApp {
 impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_shortcuts(ctx);
+        self.handle_dropped_files(ctx);
+        if self.engine.poll_import() {
+            self.media_state.status_msg = self.engine.snapshot().last_status;
+        }
+        if self.engine.is_importing() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
 
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(self.last_playback_tick);
+        self.last_playback_tick = now;
+        if self.engine.is_dirty()
+            && now.saturating_duration_since(self.last_autosave) >= Duration::from_secs(30)
+        {
+            self.last_autosave = now;
+            let _ = self.engine.autosave_to(&nle_core::paths::autosave_dir());
+        }
         let snap_before = self.engine.snapshot();
         if snap_before.playing {
-            self.engine.tick(1);
-            ctx.request_repaint_after(Duration::from_millis(41));
+            self.engine.poll_playback(elapsed);
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
 
         let snap = self.engine.snapshot();
@@ -354,10 +414,13 @@ impl eframe::App for StudioApp {
         {
             let path = std::path::PathBuf::from(&entry.path);
             if path.is_file() {
-                if self.engine.load_project_from_file(&path).is_err() {
-                    if let Ok(fresh) = EditorEngine::new_empty_named(&entry.name) {
-                        self.engine = fresh;
-                    }
+                if let Err(err) = self.engine.load_project_from_file(&path) {
+                    // Keep the current in-memory project and never overwrite the failed file on disk.
+                    self.pm_state.open = true;
+                    self.media_state.status_msg = format!(
+                        "Failed to open {}: {err}",
+                        path.display()
+                    );
                 }
             } else if let Ok(mut fresh) = EditorEngine::new_empty_named(&entry.name) {
                 let _ = fresh.save_project_atomic(&path);

@@ -101,28 +101,43 @@ pub fn draw_fairlight_page(
             StrokeKind::Inside,
         );
         if snap.playing && ch < 2 {
-            let level = (0.58_f32 + ((snap.project.timeline.playhead_frame as f32 + ch as f32 * 5.0_f32).sin().abs() * 0.24_f32)).clamp(0.1_f32, 0.92_f32);
-            let fh = bar_h * level;
-            p.rect_filled(
-                Rect::from_min_size(Pos2::new(bx + 1.0_f32, bar_top + bar_h - fh), Vec2::new(4.0_f32, fh)),
-                CornerRadius::ZERO,
-                theme::ACCENT_GREEN,
-            );
+            let gain = 10.0_f32.powf(state.master_db / 20.0_f32);
+            let raw = if ch == 0 {
+                snap.meter_levels.0
+            } else {
+                snap.meter_levels.1
+            };
+            let level = (raw * gain).clamp(0.0_f32, 1.0_f32);
+            if level > 0.001_f32 {
+                let fh = bar_h * level;
+                p.rect_filled(
+                    Rect::from_min_size(Pos2::new(bx + 1.0_f32, bar_top + bar_h - fh), Vec2::new(4.0_f32, fh)),
+                    CornerRadius::ZERO,
+                    theme::ACCENT_GREEN,
+                );
+            }
         }
     }
+    let gain = 10.0_f32.powf(state.master_db / 20.0_f32);
+    let peak = (snap.meter_levels.0.max(snap.meter_levels.1) * gain).clamp(0.0_f32, 1.0_f32);
+    let loudness_text = if snap.playing && peak > 0.0001_f32 {
+        format!("{:.1} dBFS", 20.0_f32 * peak.log10())
+    } else {
+        "— dBFS".to_owned()
+    };
     p.text(
         Pos2::new(m_rect.right() - 255.0_f32, m_rect.top() + 8.0_f32),
         Align2::LEFT_TOP,
-        "Bus 1    Control Room    Loudness BS.1770-1 (LU)",
+        "Bus 1    Control Room    Peak Meter (dBFS)",
         FontId::proportional(10.0_f32),
         theme::TEXT_SECONDARY,
     );
     p.text(
         Pos2::new(m_rect.right() - 135.0_f32, m_rect.center().y),
         Align2::CENTER_CENTER,
-        if snap.playing { "-14.0 LUFS" } else { "— LUFS" },
+        loudness_text,
         FontId::monospace(12.0_f32),
-        if snap.playing { theme::ACCENT_GREEN } else { theme::TEXT_MUTED },
+        if snap.playing && peak > 0.0001_f32 { theme::ACCENT_GREEN } else { theme::TEXT_MUTED },
     );
 
     draw_h_splitter(ui, avail.x, |dy| {
@@ -159,14 +174,49 @@ pub fn draw_fairlight_page(
         tp.rect_stroke(t_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
 
         let audio_tracks: Vec<_> = snap.project.timeline.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        let total_frames = snap.project.timeline.total_duration_frames().max(24) as f32;
+        let hdr_w = 110.0_f32;
+        let lane_left = t_rect.left() + hdr_w;
+        let lane_w = (t_rect.width() - hdr_w).max(60.0_f32);
         if !audio_tracks.is_empty() {
-            let row_h = (body_h - 16.0_f32).min(64.0_f32) / audio_tracks.len().max(1) as f32;
+            let row_h = ((body_h - 16.0_f32) / audio_tracks.len().max(1) as f32).clamp(36.0_f32, 64.0_f32);
             for (i, tr) in audio_tracks.iter().enumerate() {
                 let ry = t_rect.top() + 8.0_f32 + i as f32 * row_h;
                 tp.rect_filled(Rect::from_min_size(Pos2::new(t_rect.left(), ry), Vec2::new(3.0_f32, row_h - 2.0_f32)), CornerRadius::ZERO, theme::ACCENT_GREEN);
                 tp.text(Pos2::new(t_rect.left() + 10.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, &tr.name, FontId::proportional(10.5_f32), theme::TEXT_SECONDARY);
                 tp.line_segment([Pos2::new(t_rect.left(), ry + row_h), Pos2::new(t_rect.right(), ry + row_h)], Stroke::new(1.0_f32, theme::BORDER));
+                for clip in &tr.clips {
+                    let x0 = lane_left + (clip.start_frame as f32 / total_frames) * lane_w;
+                    let cw = ((clip.duration_frames as f32 / total_frames) * lane_w).max(12.0_f32);
+                    let crect = Rect::from_min_size(Pos2::new(x0, ry + 3.0_f32), Vec2::new(cw, row_h - 6.0_f32));
+                    let fill = if tr.muted {
+                        Color32::from_rgb(38, 60, 50)
+                    } else {
+                        Color32::from_rgb(46, 125, 91)
+                    };
+                    tp.rect_filled(crect, CornerRadius::same(2), fill);
+                    if !snap.waveform_samples.is_empty() {
+                        let top = crect.top() + 13.0_f32;
+                        let bot = crect.bottom() - 2.0_f32;
+                        let mid = (top + bot) * 0.5_f32;
+                        let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
+                        let bars = ((crect.width() / 2.5_f32) as usize).clamp(1, snap.waveform_samples.len());
+                        let step = crect.width() / bars as f32;
+                        for bi in 0..bars {
+                            let sidx = bi * snap.waveform_samples.len() / bars.max(1);
+                            let h = (snap.waveform_samples[sidx].clamp(0.0_f32, 1.0_f32) * half_max).max(0.5_f32);
+                            let bx = crect.left() + bi as f32 * step + step * 0.5_f32;
+                            tp.line_segment(
+                                [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
+                                Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
+                            );
+                        }
+                    }
+                    tp.text(Pos2::new(crect.left() + 4.0_f32, crect.top() + 1.5_f32), Align2::LEFT_TOP, &clip.name, FontId::proportional(9.0_f32), Color32::WHITE);
+                }
             }
+            let ph_x = lane_left + (snap.project.timeline.playhead_frame as f32 / total_frames) * lane_w;
+            tp.line_segment([Pos2::new(ph_x, t_rect.top()), Pos2::new(ph_x, t_rect.bottom())], Stroke::new(1.5_f32, theme::ACCENT_RED));
         }
 
         if state.show_mixer {

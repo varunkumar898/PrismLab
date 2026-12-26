@@ -1,11 +1,12 @@
+use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Vec2,
+    self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
 use nle_core::{Action, EditorEngine, EditorSnapshot, Timecode, Tool, TrackKind};
+use std::collections::HashMap;
 
-#[derive(Debug)]
 pub struct EditPageState {
     pub left_tab: usize,      // 0=Media Pool, 1=Effects, 2=Index, 3=Sound Library, 4=Keyframes
     pub inspector_tab: usize, // 0=Video, 1=Audio, 2=Effects, 3=Transition, 4=Image, 5=File
@@ -18,6 +19,19 @@ pub struct EditPageState {
     pub insp_ratio: f32,
     pub upper_ratio: f32,
     pub param_ratio: f32,
+    pub timeline_zoom: f32,
+    pub preview: PreviewTexture,
+    pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
+}
+
+impl std::fmt::Debug for EditPageState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditPageState")
+            .field("left_tab", &self.left_tab)
+            .field("inspector_tab", &self.inspector_tab)
+            .field("thumb_cache_len", &self.thumb_cache.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for EditPageState {
@@ -27,7 +41,7 @@ impl Default for EditPageState {
 }
 
 impl EditPageState {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             left_tab: 0,
             inspector_tab: 0,
@@ -40,6 +54,9 @@ impl EditPageState {
             insp_ratio: 0.24_f32,
             upper_ratio: 0.50_f32,
             param_ratio: 0.14_f32,
+            timeline_zoom: 1.0_f32,
+            preview: PreviewTexture::default(),
+            thumb_cache: HashMap::new(),
         }
     }
 }
@@ -224,12 +241,39 @@ pub fn draw_edit_page(
             let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
+            let (pw, ph) = engine.preview_dimensions(1920, 1080);
+            let frame_img = engine.preview_frame(pw, ph);
+            state.preview.paint_with_source(
+                ui,
+                rect,
+                &frame_img,
+                (
+                    snap.revision,
+                    tl.playhead_frame,
+                    0,
+                    "edit_viewer",
+                ),
+            );
             p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
             if let Some(clip) = snap
                 .selected_clip_id
                 .and_then(|id| tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == id))
             {
-                p.text(rect.center(), Align2::CENTER_CENTER, &clip.name, FontId::proportional(14.0_f32), theme::TEXT_PRIMARY);
+                p.text(
+                    Pos2::new(rect.left() + 8.0_f32, rect.top() + 8.0_f32),
+                    Align2::LEFT_TOP,
+                    &clip.name,
+                    FontId::proportional(11.0_f32),
+                    Color32::from_rgba_unmultiplied(240, 240, 245, 210),
+                );
+            } else if tl.tracks.iter().all(|t| t.clips.is_empty()) {
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Drop video, image, or audio onto timeline",
+                    FontId::proportional(11.5_f32),
+                    theme::TEXT_MUTED,
+                );
             }
             ui.horizontal(|ui| {
                 if ui.small_button("|<").on_hover_text("Timeline Start (Home)").clicked() {
@@ -304,6 +348,20 @@ pub fn draw_edit_page(
                             if changed {
                                 engine.update_selected_grade(g);
                             }
+                            ui.separator();
+                            let mut tr = clip.transform;
+                            let mut tr_changed = false;
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_x, -1920.0_f32..=1920.0_f32).text("Pos X")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_y, -1080.0_f32..=1080.0_f32).text("Pos Y")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_x, 0.1_f32..=4.0_f32).text("Scale X")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_y, 0.1_f32..=4.0_f32).text("Scale Y")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.rotation_deg, -180.0_f32..=180.0_f32).text("Rotate")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.opacity, 0.0_f32..=1.0_f32).text("Opacity")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.speed, 0.1_f32..=4.0_f32).text("Speed")).changed();
+                            tr_changed |= ui.add(egui::Slider::new(&mut tr.volume_db, -48.0_f32..=12.0_f32).text("Vol dB")).changed();
+                            if tr_changed {
+                                engine.update_selected_transform(tr);
+                            }
                         } else {
                             ui.add_space(40.0_f32);
                             ui.vertical_centered(|ui| {
@@ -338,6 +396,22 @@ pub fn draw_edit_page(
                 if ui.small_button("Split").on_hover_text("Split clips at playhead (Ctrl+B)").clicked() {
                     engine.apply_action(Action::SplitAtPlayhead);
                 }
+                if ui.small_button("Lift").on_hover_text("Lift delete selected clip (Delete)").clicked() {
+                    engine.apply_action(Action::DeleteClip { ripple: false });
+                }
+                if ui.small_button("Ripple").on_hover_text("Ripple delete selected clip (Backspace)").clicked() {
+                    engine.apply_action(Action::DeleteClip { ripple: true });
+                }
+                ui.separator();
+                let snapping = engine.is_snapping();
+                if ui.selectable_label(snapping, "Snap").on_hover_text("Snap to edit points, markers, and playhead").clicked() {
+                    engine.set_snapping(!snapping);
+                }
+                let linked = engine.is_linked_selection();
+                if ui.selectable_label(linked, "Link").on_hover_text("Keep linked video and audio clips paired").clicked() {
+                    engine.set_linked_selection(!linked);
+                }
+                ui.separator();
                 if ui.small_button("Marker").on_hover_text("Add marker at playhead (M)").clicked() {
                     engine.apply_action(Action::AddMarker);
                 }
@@ -347,8 +421,21 @@ pub fn draw_edit_page(
                 if ui.small_button("Out").on_hover_text("Mark Out point (O)").clicked() {
                     engine.apply_action(Action::MarkOut);
                 }
+                if ui.small_button("Clear").on_hover_text("Clear In/Out marks").clicked() {
+                    engine.apply_action(Action::ClearMarks);
+                }
+                ui.separator();
+                if ui.small_button("+V").on_hover_text("Add Video track").clicked() {
+                    let count = tl.tracks.iter().filter(|t| t.kind == TrackKind::Video).count() + 1;
+                    let _ = engine.add_track(&format!("Video {count}"), TrackKind::Video);
+                }
+                if ui.small_button("+A").on_hover_text("Add Audio track").clicked() {
+                    let count = tl.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count() + 1;
+                    let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(tc.format_frames(tl.playhead_frame)).monospace().size(11.0_f32).color(theme::TEXT_PRIMARY));
+                    ui.add(egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32).show_value(false).text("Zoom"));
                 });
             });
         });
@@ -395,16 +482,74 @@ pub fn draw_edit_page(
             p.text(Pos2::new(rect.left() + hdr_w * 0.5_f32, rect.top() + 20.0_f32), Align2::CENTER_CENTER, tc.format_frames(tl.playhead_frame), FontId::monospace(13.5_f32), theme::TEXT_PRIMARY);
             p.line_segment([Pos2::new(rect.left() + hdr_w, rect.top() + 28.0_f32), Pos2::new(rect.right(), rect.top() + 28.0_f32)], Stroke::new(1.0_f32, theme::BORDER_STRONG));
 
-            let total_frames = tl.total_duration_frames().max(24) as f32;
+            let base_frames = tl.total_duration_frames().max(24) as f32;
+            let total_frames = (base_frames / state.timeline_zoom.max(1.0_f32)).max(12.0_f32);
             let lane_left = rect.left() + hdr_w;
             let lane_w = (rect.width() - hdr_w).max(100.0_f32);
-            let row_h = ((lower_h - 32.0_f32) / tl.tracks.len().max(1) as f32).max(26.0_f32);
+            let ruler_rect = Rect::from_min_size(Pos2::new(lane_left, rect.top()), Vec2::new(lane_w, 28.0_f32));
+            let ruler_resp = ui.interact(ruler_rect, ui.id().with("edit_tl_ruler"), Sense::click_and_drag());
+            let mut scrub_frame: Option<i64> = None;
+            if (ruler_resp.clicked() || ruler_resp.dragged())
+                && let Some(pos) = ruler_resp.interact_pointer_pos()
+            {
+                let ratio = ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
+                scrub_frame = Some((ratio * total_frames).round() as i64);
+            }
+
+            // Ruler timecode ticks
+            let fps = i64::from(tl.fps.max(1));
+            let step_secs = (total_frames / fps as f32 / 8.0_f32).ceil().max(1.0_f32) as i64;
+            let major_step = step_secs * fps;
+            let mut tf = 0_i64;
+            while tf <= total_frames as i64 {
+                let tx = lane_left + (tf as f32 / total_frames) * lane_w;
+                p.line_segment(
+                    [Pos2::new(tx, ruler_rect.bottom() - 8.0_f32), Pos2::new(tx, ruler_rect.bottom())],
+                    Stroke::new(1.0_f32, theme::TEXT_MUTED),
+                );
+                p.text(
+                    Pos2::new(tx + 3.0_f32, ruler_rect.top() + 5.0_f32),
+                    Align2::LEFT_TOP,
+                    tc.format_frames(tf),
+                    FontId::monospace(8.5_f32),
+                    theme::TEXT_MUTED,
+                );
+                tf += major_step;
+            }
+
+            let row_h = ((lower_h - 32.0_f32) / tl.tracks.len().max(1) as f32).max(38.0_f32);
+            let mut clicked_clip: Option<u64> = None;
+            let mut toggle_mute: Option<u64> = None;
+            let mut toggle_lock: Option<u64> = None;
+            let mut move_op: Option<(u64, i64)> = None;
+            let mut new_thumbs_this_frame = 0_usize;
 
             for (ti, track) in tl.tracks.iter().enumerate() {
                 let ry = rect.top() + 30.0_f32 + (ti as f32) * row_h;
                 let stripe = if track.kind == TrackKind::Video { theme::ACCENT_RED } else { theme::ACCENT_GREEN };
                 p.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), ry), Vec2::new(3.0_f32, row_h - 2.0_f32)), CornerRadius::ZERO, stripe);
-                p.text(Pos2::new(rect.left() + 10.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, &track.name, FontId::proportional(10.5_f32), theme::TEXT_SECONDARY);
+                let badge = if track.kind == TrackKind::Video { format!("V{}", ti + 1) } else { format!("A{}", ti + 1) };
+                p.text(Pos2::new(rect.left() + 8.0_f32, ry + 11.0_f32), Align2::LEFT_CENTER, badge, FontId::monospace(9.5_f32), Color32::WHITE);
+                p.text(Pos2::new(rect.left() + 28.0_f32, ry + 11.0_f32), Align2::LEFT_CENTER, &track.name, FontId::proportional(10.0_f32), theme::TEXT_SECONDARY);
+                p.text(
+                    Pos2::new(rect.left() + 8.0_f32, ry + row_h - 9.0_f32),
+                    Align2::LEFT_CENTER,
+                    format!("{} Clip{}", track.clips.len(), if track.clips.len() == 1 { "" } else { "s" }),
+                    FontId::proportional(8.5_f32),
+                    theme::TEXT_MUTED,
+                );
+                let lock_rect = Rect::from_min_size(Pos2::new(rect.left() + 74.0_f32, ry + row_h - 17.0_f32), Vec2::new(22.0_f32, 14.0_f32));
+                let mute_rect = Rect::from_min_size(Pos2::new(rect.left() + 100.0_f32, ry + row_h - 17.0_f32), Vec2::new(22.0_f32, 14.0_f32));
+                p.rect_filled(lock_rect, CornerRadius::same(2), if track.locked { theme::ACCENT_AMBER } else { theme::BG_PANEL_RAISED });
+                p.text(lock_rect.center(), Align2::CENTER_CENTER, "L", FontId::proportional(8.5_f32), Color32::WHITE);
+                p.rect_filled(mute_rect, CornerRadius::same(2), if track.muted { theme::ACCENT_RED } else { theme::BG_PANEL_RAISED });
+                p.text(mute_rect.center(), Align2::CENTER_CENTER, "M", FontId::proportional(8.5_f32), Color32::WHITE);
+                if ui.interact(lock_rect, ui.id().with(("edit_lk", track.id)), Sense::click()).on_hover_text("Lock/unlock track").clicked() {
+                    toggle_lock = Some(track.id);
+                }
+                if ui.interact(mute_rect, ui.id().with(("edit_mt", track.id)), Sense::click()).on_hover_text("Mute/unmute track").clicked() {
+                    toggle_mute = Some(track.id);
+                }
                 p.line_segment([Pos2::new(rect.left(), ry + row_h), Pos2::new(rect.right(), ry + row_h)], Stroke::new(1.0_f32, theme::BORDER));
 
                 for clip in &track.clips {
@@ -413,15 +558,168 @@ pub fn draw_edit_page(
                     let crect = Rect::from_min_size(Pos2::new(x0, ry + 3.0_f32), Vec2::new(cw, row_h - 6.0_f32));
                     let col = theme::parse_hex_color(&clip.color_hex, Color32::from_rgb(66, 68, 76));
                     p.rect_filled(crect, CornerRadius::same(2), col);
+
+                    // Paint real video filmstrip thumbnails inside the clip capsule.
+                    if track.kind == TrackKind::Video
+                        && let Some(asset_id) = clip.asset_id
+                        && crect.height() >= 18.0_f32
+                    {
+                        let (src_w, src_h) = snap
+                            .project
+                            .media_pool
+                            .iter()
+                            .find(|a| a.id == asset_id)
+                            .map(|a| (a.width, a.height))
+                            .unwrap_or((16, 9));
+                        let aspect = if src_w > 0 && src_h > 0 {
+                            (src_w as f32 / src_h as f32).clamp(0.4_f32, 3.0_f32)
+                        } else {
+                            16.0_f32 / 9.0_f32
+                        };
+                        let thumb_h = (crect.height() - 14.0_f32).max(14.0_f32);
+                        let thumb_w = (thumb_h * aspect).max(18.0_f32);
+                        let req_h = 54_u32;
+                        let req_w = ((req_h as f32 * aspect).round() as u32).clamp(24, 160);
+                        let tiles = ((crect.width() / thumb_w).ceil() as usize).clamp(1, 12);
+                        for tile in 0..tiles {
+                            let tx = crect.left() + (tile as f32) * thumb_w;
+                            if tx >= crect.right() {
+                                break;
+                            }
+                            let tw = (crect.right() - tx).min(thumb_w);
+                            let trect = Rect::from_min_size(
+                                Pos2::new(tx, crect.top() + 13.0_f32),
+                                Vec2::new(tw, thumb_h),
+                            );
+                            let rel = if tiles <= 1 {
+                                0
+                            } else {
+                                (clip.duration_frames.max(1) * tile as i64) / tiles as i64
+                            };
+                            let src_frame = clip.source_in_frame.saturating_add(rel);
+                            let cache_key = (asset_id, src_frame);
+                            if !state.thumb_cache.contains_key(&cache_key)
+                                && state.thumb_cache.len() < 64
+                                && new_thumbs_this_frame < 2
+                            {
+                                if let Some(img) = engine.clip_thumbnail(asset_id, src_frame, req_w, req_h) {
+                                    let expected = (img.width as usize)
+                                        .saturating_mul(img.height as usize)
+                                        .saturating_mul(4);
+                                    if img.data.len() >= expected {
+                                        let ci = ColorImage::from_rgba_unmultiplied(
+                                            [img.width as usize, img.height as usize],
+                                            &img.data[..expected],
+                                        );
+                                        let tex = ui.ctx().load_texture(
+                                            format!("clip_thumb_{asset_id}_{src_frame}"),
+                                            ci,
+                                            TextureOptions::LINEAR,
+                                        );
+                                        state.thumb_cache.insert(cache_key, tex);
+                                    }
+                                }
+                                new_thumbs_this_frame += 1;
+                            }
+                            if let Some(tex) = state.thumb_cache.get(&cache_key) {
+                                let u_max = (tw / thumb_w).clamp(0.0_f32, 1.0_f32);
+                                p.image(
+                                    tex.id(),
+                                    trect,
+                                    Rect::from_min_max(
+                                        Pos2::new(0.0_f32, 0.0_f32),
+                                        Pos2::new(u_max, 1.0_f32),
+                                    ),
+                                    Color32::WHITE,
+                                );
+                            }
+                        }
+                    } else if track.kind == TrackKind::Audio && !snap.waveform_samples.is_empty() {
+                        // Draw real decoded PCM waveform bars inside the green audio clip capsule.
+                        let top = crect.top() + 14.0_f32;
+                        let bot = crect.bottom() - 2.0_f32;
+                        let mid = (top + bot) * 0.5_f32;
+                        let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
+                        let bars = ((crect.width() / 2.5_f32) as usize)
+                            .clamp(1, snap.waveform_samples.len());
+                        let step = crect.width() / bars as f32;
+                        for i in 0..bars {
+                            let sample_idx = i * snap.waveform_samples.len() / bars.max(1);
+                            let peak = snap.waveform_samples[sample_idx].clamp(0.0_f32, 1.0_f32);
+                            let h = (peak * half_max).max(0.5_f32);
+                            let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
+                            p.line_segment(
+                                [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
+                                Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
+                            );
+                        }
+                    }
+
+                    // Bottom title bar (matching reference Edit screenshot) with link badge and duration.
+                    let bar_rect = Rect::from_min_size(
+                        Pos2::new(crect.left(), crect.bottom() - 13.0_f32),
+                        Vec2::new(cw, 13.0_f32),
+                    );
+                    p.rect_filled(bar_rect, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+                    let link_prefix = if clip.linked_clip_id.is_some() { "<> " } else { "" };
+                    let secs = (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
+                    let label = format!("{link_prefix}{}  {:02}:{:02}", clip.name, secs / 60, secs % 60);
+                    p.text(
+                        Pos2::new(bar_rect.left() + 4.0_f32, bar_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(8.8_f32),
+                        Color32::WHITE,
+                    );
                     if snap.selected_clip_id == Some(clip.id) {
                         p.rect_stroke(crect, CornerRadius::same(2), Stroke::new(1.5_f32, theme::ACCENT_RED), StrokeKind::Inside);
                     }
-                    p.text(Pos2::new(crect.left() + 5.0_f32, crect.top() + 3.0_f32), Align2::LEFT_TOP, &clip.name, FontId::proportional(9.5_f32), Color32::WHITE);
+                    let cresp = ui.interact(crect, ui.id().with(("edit_clip", clip.id)), Sense::click_and_drag());
+                    if cresp.clicked() {
+                        clicked_clip = Some(clip.id);
+                    }
+                    if cresp.dragged() {
+                        let df = (cresp.drag_delta().x / lane_w) * total_frames;
+                        let raw_start = (clip.start_frame + df.round() as i64).max(0);
+                        let snapped = engine.snap_frame(raw_start, 4);
+                        if snapped != clip.start_frame {
+                            move_op = Some((clip.id, snapped));
+                        }
+                    }
                 }
+            }
+
+            // Transition wedges drawn directly on timeline edit points.
+            for tr in &tl.transitions {
+                let tx = lane_left + (tr.frame as f32 / total_frames) * lane_w;
+                let tw = ((tr.duration_frames as f32 / total_frames) * lane_w).max(6.0_f32);
+                let trect = Rect::from_center_size(Pos2::new(tx, rect.top() + 36.0_f32), Vec2::new(tw, 10.0_f32));
+                p.rect_filled(trect, CornerRadius::same(1), theme::ACCENT_AMBER);
             }
 
             let ph_x = lane_left + (tl.playhead_frame as f32 / total_frames) * lane_w;
             p.line_segment([Pos2::new(ph_x, rect.top()), Pos2::new(ph_x, rect.bottom())], Stroke::new(1.5_f32, Color32::WHITE));
+            p.rect_filled(
+                Rect::from_center_size(Pos2::new(ph_x, rect.top() + 5.0_f32), Vec2::new(9.0_f32, 10.0_f32)),
+                CornerRadius::same(1),
+                theme::ACCENT_RED,
+            );
+
+            if let Some(frame) = scrub_frame {
+                engine.set_playhead(frame);
+            }
+            if let Some(cid) = clicked_clip {
+                engine.select_clip(Some(cid));
+            }
+            if let Some(tid) = toggle_mute {
+                engine.toggle_track_mute(tid);
+            }
+            if let Some(tid) = toggle_lock {
+                engine.toggle_track_lock(tid);
+            }
+            if let Some((cid, new_start)) = move_op {
+                engine.move_clip(cid, new_start, None);
+            }
         });
     });
 }

@@ -317,6 +317,8 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
     let make_clip = |start_frame: i64, duration_frames: i64, source_in_frame: i64| Clip {
         id: 900,
         asset_id: Some(1),
+        linked_clip_id: None,
+        title_text: None,
         name: "Tone".to_owned(),
         track_id: 2,
         start_frame,
@@ -324,6 +326,7 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
         source_in_frame,
         color_hex: "#3b82f6".to_owned(),
         grade: ColorGrade::default(),
+        transform: nle_core::model::ClipTransform::default(),
     };
     let make_project = |clips: Vec<Clip>, muted: bool| Project {
         name: "Mix Test".to_owned(),
@@ -353,7 +356,9 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
                 },
             ],
             markers: Vec::new(),
+            transitions: Vec::new(),
         },
+        lut_path: None,
     };
     let full_tone = PcmBuffer {
         sample_rate: 48_000,
@@ -948,6 +953,8 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
     let clip = Clip {
         id: 77,
         asset_id: Some(5),
+        linked_clip_id: None,
+        title_text: None,
         name: "Solid".to_owned(),
         track_id: 1,
         start_frame: 10,
@@ -955,6 +962,7 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
         source_in_frame: 0,
         color_hex: "#ffffff".to_owned(),
         grade: ColorGrade::default(),
+        transform: nle_core::model::ClipTransform::default(),
     };
     let make_project = |muted: bool| Project {
         name: "Render Test".to_owned(),
@@ -974,7 +982,9 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
                 clips: vec![clip.clone()],
             }],
             markers: Vec::new(),
+            transitions: Vec::new(),
         },
+        lut_path: None,
     };
     let project_on = make_project(false);
     let mut solid = ConstantSource {

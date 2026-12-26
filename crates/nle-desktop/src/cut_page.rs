@@ -1,3 +1,4 @@
+use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2,
@@ -15,6 +16,7 @@ pub struct CutPageState {
     pub show_parameters: bool,
     pub pool_ratio: f32,
     pub upper_ratio: f32,
+    pub preview: PreviewTexture,
 }
 
 impl Default for CutPageState {
@@ -24,7 +26,7 @@ impl Default for CutPageState {
 }
 
 impl CutPageState {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             active_left_tab: 0,
             viewer_mode: 2,
@@ -35,6 +37,7 @@ impl CutPageState {
             show_parameters: true,
             pool_ratio: 0.36_f32,
             upper_ratio: 0.48_f32,
+            preview: PreviewTexture::default(),
         }
     }
 }
@@ -229,19 +232,29 @@ pub fn draw_cut_page(
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
+                let (pw, ph) = engine.preview_dimensions(1920, 1080);
+                let frame_img = engine.preview_frame(pw, ph);
+                state.preview.paint_with_source(
+                    ui,
+                    rect,
+                    &frame_img,
+                    (
+                        snap.revision,
+                        tl.playhead_frame,
+                        0,
+                        "cut_viewer",
+                    ),
+                );
                 p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-                let sel_name = snap
-                    .selected_clip_id
-                    .and_then(|id| tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == id))
-                    .map_or("Timeline 1", |c| c.name.as_str());
                 let mode_tag = match state.viewer_mode {
                     0 => "SOURCE CLIP",
                     1 => "SOURCE TAPE",
                     _ => "TIMELINE",
                 };
-                p.text(Pos2::new(rect.left() + 8.0_f32, rect.top() + 6.0_f32), Align2::LEFT_TOP, mode_tag, FontId::monospace(8.5_f32), theme::TEXT_MUTED);
-                p.text(Pos2::new(rect.center().x, rect.center().y - 8.0_f32), Align2::CENTER_CENTER, &snap.timecode, FontId::monospace(20.0_f32), Color32::WHITE);
-                p.text(Pos2::new(rect.center().x, rect.center().y + 14.0_f32), Align2::CENTER_CENTER, sel_name, FontId::proportional(11.0_f32), theme::TEXT_MUTED);
+                p.text(Pos2::new(rect.left() + 8.0_f32, rect.top() + 6.0_f32), Align2::LEFT_TOP, mode_tag, FontId::monospace(8.5_f32), theme::TEXT_SECONDARY);
+                if tl.tracks.iter().all(|t| t.clips.is_empty()) {
+                    p.text(Pos2::new(rect.center().x, rect.center().y), Align2::CENTER_CENTER, "Drop video, image, or audio onto timeline", FontId::proportional(11.5_f32), theme::TEXT_MUTED);
+                }
             },
         );
 
@@ -255,8 +268,11 @@ pub fn draw_cut_page(
         let bar_h = (bar_bot - bar_top).max(20.0_f32);
         mp.rect_stroke(Rect::from_min_size(Pos2::new(m_rect.left() + 16.0_f32, bar_top), Vec2::new(10.0_f32, bar_h)), CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
         if snap.playing {
-            let fh = bar_h * 0.62_f32;
-            mp.rect_filled(Rect::from_min_size(Pos2::new(m_rect.left() + 17.0_f32, bar_bot - fh), Vec2::new(8.0_f32, fh)), CornerRadius::ZERO, theme::ACCENT_GREEN);
+            let lvl = snap.meter_levels.0.max(snap.meter_levels.1).clamp(0.0_f32, 1.0_f32);
+            if lvl > 0.001_f32 {
+                let fh = bar_h * lvl;
+                mp.rect_filled(Rect::from_min_size(Pos2::new(m_rect.left() + 17.0_f32, bar_bot - fh), Vec2::new(8.0_f32, fh)), CornerRadius::ZERO, theme::ACCENT_GREEN);
+            }
         }
         for (idx, lbl) in [(0.0_f32, "0"), (0.25_f32, "-10"), (0.5_f32, "-20"), (0.75_f32, "-30"), (0.96_f32, "-50")] {
             mp.text(Pos2::new(m_rect.left() + 2.0_f32, bar_top + bar_h * idx), Align2::LEFT_CENTER, lbl, FontId::monospace(7.5_f32), theme::TEXT_MUTED);

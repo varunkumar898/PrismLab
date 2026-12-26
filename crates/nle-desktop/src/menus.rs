@@ -82,7 +82,10 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                 // 1. File
                 ui.menu_button("File", |ui| {
                     ui.set_min_width(220.0_f32);
-                    let _ = menu_row(ui, "New Project...", "", true);
+                    if menu_row(ui, "New Project...", "", true) {
+                        *mc.show_project_manager = true;
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Open Recent Project", ">", false);
                     let _ = menu_row(ui, "New Bin", "Ctrl+Shift+N", false);
                     let _ = menu_row(ui, "New Smart Bin...", "", false);
@@ -151,10 +154,24 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     }
                     let _ = menu_row(ui, "History", ">", false);
                     ui.separator();
-                    let _ = menu_row(ui, "Cut", "Ctrl+X", has_clip);
-                    let _ = menu_row(ui, "Ripple Cut", "Ctrl+Shift+X", has_clip);
-                    let _ = menu_row(ui, "Copy", "Ctrl+C", has_clip);
-                    let _ = menu_row(ui, "Paste", "Ctrl+V", false);
+                    if menu_row(ui, "Cut", "Ctrl+X", has_clip) {
+                        let _ = mc.engine.copy_selected_clip();
+                        mc.engine.apply_action(Action::DeleteClip { ripple: false });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Ripple Cut", "Ctrl+Shift+X", has_clip) {
+                        let _ = mc.engine.copy_selected_clip();
+                        mc.engine.apply_action(Action::DeleteClip { ripple: true });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Copy", "Ctrl+C", has_clip) {
+                        let _ = mc.engine.copy_selected_clip();
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Paste", "Ctrl+V", true) {
+                        let _ = mc.engine.paste_clip_at_playhead();
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Paste Insert", "Ctrl+Shift+V", false);
                     ui.separator();
                     if menu_row(ui, "Delete Selected", "Backspace", has_clip) {
@@ -173,13 +190,29 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let _ = menu_row(ui, "Insert", "F9", false);
-                    let _ = menu_row(ui, "Overwrite", "F10", false);
+                    let first_asset = mc.snap.project.media_pool.first().map(|a| a.id);
+                    if menu_row(ui, "Insert", "F9", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.insert_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Overwrite", "F10", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Replace", "F11", false);
                     let _ = menu_row(ui, "Place on Top", "F12", false);
                     let _ = menu_row(ui, "Ripple Overwrite", "Shift+F10", false);
                     let _ = menu_row(ui, "Fit to Fill", "Shift+F11", false);
-                    let _ = menu_row(ui, "Append to End of Timeline", "Shift+F12", false);
+                    if menu_row(ui, "Append to End of Timeline", "Shift+F12", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.append_media_asset(aid, 1, None);
+                        ui.close_menu();
+                    }
                 });
 
                 // 3. Trim
@@ -235,7 +268,15 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                 // 4. Timeline
                 ui.menu_button("Timeline", |ui| {
                     ui.set_min_width(220.0_f32);
-                    let _ = menu_row(ui, "Add Transition", "Ctrl+T", false);
+                    if menu_row(ui, "Add Transition", "Ctrl+T", true) {
+                        mc.engine.add_transition(
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                            "Cross Dissolve",
+                            12,
+                        );
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Add Video Only Transition", "Alt+T", false);
                     let _ = menu_row(ui, "Add Audio Only Transition", "Shift+T", false);
                     ui.separator();
@@ -254,8 +295,16 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Record Voiceover...", "", false);
                     ui.separator();
                     let _ = menu_row(ui, "Match Frame", "F", false);
-                    let _ = menu_row(ui, "Snapping", "N", true);
-                    let _ = menu_row(ui, "Linked Selection", "Ctrl+Shift+L", false);
+                    let snap_on = mc.engine.is_snapping();
+                    if menu_row(ui, if snap_on { "Snapping [ON]" } else { "Snapping [OFF]" }, "N", true) {
+                        mc.engine.set_snapping(!snap_on);
+                        ui.close_menu();
+                    }
+                    let link_on = mc.engine.is_linked_selection();
+                    if menu_row(ui, if link_on { "Linked Selection [ON]" } else { "Linked Selection [OFF]" }, "Ctrl+Shift+L", true) {
+                        mc.engine.set_linked_selection(!link_on);
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let _ = menu_row(ui, "Track Lock", ">", false);
                     let _ = menu_row(ui, "Sync Lock", ">", false);
@@ -265,7 +314,10 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                 ui.menu_button("Clip", |ui| {
                     ui.set_min_width(220.0_f32);
                     let _ = menu_row(ui, "New Compound Clip...", "", false);
-                    let _ = menu_row(ui, "New Fusion Clip...", "", false);
+                    if menu_row(ui, "New Compose Clip...", "", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Fusion });
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let _ = menu_row(ui, "Enable/Disable Clip", "D", has_clip);
                     let _ = menu_row(ui, "Link Clips", "Ctrl+Alt+L", false);
@@ -306,7 +358,22 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     let _ = menu_row(ui, "Modify Marker...", "Shift+M", false);
-                    let _ = menu_row(ui, "Delete Marker", "Alt+M", false);
+                    let has_marker = !mc.snap.project.timeline.markers.is_empty();
+                    if menu_row(ui, "Delete Marker", "Alt+M", has_marker) {
+                        let playhead = mc.snap.project.timeline.playhead_frame;
+                        let target_id = mc
+                            .snap
+                            .project
+                            .timeline
+                            .markers
+                            .iter()
+                            .min_by_key(|m| (m.frame - playhead).abs())
+                            .map(|m| m.id);
+                        if let Some(mid) = target_id {
+                            mc.engine.delete_marker(mid);
+                        }
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let _ = menu_row(ui, "Add Flag", ">", false);
                     let _ = menu_row(ui, "Set Clip Color", ">", false);

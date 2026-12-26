@@ -31,29 +31,31 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaType, IMFSample, IMFSinkWriter,
-    IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_Float, MFAudioFormat_PCM, MFCreateAttributes,
-    MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-    MFTEnumEx, MFShutdown, MFStartup, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
-    MFVideoFormat_NV12, MFVideoFormat_VP90, MFVideoInterlace_Progressive, MFSTARTUP_LITE,
-    MFT_CATEGORY_AUDIO_ENCODER, MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-    MFT_FRIENDLY_NAME_Attribute, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
-    MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
-    MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
-    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-    MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READER_D3D_MANAGER,
-    MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
-    MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION,
+    IMF2DBuffer, IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaType, IMFSample,
+    IMFSinkWriter, IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_Float, MFAudioFormat_PCM,
+    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio,
+    MFMediaType_Video, MFTEnumEx, MFShutdown, MFStartup, MFVideoFormat_AV1, MFVideoFormat_H264,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_VP90, MFVideoInterlace_Progressive,
+    MFSTARTUP_LITE, MFT_CATEGORY_AUDIO_ENCODER, MFT_CATEGORY_VIDEO_DECODER,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_FRIENDLY_NAME_Attribute, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+    MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
+    MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
+    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
+    MF_SOURCE_READER_D3D_MANAGER, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
+    MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantToUInt64,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 use windows::Win32::System::Variant::VT_I8;
-use windows::core::{GUID, HSTRING, PWSTR};
+use windows::core::{GUID, HSTRING, Interface, PWSTR};
 
 const REFERENCE_TIME_PER_SECOND: i64 = 10_000_000;
 const MAX_DECODE_AUDIO_SAMPLES: usize = 64 * 1024 * 1024;
@@ -258,6 +260,7 @@ pub struct WmfDecoder {
     audio_codec: Option<String>,
     pixel_format_name: String,
     video_stride: u32,
+    video_coded_height: u32,
     audio_bits: u32,
     audio_is_float: bool,
     hardware_path: bool,
@@ -343,6 +346,7 @@ impl WmfDecoder {
         let mut width = 0_u32;
         let mut height = 0_u32;
         let mut video_stride = 0_u32;
+        let mut video_coded_height = 0_u32;
         let mut fps = RationalFps { num: 24, den: 1 };
         let mut pixel_format_name = String::new();
         if let Ok(video_out) = unsafe { MFCreateMediaType() } {
@@ -376,13 +380,15 @@ impl WmfDecoder {
                     den: unpack_low(rate),
                 };
                 if candidate_w > 0 && candidate_h > 0 && candidate_fps.num > 0 && candidate_fps.den > 0 {
-                    width = candidate_w;
-                    height = candidate_h;
+                    let (vis_w, vis_h) = read_visible_dimensions(&current, candidate_w, candidate_h);
+                    width = vis_w;
+                    height = vis_h;
+                    video_coded_height = candidate_h;
                     fps = candidate_fps;
                     video_stride = unsafe { current.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
                         .map(|s| (s as i32).unsigned_abs())
-                        .unwrap_or(width)
-                        .max(width);
+                        .unwrap_or(candidate_w)
+                        .max(candidate_w);
                     video_stream = Some(first_video);
                     pixel_format_name = "NV12".to_owned();
                 }
@@ -475,6 +481,7 @@ impl WmfDecoder {
             audio_codec,
             pixel_format_name,
             video_stride,
+            video_coded_height,
             audio_bits,
             audio_is_float,
             hardware_path: hardware_path && video_stream.is_some(),
@@ -562,6 +569,32 @@ impl WmfDecoder {
         Ok(())
     }
 
+    /// Re-reads frame size, visible display aperture, stride, and fps after a format change.
+    fn refresh_video_format(&mut self, stream: u32) {
+        // SAFETY: `self.reader` is a live Media Foundation source reader created on this decoder.
+        if let Ok(current) = unsafe { self.reader.GetCurrentMediaType(stream) } {
+            let size = unsafe { current.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0);
+            let rate = unsafe { current.GetUINT64(&MF_MT_FRAME_RATE) }.unwrap_or(0);
+            let coded_w = unpack_high(size);
+            let coded_h = unpack_low(size);
+            if coded_w > 0 && coded_h > 0 {
+                let (vis_w, vis_h) = read_visible_dimensions(&current, coded_w, coded_h);
+                self.info.width = vis_w;
+                self.info.height = vis_h;
+                self.video_coded_height = coded_h;
+                self.video_stride = unsafe { current.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
+                    .map(|s| (s as i32).unsigned_abs())
+                    .unwrap_or(coded_w)
+                    .max(coded_w);
+            }
+            let num = unpack_high(rate);
+            let den = unpack_low(rate);
+            if num > 0 && den > 0 {
+                self.info.fps = RationalFps { num, den };
+            }
+        }
+    }
+
     /// Reads the next video sample at or after `wanted_pts`, copying it into a tightly packed NV12 frame.
     fn read_video_sample(&mut self, wanted_pts: i64) -> Option<DecodedFrame> {
         let stream = self.video_stream?;
@@ -583,6 +616,9 @@ impl WmfDecoder {
             if read.is_err() {
                 return None;
             }
+            if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32) != 0 {
+                self.refresh_video_format(stream);
+            }
             let Some(sample) = sample else {
                 if (flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
                     return None;
@@ -593,23 +629,9 @@ impl WmfDecoder {
             if pts < wanted_pts {
                 continue;
             }
-            let buffer = unsafe { sample.ConvertToContiguousBuffer() }.ok()?;
-            let mut ptr: *mut u8 = std::ptr::null_mut();
-            let mut length = 0_u32;
-            unsafe { buffer.Lock(&mut ptr, None, Some(&mut length)) }.ok()?;
-            let raw = if ptr.is_null() || length == 0 {
-                Vec::new()
-            } else {
-                unsafe { std::slice::from_raw_parts(ptr, length as usize).to_vec() }
-            };
-            let _ = unsafe { buffer.Unlock() };
-
             let width = self.info.width as usize;
             let height = self.info.height as usize;
-            let src_stride = self.video_stride as usize;
-            let y_size = width.checked_mul(height)?;
-            let chroma_h = height.div_ceil(2);
-            let uv_size = width.checked_mul(chroma_h)?;
+            let coded_h = (self.video_coded_height as usize).max(height);
             let desc = VideoFrameDesc::build(
                 self.info.width,
                 self.info.height,
@@ -622,22 +644,17 @@ impl WmfDecoder {
                     range: self.info.range,
                 },
             );
-            if raw.len() < src_stride.checked_mul(height + chroma_h)? {
-                return None;
-            }
-            let mut data = vec![0_u8; y_size + uv_size];
-            for y in 0..height {
-                let src = y * src_stride;
-                let dst = y * width;
-                data[dst..dst + width].copy_from_slice(&raw[src..src + width]);
-            }
-            let uv_src_base = src_stride * height;
-            let uv_dst_base = y_size;
-            for y in 0..chroma_h {
-                let src = uv_src_base + y * src_stride;
-                let dst = uv_dst_base + y * width;
-                data[dst..dst + width].copy_from_slice(&raw[src..src + width]);
-            }
+
+            // Fast, exact path for D3D11/DXVA surfaces: Lock2D gives the real hardware row pitch.
+            let data = copy_nv12_from_sample_2d(&sample, width, height, coded_h).or_else(|| {
+                copy_nv12_from_contiguous_sample(
+                    &sample,
+                    width,
+                    height,
+                    coded_h,
+                    self.video_stride as usize,
+                )
+            })?;
             return Some(DecodedFrame { desc, data });
         }
         None
@@ -1244,4 +1261,134 @@ impl FrameEncoder for WmfEncoder {
         }
         Ok(())
     }
+}
+
+/// Reads visible display dimensions from `MF_MT_MINIMUM_DISPLAY_APERTURE` when present,
+/// falling back to the coded frame size `(coded_w, coded_h)`.
+fn read_visible_dimensions(mt: &IMFMediaType, coded_w: u32, coded_h: u32) -> (u32, u32) {
+    // MFVideoArea layout: OffsetX (MFOffset=4 bytes), OffsetY (4 bytes), Area (SIZE=8 bytes).
+    let mut area = [0_u8; 16];
+    // SAFETY: `mt` is a valid IMFMediaType and `area` is a 16-byte stack buffer matching MFVideoArea.
+    let ok = unsafe { mt.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area, None) }.is_ok();
+    if ok {
+        let w = i32::from_le_bytes([area[8], area[9], area[10], area[11]]);
+        let h = i32::from_le_bytes([area[12], area[13], area[14], area[15]]);
+        if w > 0 && h > 0 && (w as u32) <= coded_w && (h as u32) <= coded_h {
+            return (w as u32, h as u32);
+        }
+    }
+    (coded_w, coded_h)
+}
+
+/// Copies an NV12 frame using `IMF2DBuffer::Lock2D` so hardware DXVA surfaces yield their exact
+/// row pitch (fixing diagonal shearing on non-aligned and Snapdragon X ARM64 video frames).
+fn copy_nv12_from_sample_2d(
+    sample: &IMFSample,
+    width: usize,
+    height: usize,
+    coded_h: usize,
+) -> Option<Vec<u8>> {
+    // SAFETY: `sample` is a live Media Foundation sample from ReadSample.
+    let buffer = unsafe { sample.GetBufferByIndex(0) }.ok()?;
+    let buf2d: IMF2DBuffer = buffer.cast().ok()?;
+    let mut scanline0: *mut u8 = std::ptr::null_mut();
+    let mut pitch: i32 = 0;
+    // SAFETY: `buf2d` is a valid IMF2DBuffer; Lock2D pins memory until Unlock2D below.
+    unsafe { buf2d.Lock2D(&mut scanline0, &mut pitch) }.ok()?;
+    if scanline0.is_null() || pitch == 0 {
+        let _ = unsafe { buf2d.Unlock2D() };
+        return None;
+    }
+    let abs_pitch = pitch.unsigned_abs() as usize;
+    if abs_pitch < width {
+        let _ = unsafe { buf2d.Unlock2D() };
+        return None;
+    }
+    let y_size = width.checked_mul(height)?;
+    let chroma_h = height.div_ceil(2);
+    let uv_size = width.checked_mul(chroma_h)?;
+    let mut data = vec![0_u8; y_size + uv_size];
+    let stride = pitch as isize;
+    let coded_h = coded_h.max(height);
+
+    // SAFETY: `scanline0` covers `coded_h` luma rows plus `coded_h.div_ceil(2)` chroma rows at `pitch`.
+    unsafe {
+        for y in 0..height {
+            let src = scanline0.offset(y as isize * stride);
+            let dst = y * width;
+            std::ptr::copy_nonoverlapping(src, data.as_mut_ptr().add(dst), width);
+        }
+        let uv_base = scanline0.offset(coded_h as isize * stride);
+        for y in 0..chroma_h {
+            let src = uv_base.offset(y as isize * stride);
+            let dst = y_size + y * width;
+            std::ptr::copy_nonoverlapping(src, data.as_mut_ptr().add(dst), width);
+        }
+        let _ = buf2d.Unlock2D();
+    }
+    Some(data)
+}
+
+/// Fallback NV12 copy via `ConvertToContiguousBuffer` with safe coded-height UV plane inference.
+fn copy_nv12_from_contiguous_sample(
+    sample: &IMFSample,
+    width: usize,
+    height: usize,
+    coded_h: usize,
+    hint_stride: usize,
+) -> Option<Vec<u8>> {
+    // SAFETY: `sample` is a live Media Foundation sample from ReadSample.
+    let buffer = unsafe { sample.ConvertToContiguousBuffer() }.ok()?;
+    let mut ptr: *mut u8 = std::ptr::null_mut();
+    let mut length = 0_u32;
+    // SAFETY: Lock pins the contiguous buffer until Unlock below.
+    unsafe { buffer.Lock(&mut ptr, None, Some(&mut length)) }.ok()?;
+    let raw = if ptr.is_null() || length == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, length as usize).to_vec() }
+    };
+    let _ = unsafe { buffer.Unlock() };
+
+    let y_size = width.checked_mul(height)?;
+    let chroma_h = height.div_ceil(2);
+    let uv_size = width.checked_mul(chroma_h)?;
+    let packed_total = y_size.checked_add(uv_size)?;
+
+    let (src_stride, uv_src_base) = if raw.len() == packed_total {
+        (width, y_size)
+    } else {
+        let mut stride = hint_stride.max(width);
+        let coded_h = coded_h.max(height);
+        // Infer hardware-aligned stride (64/128-byte pitch) if hint_stride doesn't divide evenly.
+        let required_coded = stride.checked_mul(coded_h + coded_h.div_ceil(2))?;
+        if raw.len() < required_coded {
+            stride = width;
+        }
+        let uv_offset = if raw.len() >= stride.saturating_mul(coded_h + chroma_h) {
+            stride.saturating_mul(coded_h)
+        } else {
+            stride.saturating_mul(height)
+        };
+        (stride, uv_offset)
+    };
+
+    if raw.len() < src_stride.checked_mul(height)?
+        || raw.len() < uv_src_base.checked_add(src_stride.checked_mul(chroma_h)?)?
+    {
+        return None;
+    }
+
+    let mut data = vec![0_u8; packed_total];
+    for y in 0..height {
+        let src = y * src_stride;
+        let dst = y * width;
+        data[dst..dst + width].copy_from_slice(&raw[src..src + width]);
+    }
+    for y in 0..chroma_h {
+        let src = uv_src_base + y * src_stride;
+        let dst = y_size + y * width;
+        data[dst..dst + width].copy_from_slice(&raw[src..src + width]);
+    }
+    Some(data)
 }

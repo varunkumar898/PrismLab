@@ -891,3 +891,79 @@ fn gpu_grader_falls_back_to_cpu_and_matches_pipeline() {
         assert!(fallback.adapter.is_none());
     }
 }
+
+/// Phase 4 Done-when: graded viewer frame matches exported frame pixels within tolerance,
+/// and project-level LUT path persists across save/load.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn viewer_matches_export_grade_and_lut_persists() {
+    let dir = std::env::temp_dir().join(format!("prismlab_phase4_parity_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let png_path = dir.join("source.png");
+    let src = RgbaImage::new(64, 36, [120, 140, 160, 255]);
+    nle_core::images::save_image_file(&png_path, &src, nle_core::ImageFormat::Png).unwrap();
+
+    let lut_path = dir.join("identity.cube");
+    let cube = "\
+LUT_3D_SIZE 2
+0.0 0.0 0.0
+1.0 0.0 0.0
+0.0 1.0 0.0
+1.0 1.0 0.0
+0.0 0.0 1.0
+1.0 0.0 1.0
+0.0 1.0 1.0
+1.0 1.0 1.0
+";
+    std::fs::write(&lut_path, cube).unwrap();
+
+    let mut engine = nle_core::EditorEngine::new_empty_named("ColorParity").unwrap();
+    assert_eq!(engine.import_media_paths(&[png_path]).len(), 1);
+    let aid = engine.snapshot().project.media_pool[0].id;
+    assert!(engine.append_media_asset(aid, 1, None).is_some());
+    engine.update_selected_grade(ColorGrade {
+        lift: 0.05,
+        gamma: 0.1,
+        gain: 1.2,
+        offset: 0.02,
+        contrast: 1.15,
+        saturation: 1.3,
+    });
+    engine.load_lut_file(&lut_path).unwrap();
+
+    // Viewer frame vs export render_timeline_frame must agree pixel-for-pixel.
+    let viewer = engine.preview_frame(64, 36);
+    let mut export_src = nle_core::export::FfmpegRenderSource::from_project(&engine.snapshot().project);
+    let exported = nle_core::export::render_timeline_frame(
+        &mut export_src,
+        &engine.snapshot().project,
+        0,
+        64,
+        36,
+        engine.color_pipeline(),
+    );
+    let max_diff = viewer
+        .data
+        .iter()
+        .zip(&exported.data)
+        .map(|(a, b)| (i32::from(*a) - i32::from(*b)).unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    assert!(max_diff <= 1, "viewer vs export max channel diff {max_diff}");
+
+    // Project save/load preserves grade and lut_path.
+    let proj_file = dir.join("color_parity.plp.json");
+    engine.save_project_atomic(&proj_file).unwrap();
+    let mut reopened = nle_core::EditorEngine::new_empty().unwrap();
+    reopened.load_project_from_file(&proj_file).unwrap();
+    assert_eq!(
+        reopened.snapshot().project.lut_path.as_deref(),
+        Some(lut_path.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        reopened.snapshot().project.timeline.tracks[0].clips[0].grade,
+        engine.snapshot().project.timeline.tracks[0].clips[0].grade
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

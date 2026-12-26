@@ -2,22 +2,21 @@ use crate::CoreError;
 use crate::assets::AssetLibrary;
 use crate::color::{ColorError, ColorPipeline, Lut3d, RgbaImage, WorkingSpace};
 use crate::commands::UndoStack;
-use crate::export::{ExportJob, RenderQueue};
+use crate::export::{ExportJob, RenderQueue, RenderSource};
 use crate::ffi::{ColorInfo, FfmpegSubprocessAdapter, RationalFps};
 use crate::images::ImageFormat;
 use crate::model::{
-    Clip, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool, Track,
-    TrackKind, ViewerFocus, next_available_id, validate_project,
+    Clip, ClipTransform, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool,
+    Track, TrackKind, Transition, ViewerFocus, next_available_id, validate_project,
 };
 use crate::plugins::{PluginRegistry, PluginRequest, PluginResponse};
 use crate::shortcuts::Action;
-use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
 /// Lightweight revision-based view of editor state avoiding full-project clones per UI frame.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +36,16 @@ pub struct EditorSnapshot {
     pub redo_depth: usize,
     pub last_status: String,
     pub waveform_samples: Vec<f32>,
+    #[serde(default)]
+    pub meter_levels: (f32, f32),
+}
+
+type MediaPoolKey = Vec<(u64, Option<PathBuf>)>;
+
+#[derive(Debug)]
+struct PreviewSourceCache {
+    key: MediaPoolKey,
+    source: crate::export::FfmpegRenderSource,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +55,13 @@ struct PreviewCache {
     width: u32,
     height: u32,
     image: RgbaImage,
+}
+
+/// Result returned by a background media import job (Task 1.3).
+#[derive(Debug, Default)]
+struct ImportJobResult {
+    assets: Vec<MediaAsset>,
+    errors: Vec<(PathBuf, String)>,
 }
 
 /// Core pure-Rust NLE state machine with a bounded `rayon` work-stealing pool.
@@ -70,6 +86,22 @@ pub struct EditorEngine {
     color_pipeline: ColorPipeline,
     lut_name: Option<String>,
     preview_cache: Option<PreviewCache>,
+    /// Open media decoders, keyed by the media pool they were built from.
+    preview_source: Option<PreviewSourceCache>,
+    playback_session: Option<crate::playback::PlaybackSession>,
+    playback_clip_origin: Option<(i64, i64)>, // (clip_start_frame, clip_source_in_frame)
+    playback_dropped_frames: u64,
+    playback_accum_secs: f64,
+    audio_cache: std::collections::HashMap<u64, crate::audio::PcmBuffer>,
+    device_audio: Option<crate::audio::DevicePlaybackHandle>,
+    audio_clock: Option<Arc<crate::playback::AudioClock>>,
+    loop_enabled: bool,
+    linked_selection: bool,
+    snapping: bool,
+    clipboard_clip: Option<Clip>,
+    meter_levels: (f32, f32),
+    import_rx: Option<Receiver<ImportJobResult>>,
+    import_append_to_timeline: bool,
     plugins: PluginRegistry,
     assets: AssetLibrary,
     render_queue: RenderQueue,
@@ -109,6 +141,21 @@ impl EditorEngine {
             color_pipeline: ColorPipeline::default(),
             lut_name: None,
             preview_cache: None,
+            preview_source: None,
+            playback_session: None,
+            playback_clip_origin: None,
+            playback_dropped_frames: 0,
+            playback_accum_secs: 0.0,
+            audio_cache: std::collections::HashMap::new(),
+            device_audio: None,
+            audio_clock: None,
+            loop_enabled: false,
+            linked_selection: true,
+            snapping: true,
+            clipboard_clip: None,
+            meter_levels: (0.0, 0.0),
+            import_rx: None,
+            import_append_to_timeline: false,
             plugins: PluginRegistry::new(Vec::new()),
             assets: AssetLibrary::new("PrismLab Library"),
             render_queue: RenderQueue::new(2),
@@ -162,7 +209,9 @@ impl EditorEngine {
                     },
                 ],
                 markers: Vec::new(),
+                transitions: Vec::new(),
             },
+            lut_path: None,
         };
         let cached_project = Arc::new(project.clone());
         let next_id = next_available_id(&project);
@@ -186,6 +235,21 @@ impl EditorEngine {
             color_pipeline: ColorPipeline::default(),
             lut_name: None,
             preview_cache: None,
+            preview_source: None,
+            playback_session: None,
+            playback_clip_origin: None,
+            playback_dropped_frames: 0,
+            playback_accum_secs: 0.0,
+            audio_cache: std::collections::HashMap::new(),
+            device_audio: None,
+            audio_clock: None,
+            loop_enabled: false,
+            linked_selection: true,
+            snapping: true,
+            clipboard_clip: None,
+            meter_levels: (0.0, 0.0),
+            import_rx: None,
+            import_append_to_timeline: false,
             plugins: PluginRegistry::new(Vec::new()),
             assets: AssetLibrary::new("PrismLab Library"),
             render_queue: RenderQueue::new(2),
@@ -207,7 +271,7 @@ impl EditorEngine {
         {
             return cache.image.clone();
         }
-        let image = self.render_preview_uncached(w, h);
+        let image = self.render_preview_media(w, h);
         self.preview_cache = Some(PreviewCache {
             revision: self.revision,
             frame,
@@ -216,6 +280,113 @@ impl EditorEngine {
             image: image.clone(),
         });
         image
+    }
+
+    /// Renders the current frame from the real media files. Anything that cannot be decoded
+    /// (offline file, no ffmpeg) falls back inside the renderer.
+    fn render_preview_media(&mut self, width: u32, height: u32) -> RgbaImage {
+        let key: MediaPoolKey = self
+            .project
+            .media_pool
+            .iter()
+            .map(|a| (a.id, a.path.clone()))
+            .collect();
+        if self.preview_source.as_ref().is_none_or(|c| c.key != key) {
+            let source = crate::export::FfmpegRenderSource::from_project(&self.project);
+            self.preview_source = Some(PreviewSourceCache { key, source });
+        }
+        match &mut self.preview_source {
+            Some(cache) => crate::export::render_timeline_frame(
+                &mut cache.source,
+                &self.project,
+                self.project.timeline.playhead_frame,
+                width,
+                height,
+                &self.color_pipeline,
+            ),
+            None => self.render_preview_uncached(width, height),
+        }
+    }
+
+    /// Returns the native dimensions of the active video/image clip at the playhead (falling back
+    /// to the first video asset in the pool or `640x360` when empty), clamped proportionally to
+    /// `(max_w, max_h)` so portrait and non-16:9 clips are never stretched.
+    #[must_use]
+    pub fn preview_dimensions(&self, max_w: u32, max_h: u32) -> (u32, u32) {
+        let playhead = self.project.timeline.playhead_frame;
+        let active_asset_id = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .rev()
+            .filter(|t| t.kind == TrackKind::Video && !t.muted)
+            .find_map(|t| {
+                t.clips.iter().find_map(|c| {
+                    if playhead >= c.start_frame && playhead < c.end_frame() {
+                        c.asset_id
+                    } else {
+                        None
+                    }
+                })
+            })
+            .or_else(|| {
+                self.selected_clip_id.and_then(|cid| {
+                    self.project
+                        .timeline
+                        .tracks
+                        .iter()
+                        .flat_map(|t| &t.clips)
+                        .find(|c| c.id == cid)
+                        .and_then(|c| c.asset_id)
+                })
+            });
+        let asset = active_asset_id
+            .and_then(|aid| self.project.media_pool.iter().find(|a| a.id == aid))
+            .filter(|a| a.width > 0 && a.height > 0)
+            .or_else(|| {
+                self.project
+                    .media_pool
+                    .iter()
+                    .find(|a| a.width > 0 && a.height > 0)
+            });
+        let Some(asset) = asset else {
+            return (640.min(max_w.max(16)), 360.min(max_h.max(16)));
+        };
+        let (mut w, mut h) = (asset.width, asset.height);
+        let max_w = max_w.max(16);
+        let max_h = max_h.max(16);
+        if w > max_w || h > max_h {
+            let scale = (f64::from(max_w) / f64::from(w)).min(f64::from(max_h) / f64::from(h));
+            w = ((f64::from(w) * scale).round() as u32).clamp(16, max_w);
+            h = ((f64::from(h) * scale).round() as u32).clamp(16, max_h);
+        }
+        (w, h)
+    }
+
+    /// Decodes a thumbnail frame for `asset_id` using the cached real media decoders.
+    #[must_use]
+    pub fn clip_thumbnail(
+        &mut self,
+        asset_id: u64,
+        source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<RgbaImage> {
+        let key: MediaPoolKey = self
+            .project
+            .media_pool
+            .iter()
+            .map(|a| (a.id, a.path.clone()))
+            .collect();
+        if self.preview_source.as_ref().is_none_or(|c| c.key != key) {
+            let source = crate::export::FfmpegRenderSource::from_project(&self.project);
+            self.preview_source = Some(PreviewSourceCache { key, source });
+        }
+        let cache = self.preview_source.as_mut()?;
+        cache
+            .source
+            .frame_at(asset_id, source_frame, width.max(16), height.max(9))
     }
 
     /// Renders the current timeline frame without reading or updating the preview cache.
@@ -262,6 +433,7 @@ impl EditorEngine {
             .unwrap_or_else(|| "LUT".to_owned());
         self.color_pipeline.lut = Some(lut);
         self.lut_name = Some(label.clone());
+        self.project.lut_path = Some(path.to_string_lossy().into_owned());
         self.preview_cache = None;
         self.mark_mutated();
         self.last_status = format!("Loaded LUT {label} ({size}^3)");
@@ -272,6 +444,7 @@ impl EditorEngine {
         if self.color_pipeline.lut.is_some() || self.lut_name.is_some() {
             self.color_pipeline.lut = None;
             self.lut_name = None;
+            self.project.lut_path = None;
             self.preview_cache = None;
             self.mark_mutated();
         }
@@ -339,8 +512,8 @@ impl EditorEngine {
     }
 
     /// Imports media files into the media pool, probing real media with `ffprobe` when available
-    /// and falling back to in-crate image/WAV readers or an online placeholder otherwise.
-    /// Returns the imported asset names; failures are reported in `last_status`.
+    /// and falling back to in-crate image/WAV readers. Returns the imported asset names; failures
+    /// (including missing `ffprobe`) are reported in `last_status` without creating placeholders.
     pub fn import_media_paths(&mut self, paths: &[PathBuf]) -> Vec<String> {
         let mut imported = Vec::new();
         let mut errors = Vec::new();
@@ -373,19 +546,120 @@ impl EditorEngine {
         imported
     }
 
-    /// Imports every supported media file directly inside `dir` (non-recursive, bounded to 64 files).
-    pub fn import_media_folder(&mut self, dir: &Path) -> Vec<String> {
-        let Ok(read_dir) = fs::read_dir(dir) else {
-            self.last_status = format!("Cannot read media folder {}", dir.display());
-            return Vec::new();
+    /// Starts importing `paths` on a background thread so the UI never blocks (Task 1.3).
+    /// When `append_to_timeline` is true, imported assets are placed on Video 1 / Audio 1.
+    pub fn start_import_paths(&mut self, paths: Vec<PathBuf>, append_to_timeline: bool) -> bool {
+        if paths.is_empty() || self.import_rx.is_some() {
+            return false;
+        }
+        let count = paths.len();
+        let base_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(count as u64);
+        let (tx, rx) = sync_channel(1);
+        self.import_rx = Some(rx);
+        self.import_append_to_timeline = append_to_timeline;
+        self.last_status = format!("Importing {count} file(s)...");
+        std::thread::Builder::new()
+            .name("prismlab-import".to_owned())
+            .spawn(move || {
+                let mut result = ImportJobResult::default();
+                for (idx, path) in paths.into_iter().enumerate() {
+                    let id = base_id.saturating_add(idx as u64);
+                    match probe_media_asset(&path, id) {
+                        Ok(asset) => result.assets.push(asset),
+                        Err(err) => result.errors.push((path, err)),
+                    }
+                }
+                let _ = tx.send(result);
+            })
+            .is_ok()
+    }
+
+    /// Starts importing every supported media file directly inside `dir` on a background thread.
+    /// Accepts single pasted file paths (including Windows "Copy as path" quotes).
+    pub fn start_import_folder(&mut self, dir: &Path, append_to_timeline: bool) -> bool {
+        let cleaned = clean_input_path(dir);
+        if cleaned.is_file() {
+            return self.start_import_paths(vec![cleaned], append_to_timeline);
+        }
+        match collect_folder_media_paths(&cleaned) {
+            Ok(paths) if paths.is_empty() => {
+                self.last_status = format!("No supported media files found in {}", cleaned.display());
+                false
+            }
+            Ok(paths) => self.start_import_paths(paths, append_to_timeline),
+            Err(err) => {
+                self.last_status = err;
+                false
+            }
+        }
+    }
+
+    /// Returns true while a background import job is running.
+    #[must_use]
+    pub const fn is_importing(&self) -> bool {
+        self.import_rx.is_some()
+    }
+
+    /// Polls the active background import job; returns `true` when it finishes and updates state.
+    pub fn poll_import(&mut self) -> bool {
+        let Some(rx) = &self.import_rx else {
+            return false;
         };
-        let mut paths: Vec<PathBuf> = read_dir
-            .flatten()
-            .take(64)
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && media_extension_supported(p))
-            .collect();
-        paths.sort();
+        match rx.try_recv() {
+            Ok(result) => {
+                self.import_rx = None;
+                let append = self.import_append_to_timeline;
+                self.import_append_to_timeline = false;
+                let mut imported_names = Vec::new();
+                let mut imported_ids = Vec::new();
+                for asset in result.assets {
+                    imported_names.push(asset.name.clone());
+                    imported_ids.push((asset.id, asset.has_audio && asset.width == 0));
+                    self.project.media_pool.push(asset);
+                }
+                if append {
+                    for (asset_id, audio_only) in imported_ids {
+                        let track_id = if audio_only { 2 } else { 1 };
+                        let _ = self.append_media_asset(asset_id, track_id, None);
+                    }
+                }
+                if !imported_names.is_empty() {
+                    self.waveform_samples = self.compute_waveform_summary(64);
+                    self.mark_mutated();
+                    self.last_status = format_import_status(&imported_names, &result.errors);
+                } else if let Some((path, err)) = result.errors.first() {
+                    self.last_status = format!(
+                        "Import failed ({} error(s)) — {}: {err}",
+                        result.errors.len(),
+                        path.display()
+                    );
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.import_rx = None;
+                self.import_append_to_timeline = false;
+                self.last_status = "Import worker stopped unexpectedly".to_owned();
+                true
+            }
+        }
+    }
+
+    /// Imports every supported media file directly inside `dir` (non-recursive, no silent 64-file cap).
+    pub fn import_media_folder(&mut self, dir: &Path) -> Vec<String> {
+        let dir = clean_input_path(dir);
+        if dir.is_file() {
+            return self.import_media_paths(&[dir]);
+        }
+        let paths = match collect_folder_media_paths(&dir) {
+            Ok(p) => p,
+            Err(err) => {
+                self.last_status = err;
+                return Vec::new();
+            }
+        };
         self.import_media_paths(&paths)
     }
 
@@ -405,23 +679,122 @@ impl EditorEngine {
         self.dirty
     }
 
-    /// Computes synthetic waveform peak summaries across our bounded `rayon` pool.
+    /// Computes real PCM waveform peak summaries from decoded audio clips (Task 2.5).
+    /// Returns silence (`0.0`) when no audio clips are decoded — never fake sine waves.
     #[must_use]
     pub fn compute_waveform_summary(&self, bins: usize) -> Vec<f32> {
-        let total = self.project.timeline.total_duration_frames().max(1);
-        let pool_result = self.pool.install(|| {
-            catch_unwind(AssertUnwindSafe(|| {
-                (0..bins)
-                    .into_par_iter()
-                    .map(|idx| {
-                        let t = (idx as f32 / bins.max(1) as f32) * (total as f32 * 0.15);
-                        let raw = (t.sin().abs() * 0.65) + ((t * 2.7).cos().abs() * 0.3);
-                        raw.clamp(0.08, 0.98)
-                    })
-                    .collect::<Vec<f32>>()
-            }))
-        });
-        pool_result.unwrap_or_else(|_| vec![0.25; bins])
+        if bins == 0 {
+            return Vec::new();
+        }
+        let Some(pcm) = self.active_audio_pcm() else {
+            return vec![0.0; bins];
+        };
+        if pcm.is_empty() {
+            return vec![0.0; bins];
+        }
+        let peaks = self
+            .pool
+            .install(|| crate::audio::pcm_peaks_f32(pcm, bins));
+        if peaks.len() == bins {
+            peaks
+        } else {
+            vec![0.0; bins]
+        }
+    }
+
+    fn active_audio_pcm(&self) -> Option<&crate::audio::PcmBuffer> {
+        for track in &self.project.timeline.tracks {
+            if track.kind == TrackKind::Audio && !track.muted {
+                for clip in &track.clips {
+                    if let Some(aid) = clip.asset_id
+                        && let Some(pcm) = self.audio_cache.get(&aid)
+                    {
+                        return Some(pcm);
+                    }
+                }
+            }
+        }
+        // Fallback: first audio-bearing asset cached in the pool (for Media page waveform view).
+        self.project
+            .media_pool
+            .iter()
+            .find_map(|a| self.audio_cache.get(&a.id))
+    }
+
+    fn ensure_asset_audio_cached(&mut self, asset_id: u64) {
+        if self.audio_cache.contains_key(&asset_id) {
+            return;
+        }
+        let Some(asset) = self.project.media_pool.iter().find(|a| a.id == asset_id) else {
+            return;
+        };
+        if !asset.has_audio {
+            return;
+        }
+        let Some(path) = asset.path.clone() else {
+            return;
+        };
+        if !path.is_file() {
+            return;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if ext == "wav" {
+            if let Ok(pcm) = crate::audio::load_wav_file(&path) {
+                self.audio_cache.insert(asset_id, pcm);
+            }
+        } else {
+            #[cfg(windows)]
+            if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(&path)
+                && let Ok(samples) = dec.decode_all_audio()
+                && !samples.samples.is_empty()
+            {
+                self.audio_cache.insert(
+                    asset_id,
+                    crate::audio::PcmBuffer {
+                        sample_rate: samples.sample_rate_hz.max(1),
+                        channels: samples.channels.max(1),
+                        samples: samples.samples,
+                    },
+                );
+            }
+        }
+    }
+
+    fn compute_meter_levels_at(&self, frame: i64) -> (f32, f32) {
+        let Some(pcm) = self.active_audio_pcm() else {
+            return (0.0, 0.0);
+        };
+        let fps = f64::from(self.project.timeline.fps.max(1));
+        let start_frame = ((frame.max(0) as f64 / fps) * f64::from(pcm.sample_rate)) as usize;
+        let window_frames = (pcm.sample_rate as usize / 20).max(64); // 50 ms window
+        let ch = usize::from(pcm.channels.max(1));
+        let total_frames = pcm.frames();
+        if start_frame >= total_frames {
+            return (0.0, 0.0);
+        }
+        let end_frame = (start_frame + window_frames).min(total_frames);
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+        for f in start_frame..end_frame {
+            let base = f * ch;
+            let l = pcm.samples.get(base).copied().unwrap_or(0.0).abs();
+            let r = if ch > 1 {
+                pcm.samples.get(base + 1).copied().unwrap_or(l).abs()
+            } else {
+                l
+            };
+            if l > peak_l {
+                peak_l = l;
+            }
+            if r > peak_r {
+                peak_r = r;
+            }
+        }
+        (peak_l.clamp(0.0, 1.0), peak_r.clamp(0.0, 1.0))
     }
 
     #[must_use]
@@ -445,6 +818,7 @@ impl EditorEngine {
             redo_depth: self.history.redo_len(),
             last_status: self.last_status.clone(),
             waveform_samples: self.waveform_samples.clone(),
+            meter_levels: self.meter_levels,
         }
     }
 
@@ -453,8 +827,256 @@ impl EditorEngine {
         let clamped = frame.clamp(0, max_frame);
         if clamped != self.project.timeline.playhead_frame {
             self.project.timeline.playhead_frame = clamped;
+            if let (Some(session), Some((clip_start, src_in))) =
+                (&self.playback_session, self.playback_clip_origin)
+            {
+                let src_frame = (clamped - clip_start + src_in).max(0);
+                let end = self.project.timeline.total_duration_frames().max(src_frame);
+                let _ = session.seek(src_frame, end);
+            }
             self.mark_mutated();
         }
+    }
+
+    /// Returns `(hits, misses)` from the active decoded-frame LRU cache, if initialized.
+    #[must_use]
+    pub fn preview_cache_stats(&self) -> (u64, u64) {
+        self.preview_source
+            .as_ref()
+            .map_or((0, 0), |c| c.source.cache_stats())
+    }
+
+    /// Returns true when a background `PlaybackSession` is actively decoding the timeline clip.
+    #[must_use]
+    pub const fn is_using_playback_session(&self) -> bool {
+        self.playback_session.is_some()
+    }
+
+    /// Returns dropped frames reported by the current or most recent `PlaybackSession`.
+    #[must_use]
+    pub const fn playback_dropped_frames(&self) -> u64 {
+        self.playback_dropped_frames
+    }
+
+    /// Enables or disables loop playback between In/Out marks (or start/end of timeline).
+    pub fn set_loop(&mut self, enabled: bool) {
+        self.loop_enabled = enabled;
+        self.last_status = if enabled {
+            "Loop playback ON".to_owned()
+        } else {
+            "Loop playback OFF".to_owned()
+        };
+    }
+
+    #[must_use]
+    pub const fn is_looping(&self) -> bool {
+        self.loop_enabled
+    }
+
+    /// Returns true when a real hardware audio output worker is driving the master clock.
+    #[must_use]
+    pub const fn is_audio_output_active(&self) -> bool {
+        self.device_audio.is_some()
+    }
+
+    fn stop_playback_session(&mut self) {
+        if let Some(mut audio) = self.device_audio.take() {
+            audio.stop();
+        }
+        self.audio_clock = None;
+        if let Some(session) = self.playback_session.take() {
+            self.playback_dropped_frames = session.stats().dropped_frames;
+            session.stop();
+        }
+        self.playback_clip_origin = None;
+        self.playback_accum_secs = 0.0;
+        self.meter_levels = (0.0, 0.0);
+    }
+
+    fn start_playback_session(&mut self) {
+        self.stop_playback_session();
+        let playhead = self.project.timeline.playhead_frame;
+        let active = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .rev()
+            .filter(|t| t.kind == TrackKind::Video && !t.muted)
+            .find_map(|t| {
+                t.clips.iter().find(|c| {
+                    playhead >= c.start_frame && playhead < c.end_frame()
+                })
+            })
+            .cloned();
+        let Some(clip) = active else {
+            return;
+        };
+        let Some(asset_id) = clip.asset_id else {
+            return;
+        };
+        let Some(asset) = self
+            .project
+            .media_pool
+            .iter()
+            .find(|a| a.id == asset_id)
+            .cloned()
+        else {
+            return;
+        };
+        // Still images stay on the fast still-image cache path without spawning a decode worker.
+        if asset.codec.ends_with(" still") {
+            return;
+        }
+        let Some(path) = asset.path.clone() else {
+            return;
+        };
+        if !path.is_file() {
+            return;
+        }
+        let fps = asset.fps_rational.unwrap_or(RationalFps {
+            num: self.project.timeline.fps.max(1),
+            den: 1,
+        });
+        let start_src = (playhead - clip.start_frame + clip.source_in_frame).max(0);
+        let end_src = (clip.source_in_frame + clip.duration_frames)
+            .min(asset.duration_frames.max(start_src + 1))
+            .max(start_src);
+        let session = crate::playback::PlaybackSession::start(
+            asset_id,
+            start_src,
+            end_src,
+            fps,
+            move || -> Box<dyn crate::ffi::MediaDecoder> {
+                #[cfg(windows)]
+                if let Ok(dec) = crate::native::win_media::WmfDecoder::open(&path) {
+                    return Box::new(dec);
+                }
+                if let Ok(dec) = FfmpegSubprocessAdapter::open(&path) {
+                    return Box::new(dec);
+                }
+                Box::new(FfmpegSubprocessAdapter::new(
+                    path,
+                    crate::ffi::MediaStreamInfo {
+                        width: asset.width,
+                        height: asset.height,
+                        fps,
+                        duration_frames: asset.duration_frames,
+                        sample_rate_hz: asset.sample_rate_hz,
+                        channels: asset.channels,
+                        primaries: crate::ffi::ColorPrimaries::Bt709,
+                        transfer: crate::ffi::TransferCharacteristics::Bt709,
+                        matrix: crate::ffi::MatrixCoefficients::Bt709,
+                        range: crate::ffi::ColorRange::Limited,
+                    },
+                ))
+            },
+            crate::playback::PlaybackConfig::default(),
+        );
+        self.playback_clip_origin = Some((clip.start_frame, clip.source_in_frame));
+        self.playback_session = Some(session);
+        self.playback_dropped_frames = 0;
+
+        // Task 2.4: start real audio output using audio clock as master when audio exists.
+        self.ensure_asset_audio_cached(asset_id);
+        if let Some(pcm) = self.audio_cache.get(&asset_id).cloned()
+            && !pcm.is_empty()
+        {
+            let fps_f = fps.as_f64().max(1.0);
+            let start_sample = ((start_src as f64 / fps_f) * f64::from(pcm.sample_rate)) as usize;
+            let clock = Arc::new(crate::playback::AudioClock::new(
+                pcm.sample_rate,
+                pcm.channels,
+            ));
+            if let Ok(handle) =
+                crate::audio::spawn_device_playback(pcm, Arc::clone(&clock), start_sample)
+            {
+                self.audio_clock = Some(clock);
+                self.device_audio = Some(handle);
+            }
+        }
+    }
+
+    /// Drains finished frames from `PlaybackSession` (when active) or advances wall-clock
+    /// playback paced by `project.timeline.fps` (Task 2.3).
+    pub fn poll_playback(&mut self, elapsed: std::time::Duration) -> bool {
+        if !self.playing && self.shuttle_speed == 0 {
+            self.stop_playback_session();
+            return false;
+        }
+        let fps = f64::from(self.project.timeline.fps.max(1));
+        if let (Some(session), Some((clip_start, src_in))) =
+            (&self.playback_session, self.playback_clip_origin)
+        {
+            let mut latest = None;
+            while let Some(frame) = session.try_next_frame() {
+                latest = Some(frame);
+            }
+            let stats = session.stats();
+            self.playback_dropped_frames = stats.dropped_frames;
+            if let Some(df) = latest {
+                // Audio master clock drives playhead position when real audio output is active.
+                let tl_frame = if let Some(clock) = &self.audio_clock {
+                    let audio_secs = clock.position_seconds();
+                    let audio_frame = clip_start + (audio_secs * fps).round() as i64;
+                    audio_frame.clamp(0, self.project.timeline.total_duration_frames().max(0))
+                } else {
+                    (clip_start + (df.pts_frame - src_in))
+                        .clamp(0, self.project.timeline.total_duration_frames().max(0))
+                };
+                self.project.timeline.playhead_frame = tl_frame;
+                self.meter_levels = self.compute_meter_levels_at(tl_frame);
+                if let Ok(img) = RgbaImage::from_rgba(df.width, df.height, df.rgba) {
+                    self.mark_mutated();
+                    self.preview_cache = Some(PreviewCache {
+                        revision: self.revision,
+                        frame: tl_frame,
+                        width: img.width,
+                        height: img.height,
+                        image: img,
+                    });
+                } else {
+                    self.mark_mutated();
+                }
+                if self.playback_dropped_frames > 0 {
+                    self.last_status = format!(
+                        "Playing (1x) — {} dropped frame(s)",
+                        self.playback_dropped_frames
+                    );
+                }
+                return true;
+            }
+            // Fall through to loop or end-of-timeline stop.
+            let loop_end = self
+                .project
+                .timeline
+                .mark_out
+                .unwrap_or_else(|| self.project.timeline.total_duration_frames());
+            if self.project.timeline.playhead_frame >= loop_end {
+                if self.loop_enabled && loop_end > 0 {
+                    let loop_start = self.project.timeline.mark_in.unwrap_or(0);
+                    self.set_playhead(loop_start);
+                    self.start_playback_session();
+                    return true;
+                }
+                self.playing = false;
+                self.shuttle_speed = 0;
+                self.stop_playback_session();
+                self.last_status = "Reached end of timeline".to_owned();
+                return true;
+            }
+            return false;
+        }
+        self.playback_accum_secs += elapsed.as_secs_f64().min(0.25);
+        let frame_dur = 1.0 / fps;
+        if self.playback_accum_secs >= frame_dur {
+            let steps = (self.playback_accum_secs / frame_dur).floor() as i64;
+            self.playback_accum_secs -= (steps as f64) * frame_dur;
+            self.tick(steps.max(1));
+            self.meter_levels = self.compute_meter_levels_at(self.project.timeline.playhead_frame);
+            return true;
+        }
+        false
     }
 
     pub fn select_clip(&mut self, clip_id: Option<u64>) {
@@ -494,6 +1116,8 @@ impl EditorEngine {
             .project
             .media_pool
             .iter()
+            // Still images can be extended or shortened to any timeline duration (Task 1.5).
+            .filter(|a| !a.codec.ends_with(" still"))
             .map(|a| (a.id, a.duration_frames))
             .collect();
 
@@ -663,26 +1287,445 @@ impl EditorEngine {
         });
         let color = match track.kind {
             TrackKind::Video => "#3e4c5c",
-            TrackKind::Audio => "#355447",
+            TrackKind::Audio => "#2e7d5b",
         };
-        track.clips.push(Clip {
-            id: new_id,
-            asset_id: Some(asset.id),
-            name: asset.name.clone(),
-            track_id: track.id,
-            start_frame: place_at.max(0),
-            duration_frames: asset.duration_frames.max(1),
-            source_in_frame: 0,
-            color_hex: color.to_owned(),
-            grade: ColorGrade::default(),
-        });
-        track.clips.sort_by_key(|c| c.start_frame);
+        let placed_kind = track.kind;
+        let placed_start = place_at.max(0);
+        let companion_audio_id = if placed_kind == TrackKind::Video && asset.has_audio {
+            let has_audio_track = self
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Audio && !t.locked);
+            if has_audio_track {
+                let aid = self.next_id;
+                self.next_id = self.next_id.saturating_add(1);
+                Some(aid)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(track) = self
+            .project
+            .timeline
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id && !t.locked)
+        {
+            track.clips.push(Clip {
+                id: new_id,
+                asset_id: Some(asset.id),
+                linked_clip_id: companion_audio_id,
+                title_text: None,
+                name: asset.name.clone(),
+                track_id: track.id,
+                start_frame: placed_start,
+                duration_frames: asset.duration_frames.max(1),
+                source_in_frame: 0,
+                color_hex: color.to_owned(),
+                grade: ColorGrade::default(),
+                transform: ClipTransform::default(),
+            });
+            track.clips.sort_by_key(|c| c.start_frame);
+        }
+
+        // Cross-link companion audio clip on the first unlocked Audio track (Task 3.2).
+        if let Some(audio_clip_id) = companion_audio_id
+            && let Some(audio_track) = self
+                .project
+                .timeline
+                .tracks
+                .iter_mut()
+                .find(|t| t.kind == TrackKind::Audio && !t.locked)
+        {
+            audio_track.clips.push(Clip {
+                id: audio_clip_id,
+                asset_id: Some(asset.id),
+                linked_clip_id: Some(new_id),
+                title_text: None,
+                name: asset.name.clone(),
+                track_id: audio_track.id,
+                start_frame: placed_start,
+                duration_frames: asset.duration_frames.max(1),
+                source_in_frame: 0,
+                color_hex: "#2e7d5b".to_owned(),
+                grade: ColorGrade::default(),
+                transform: ClipTransform::default(),
+            });
+            audio_track.clips.sort_by_key(|c| c.start_frame);
+        }
+
+        if asset.has_audio {
+            self.ensure_asset_audio_cached(asset.id);
+        }
 
         self.history.push(prev);
         self.selected_clip_id = Some(new_id);
         self.waveform_samples = self.compute_waveform_summary(64);
         self.mark_mutated();
         self.last_status = format!("Added {} (#{new_id}) at frame {}", asset.name, place_at.max(0));
+        Some(new_id)
+    }
+
+    /// Updates transform/opacity/speed/volume on the selected clip (Task 3.5, undoable).
+    pub fn update_selected_transform(&mut self, transform: ClipTransform) {
+        let Some(target_id) = self.selected_clip_id else {
+            return;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.transform = transform;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated transform on clip #{target_id}");
+        }
+    }
+
+    pub fn set_linked_selection(&mut self, enabled: bool) {
+        self.linked_selection = enabled;
+        self.last_status = if enabled {
+            "Linked selection ON".to_owned()
+        } else {
+            "Linked selection OFF".to_owned()
+        };
+    }
+
+    #[must_use]
+    pub const fn is_linked_selection(&self) -> bool {
+        self.linked_selection
+    }
+
+    pub fn set_snapping(&mut self, enabled: bool) {
+        self.snapping = enabled;
+    }
+
+    #[must_use]
+    pub const fn is_snapping(&self) -> bool {
+        self.snapping
+    }
+
+    /// Snaps `frame` to the nearest edit point, marker, or playhead within `threshold` frames.
+    #[must_use]
+    pub fn snap_frame(&self, frame: i64, threshold: i64) -> i64 {
+        if !self.snapping || threshold <= 0 {
+            return frame;
+        }
+        let mut best = frame;
+        let mut best_dist = threshold + 1;
+        for pt in self.project.timeline.edit_points() {
+            let d = (pt - frame).abs();
+            if d < best_dist {
+                best_dist = d;
+                best = pt;
+            }
+        }
+        for m in &self.project.timeline.markers {
+            let d = (m.frame - frame).abs();
+            if d < best_dist {
+                best_dist = d;
+                best = m.frame;
+            }
+        }
+        let dp = (self.project.timeline.playhead_frame - frame).abs();
+        if dp < best_dist {
+            best = self.project.timeline.playhead_frame;
+        }
+        best
+    }
+
+    /// Inserts an asset at `at_frame`, shifting downstream clips right to make room (Task 3.3).
+    pub fn insert_media_asset(&mut self, asset_id: u64, track_id: u64, at_frame: i64) -> Option<u64> {
+        let asset = self.project.media_pool.iter().find(|a| a.id == asset_id)?.clone();
+        let dur = asset.duration_frames.max(1);
+        let at = at_frame.max(0);
+        let prev = self.project.timeline.clone();
+        let track = self
+            .project
+            .timeline
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id && !t.locked)?;
+        for clip in &mut track.clips {
+            if clip.start_frame >= at {
+                clip.start_frame = clip.start_frame.saturating_add(dur);
+            }
+        }
+        let placed = self.append_media_asset(asset_id, track_id, Some(at));
+        if placed.is_some() {
+            // Collapse the inner undo frame so the whole insert is one undo step.
+            let _ = self.history.undo(&self.project.timeline);
+            self.history.push(prev);
+        }
+        placed
+    }
+
+    /// Overwrites overlapping clips on `track_id` at `at_frame` (Task 3.3).
+    pub fn overwrite_media_asset(&mut self, asset_id: u64, track_id: u64, at_frame: i64) -> Option<u64> {
+        let asset = self.project.media_pool.iter().find(|a| a.id == asset_id)?.clone();
+        let start = at_frame.max(0);
+        let end = start.saturating_add(asset.duration_frames.max(1));
+        let prev = self.project.timeline.clone();
+        let track = self
+            .project
+            .timeline
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id && !t.locked)?;
+        track.clips.retain(|c| c.end_frame() <= start || c.start_frame >= end);
+        let placed = self.append_media_asset(asset_id, track_id, Some(start));
+        if placed.is_some() {
+            let _ = self.history.undo(&self.project.timeline);
+            self.history.push(prev);
+        }
+        placed
+    }
+
+    /// Slips `source_in_frame` by `delta` without moving the clip on the timeline (Task 3.3).
+    pub fn slip_clip(&mut self, clip_id: u64, delta: i64) -> bool {
+        let asset_lengths: std::collections::BTreeMap<u64, i64> = self
+            .project
+            .media_pool
+            .iter()
+            .filter(|a| !a.codec.ends_with(" still"))
+            .map(|a| (a.id, a.duration_frames))
+            .collect();
+        let prev = self.project.timeline.clone();
+        let mut changed = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                let max_in = clip
+                    .asset_id
+                    .and_then(|aid| asset_lengths.get(&aid).copied())
+                    .map_or(i64::MAX / 2, |len| (len - clip.duration_frames).max(0));
+                let next_in = clip.source_in_frame.saturating_add(delta).clamp(0, max_in);
+                if next_in != clip.source_in_frame {
+                    clip.source_in_frame = next_in;
+                    changed = true;
+                }
+                break;
+            }
+        }
+        if changed {
+            self.history.push(prev);
+            self.mark_mutated();
+        }
+        changed
+    }
+
+    /// Rolls the shared cut point between two adjacent clips by `delta` frames (Task 3.3).
+    pub fn roll_edit(&mut self, left_id: u64, right_id: u64, delta: i64) -> bool {
+        let prev = self.project.timeline.clone();
+        let mut changed = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            let li = track.clips.iter().position(|c| c.id == left_id);
+            let ri = track.clips.iter().position(|c| c.id == right_id);
+            if let (Some(l), Some(r)) = (li, ri) {
+                let min_d = -(track.clips[l].duration_frames - 1);
+                let max_d = track.clips[r].duration_frames - 1;
+                let applied = delta.clamp(min_d, max_d);
+                if applied != 0 {
+                    track.clips[l].duration_frames =
+                        track.clips[l].duration_frames.saturating_add(applied);
+                    track.clips[r].start_frame =
+                        track.clips[r].start_frame.saturating_add(applied);
+                    track.clips[r].duration_frames =
+                        track.clips[r].duration_frames.saturating_sub(applied);
+                    track.clips[r].source_in_frame =
+                        track.clips[r].source_in_frame.saturating_add(applied).max(0);
+                    changed = true;
+                }
+                break;
+            }
+        }
+        if changed {
+            self.history.push(prev);
+            self.mark_mutated();
+        }
+        changed
+    }
+
+    /// Adds a new unlocked track (Task 3.4, undoable).
+    pub fn add_track(&mut self, name: &str, kind: TrackKind) -> u64 {
+        let prev = self.project.timeline.clone();
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.project.timeline.tracks.push(Track {
+            id,
+            name: name.to_owned(),
+            kind,
+            muted: false,
+            locked: false,
+            clips: Vec::new(),
+        });
+        self.history.push(prev);
+        self.mark_mutated();
+        id
+    }
+
+    /// Removes a track by ID (Task 3.4, undoable).
+    pub fn remove_track(&mut self, track_id: u64) -> bool {
+        let prev = self.project.timeline.clone();
+        let before = self.project.timeline.tracks.len();
+        self.project.timeline.tracks.retain(|t| t.id != track_id);
+        let removed = self.project.timeline.tracks.len() < before;
+        if removed {
+            self.history.push(prev);
+            self.mark_mutated();
+        }
+        removed
+    }
+
+    /// Reorders a track to `new_index` (Task 3.4, undoable).
+    pub fn reorder_track(&mut self, track_id: u64, new_index: usize) -> bool {
+        let Some(pos) = self.project.timeline.tracks.iter().position(|t| t.id == track_id) else {
+            return false;
+        };
+        let target = new_index.min(self.project.timeline.tracks.len().saturating_sub(1));
+        if pos == target {
+            return false;
+        }
+        let prev = self.project.timeline.clone();
+        let track = self.project.timeline.tracks.remove(pos);
+        self.project.timeline.tracks.insert(target, track);
+        self.history.push(prev);
+        self.mark_mutated();
+        true
+    }
+
+    /// Copies the currently selected clip into the internal clipboard (Task 3.4).
+    pub fn copy_selected_clip(&mut self) -> bool {
+        let Some(cid) = self.selected_clip_id else {
+            return false;
+        };
+        let found = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == cid)
+            .cloned();
+        if let Some(clip) = found {
+            self.clipboard_clip = Some(clip);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Pastes the clipboard clip at the current playhead frame (Task 3.4, undoable).
+    pub fn paste_clip_at_playhead(&mut self) -> Option<u64> {
+        let mut clip = self.clipboard_clip.clone()?;
+        let prev = self.project.timeline.clone();
+        let new_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        clip.id = new_id;
+        clip.linked_clip_id = None;
+        clip.start_frame = self.project.timeline.playhead_frame.max(0);
+        let track = self
+            .project
+            .timeline
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == clip.track_id && !t.locked)?;
+        track.clips.push(clip);
+        track.clips.sort_by_key(|c| c.start_frame);
+        self.history.push(prev);
+        self.selected_clip_id = Some(new_id);
+        self.mark_mutated();
+        Some(new_id)
+    }
+
+    /// Removes a marker by ID (Task 3.4, undoable).
+    pub fn delete_marker(&mut self, marker_id: u64) -> bool {
+        let prev = self.project.timeline.clone();
+        let before = self.project.timeline.markers.len();
+        self.project.timeline.markers.retain(|m| m.id != marker_id);
+        let removed = self.project.timeline.markers.len() < before;
+        if removed {
+            self.history.push(prev);
+            self.mark_mutated();
+        }
+        removed
+    }
+
+    /// Adds a transition at an edit point (Task 3.6, undoable).
+    pub fn add_transition(
+        &mut self,
+        track_id: u64,
+        frame: i64,
+        kind: &str,
+        duration_frames: i64,
+    ) -> u64 {
+        let prev = self.project.timeline.clone();
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.project.timeline.transitions.push(Transition {
+            id,
+            track_id,
+            frame: frame.max(0),
+            duration_frames: duration_frames.max(1),
+            kind: kind.to_owned(),
+        });
+        self.history.push(prev);
+        self.mark_mutated();
+        id
+    }
+
+    /// Adds a text/title clip onto `track_id` (Task 3.6, undoable).
+    pub fn add_title_clip(
+        &mut self,
+        track_id: u64,
+        start_frame: i64,
+        duration_frames: i64,
+        text: &str,
+    ) -> Option<u64> {
+        let prev = self.project.timeline.clone();
+        let new_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        let track = self
+            .project
+            .timeline
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id && t.kind == TrackKind::Video && !t.locked)?;
+        track.clips.push(Clip {
+            id: new_id,
+            asset_id: None,
+            linked_clip_id: None,
+            title_text: Some(text.to_owned()),
+            name: format!("Title: {text}"),
+            track_id: track.id,
+            start_frame: start_frame.max(0),
+            duration_frames: duration_frames.max(1),
+            source_in_frame: 0,
+            color_hex: "#7c5295".to_owned(),
+            grade: ColorGrade::default(),
+            transform: ClipTransform::default(),
+        });
+        track.clips.sort_by_key(|c| c.start_frame);
+        self.history.push(prev);
+        self.selected_clip_id = Some(new_id);
+        self.mark_mutated();
         Some(new_id)
     }
 
@@ -750,9 +1793,71 @@ impl EditorEngine {
     }
 
     /// Loads and validates a project file from `path`.
+    /// On error, the in-memory project and the file on disk remain unchanged.
     pub fn load_project_from_file(&mut self, path: &Path) -> Result<(), CoreError> {
         let json = fs::read_to_string(path)?;
         self.import_project_json(&json)
+    }
+
+    /// Returns IDs of media pool assets whose backing file path is missing on disk.
+    #[must_use]
+    pub fn offline_media_assets(&self) -> Vec<u64> {
+        self.project
+            .media_pool
+            .iter()
+            .filter_map(|a| match &a.path {
+                Some(p) if !p.is_file() => Some(a.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Attempts to relink all offline media pool assets by filename across `search_dirs`.
+    /// Returns the number of assets relinked.
+    pub fn relink_offline_media(&mut self, search_dirs: &[PathBuf]) -> usize {
+        let mut relinked = 0_usize;
+        let mut still_offline = 0_usize;
+        for asset in &mut self.project.media_pool {
+            let Some(old_path) = asset.path.clone() else {
+                continue;
+            };
+            if old_path.is_file() {
+                continue;
+            }
+            if let Some(found) = crate::media_engine::relink_media_path(&old_path, search_dirs) {
+                asset.path = Some(found);
+                relinked += 1;
+            } else {
+                still_offline += 1;
+            }
+        }
+        if relinked > 0 {
+            self.preview_source = None;
+            self.preview_cache = None;
+            self.mark_mutated();
+        }
+        self.last_status = format!("Relinked {relinked} clip(s); {still_offline} still offline");
+        relinked
+    }
+
+    /// Relinks a single media pool asset to `new_path` after verifying the file exists.
+    pub fn relink_media_asset(&mut self, asset_id: u64, new_path: &Path) -> Result<(), String> {
+        if !new_path.is_file() {
+            return Err(format!("file does not exist: {}", new_path.display()));
+        }
+        let asset = self
+            .project
+            .media_pool
+            .iter_mut()
+            .find(|a| a.id == asset_id)
+            .ok_or_else(|| format!("media asset #{asset_id} not found"))?;
+        asset.path = Some(new_path.to_path_buf());
+        let name = asset.name.clone();
+        self.preview_source = None;
+        self.preview_cache = None;
+        self.mark_mutated();
+        self.last_status = format!("Relinked '{name}' to {}", new_path.display());
+        Ok(())
     }
 
     /// Writes an atomic autosave snapshot when there are unsaved changes.
@@ -834,14 +1939,21 @@ impl EditorEngine {
                 if self.playing {
                     self.playing = false;
                     self.shuttle_speed = 0;
+                    self.stop_playback_session();
                     self.last_status = "Paused".to_owned();
                 } else {
                     self.playing = true;
                     self.shuttle_speed = 1;
-                    self.last_status = "Playing (1x)".to_owned();
+                    self.start_playback_session();
+                    self.last_status = if self.playback_session.is_some() {
+                        "Playing (1x — background decode)".to_owned()
+                    } else {
+                        "Playing (1x)".to_owned()
+                    };
                 }
             }
             Action::ShuttleReverse => {
+                self.stop_playback_session();
                 self.playing = true;
                 self.shuttle_speed = match self.shuttle_speed {
                     -1 => -2,
@@ -854,6 +1966,7 @@ impl EditorEngine {
             Action::ShuttleStop => {
                 self.playing = false;
                 self.shuttle_speed = 0;
+                self.stop_playback_session();
                 self.last_status = "Shuttle stopped".to_owned();
             }
             Action::ShuttleForward => {
@@ -1162,6 +2275,8 @@ fn demo_project() -> Project {
                         Clip {
                             id: 101,
                             asset_id: Some(1),
+                            linked_clip_id: None,
+                            title_text: None,
                             name: "A001_Establishing".to_owned(),
                             track_id: 1,
                             start_frame: 0,
@@ -1169,10 +2284,13 @@ fn demo_project() -> Project {
                             source_in_frame: 0,
                             color_hex: "#2f6f9e".to_owned(),
                             grade: ColorGrade::default(),
+                            transform: ClipTransform::default(),
                         },
                         Clip {
                             id: 102,
                             asset_id: Some(2),
+                            linked_clip_id: None,
+                            title_text: None,
                             name: "A002_CloseUp".to_owned(),
                             track_id: 1,
                             start_frame: 168,
@@ -1180,6 +2298,7 @@ fn demo_project() -> Project {
                             source_in_frame: 0,
                             color_hex: "#3d5a80".to_owned(),
                             grade: ColorGrade::default(),
+                            transform: ClipTransform::default(),
                         },
                     ],
                 },
@@ -1192,6 +2311,8 @@ fn demo_project() -> Project {
                     clips: vec![Clip {
                         id: 201,
                         asset_id: Some(3),
+                        linked_clip_id: None,
+                        title_text: None,
                         name: "B001_B_Roll".to_owned(),
                         track_id: 2,
                         start_frame: 96,
@@ -1199,6 +2320,7 @@ fn demo_project() -> Project {
                         source_in_frame: 0,
                         color_hex: "#5c4d7d".to_owned(),
                         grade: ColorGrade::default(),
+                        transform: ClipTransform::default(),
                     }],
                 },
                 Track {
@@ -1210,6 +2332,8 @@ fn demo_project() -> Project {
                     clips: vec![Clip {
                         id: 301,
                         asset_id: Some(4),
+                        linked_clip_id: None,
+                        title_text: None,
                         name: "MX_Score_Stem".to_owned(),
                         track_id: 3,
                         start_frame: 0,
@@ -1217,6 +2341,7 @@ fn demo_project() -> Project {
                         source_in_frame: 0,
                         color_hex: "#2d6a4f".to_owned(),
                         grade: ColorGrade::default(),
+                        transform: ClipTransform::default(),
                     }],
                 },
             ],
@@ -1226,7 +2351,9 @@ fn demo_project() -> Project {
                 label: "Beat Hit".to_owned(),
                 color_hex: "#f59e0b".to_owned(),
             }],
+            transitions: Vec::new(),
         },
+        lut_path: None,
     }
 }
 
@@ -1246,9 +2373,86 @@ fn media_extension_supported(path: &Path) -> bool {
         )
 }
 
-/// Probes one media file into a pool asset. Real `ffprobe` metadata is preferred; without
-/// `ffprobe` the in-crate image/WAV readers are used, and other media are registered as online
-/// placeholders whose frames fall back to the deterministic synthetic renderer.
+fn clean_input_path(path: &Path) -> PathBuf {
+    path.to_str()
+        .map_or_else(|| path.to_path_buf(), |s| PathBuf::from(s.trim().trim_matches('"')))
+}
+
+fn collect_folder_media_paths(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let read_dir = fs::read_dir(dir)
+        .map_err(|e| format!("Cannot read media folder {}: {e}", dir.display()))?;
+    let mut paths: Vec<PathBuf> = read_dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && media_extension_supported(p))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn format_import_status(imported: &[String], errors: &[(PathBuf, String)]) -> String {
+    let summary = if errors.is_empty() {
+        String::new()
+    } else if let Some((path, err)) = errors.first() {
+        format!(" ({} failed — first: {}: {err})", errors.len(), path.display())
+    } else {
+        String::new()
+    };
+    format!(
+        "Imported {} file(s): {}{summary}",
+        imported.len(),
+        imported.join(", ")
+    )
+}
+
+fn probe_to_asset(id: u64, name: String, path: &Path, probe: &crate::ffi::MediaProbe) -> MediaAsset {
+    let stream = &probe.stream;
+    let fps = (stream.fps.as_f64().round() as u32).clamp(1, 240);
+    let width = stream.width.min(16_384);
+    let height = stream.height.min(16_384);
+    let codec = if probe.has_video {
+        match &probe.video_profile {
+            Some(profile) if !profile.is_empty() => format!("{} ({profile})", probe.video_codec),
+            _ => probe.video_codec.clone(),
+        }
+    } else if let Some(audio_codec) = &probe.audio_codec {
+        audio_codec.clone()
+    } else {
+        "unknown".to_owned()
+    };
+    let resolution = if width > 0 && height > 0 {
+        format!("{width}x{height}")
+    } else if stream.sample_rate_hz > 0 {
+        format!("{} Hz / {} ch", stream.sample_rate_hz, stream.channels)
+    } else {
+        probe.format_name.clone()
+    };
+    MediaAsset {
+        id,
+        name,
+        duration_frames: stream.duration_frames.max(1),
+        resolution,
+        codec,
+        fps,
+        path: Some(path.to_path_buf()),
+        width,
+        height,
+        fps_rational: Some(stream.fps),
+        color: Some(ColorInfo {
+            primaries: stream.primaries,
+            transfer: stream.transfer,
+            matrix: stream.matrix,
+            range: stream.range,
+        }),
+        has_audio: probe.has_audio,
+        sample_rate_hz: if probe.has_audio { stream.sample_rate_hz } else { 0 },
+        channels: if probe.has_audio { stream.channels } else { 0 },
+        proxy_path: None,
+    }
+}
+
+/// Probes one media file into a pool asset. Uses `ffprobe` first, then native Windows Media
+/// Foundation (on Windows), then in-crate image/WAV readers; never creates placeholder clips.
 fn probe_media_asset(path: &Path, id: u64) -> Result<MediaAsset, String> {
     let name = path
         .file_name()
@@ -1262,52 +2466,16 @@ fn probe_media_asset(path: &Path, id: u64) -> Result<MediaAsset, String> {
     if !path.is_file() {
         return Err("file does not exist".to_owned());
     }
-    if let Ok(probe) = FfmpegSubprocessAdapter::probe(path) {
-        let stream = &probe.stream;
-        let fps = (stream.fps.as_f64().round() as u32).clamp(1, 240);
-        let width = stream.width.min(16_384);
-        let height = stream.height.min(16_384);
-        let codec = if probe.has_video {
-            match &probe.video_profile {
-                Some(profile) if !profile.is_empty() => {
-                    format!("{} ({profile})", probe.video_codec)
-                }
-                _ => probe.video_codec.clone(),
-            }
-        } else if let Some(audio_codec) = &probe.audio_codec {
-            audio_codec.clone()
-        } else {
-            "unknown".to_owned()
-        };
-        let resolution = if width > 0 && height > 0 {
-            format!("{width}x{height}")
-        } else if stream.sample_rate_hz > 0 {
-            format!("{} Hz / {} ch", stream.sample_rate_hz, stream.channels)
-        } else {
-            probe.format_name.clone()
-        };
-        return Ok(MediaAsset {
-            id,
-            name,
-            duration_frames: stream.duration_frames.max(1),
-            resolution,
-            codec,
-            fps,
-            path: Some(path.to_path_buf()),
-            width,
-            height,
-            fps_rational: Some(stream.fps),
-            color: Some(ColorInfo {
-                primaries: stream.primaries,
-                transfer: stream.transfer,
-                matrix: stream.matrix,
-                range: stream.range,
-            }),
-            has_audio: probe.has_audio,
-            sample_rate_hz: if probe.has_audio { stream.sample_rate_hz } else { 0 },
-            channels: if probe.has_audio { stream.channels } else { 0 },
-            proxy_path: None,
-        });
+    let probe_err = match FfmpegSubprocessAdapter::probe(path) {
+        Ok(probe) => return Ok(probe_to_asset(id, name, path, &probe)),
+        Err(err) => err,
+    };
+    #[cfg(windows)]
+    if ImageFormat::from_extension(&ext).is_none()
+        && ext != "wav"
+        && let Ok(probe) = crate::native::win_media::probe_file(path)
+    {
+        return Ok(probe_to_asset(id, name, path, &probe));
     }
     if let Some(format) = ImageFormat::from_extension(&ext) {
         if format == ImageFormat::Raw {
@@ -1355,41 +2523,11 @@ fn probe_media_asset(path: &Path, id: u64) -> Result<MediaAsset, String> {
             proxy_path: None,
         });
     }
-    if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
-        return Ok(MediaAsset {
-            id,
-            name,
-            duration_frames: 240,
-            resolution: "48 kHz / 2 ch (not probed)".to_owned(),
-            codec: format!("{} audio (ffprobe unavailable)", ext.to_ascii_uppercase()),
-            fps: 24,
-            path: Some(path.to_path_buf()),
-            width: 0,
-            height: 0,
-            fps_rational: Some(RationalFps { num: 24, den: 1 }),
-            color: None,
-            has_audio: true,
-            sample_rate_hz: 48_000,
-            channels: 2,
-            proxy_path: None,
-        });
+    if matches!(probe_err, crate::ffi::MediaError::ToolUnavailable(_)) {
+        return Err(
+            "ffprobe not found next to PrismLab or on PATH (install ffmpeg/ffprobe or set PRISMLAB_FFMPEG_DIR)"
+                .to_owned(),
+        );
     }
-    // Video/container without ffprobe: keep it online with a placeholder profile.
-    Ok(MediaAsset {
-        id,
-        name,
-        duration_frames: 240,
-        resolution: "1920x1080 (not probed)".to_owned(),
-        codec: format!("{} video (ffprobe unavailable)", ext.to_ascii_uppercase()),
-        fps: 24,
-        path: Some(path.to_path_buf()),
-        width: 1920,
-        height: 1080,
-        fps_rational: Some(RationalFps { num: 24, den: 1 }),
-        color: None,
-        has_audio: false,
-        sample_rate_hz: 0,
-        channels: 0,
-        proxy_path: None,
-    })
+    Err(format!("probe failed: {probe_err}"))
 }
