@@ -746,21 +746,21 @@ impl EditorEngine {
             if let Ok(pcm) = crate::audio::load_wav_file(&path) {
                 self.audio_cache.insert(asset_id, pcm);
             }
-            return;
-        }
-        #[cfg(windows)]
-        if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(&path)
-            && let Ok(samples) = dec.decode_all_audio()
-            && !samples.samples.is_empty()
-        {
-            self.audio_cache.insert(
-                asset_id,
-                crate::audio::PcmBuffer {
-                    sample_rate: samples.sample_rate_hz.max(1),
-                    channels: samples.channels.max(1),
-                    samples: samples.samples,
-                },
-            );
+        } else {
+            #[cfg(windows)]
+            if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(&path)
+                && let Ok(samples) = dec.decode_all_audio()
+                && !samples.samples.is_empty()
+            {
+                self.audio_cache.insert(
+                    asset_id,
+                    crate::audio::PcmBuffer {
+                        sample_rate: samples.sample_rate_hz.max(1),
+                        channels: samples.channels.max(1),
+                        samples: samples.samples,
+                    },
+                );
+            }
         }
     }
 
