@@ -39,10 +39,10 @@ impl DeliverPageState {
             file_name: "Untitled".to_owned(),
             location: nle_core::paths::default_export_dir().to_string_lossy().into_owned(),
             settings_tab: 0,
-            container: ContainerFormat::Mov,
-            codec: CodecFamily::ProRes,
-            bit_depth: BitDepth::Bit10,
-            resolution: "3840 x 2160",
+            container: ContainerFormat::Mp4,
+            codec: CodecFamily::H264,
+            bit_depth: BitDepth::Bit8,
+            resolution: "1920 x 1080",
             status_msg: String::new(),
             left_ratio: 0.28_f32,
             right_ratio: 0.24_f32,
@@ -146,6 +146,7 @@ pub fn draw_deliver_page(
                                             ContainerFormat::Mkv,
                                             ContainerFormat::Mxf,
                                             ContainerFormat::PngSequence,
+                                            ContainerFormat::Wav,
                                         ] {
                                             ui.selectable_value(&mut state.container, c, format!("{c:?}"));
                                         }
@@ -223,11 +224,8 @@ pub fn draw_deliver_page(
                                 color: None,
                                 prefer_smart_copy: true,
                             };
-                            let source_mode = if state.container == ContainerFormat::PngSequence || state.ffmpeg_version.is_none() {
-                                ExportSourceMode::Synthetic
-                            } else {
-                                ExportSourceMode::Media
-                            };
+                            // Always export from the real project media (never synthetic test patterns).
+                            let source_mode = ExportSourceMode::Media;
                             let codec_label = format!("{:?}", state.codec);
                             let ext_upper = container_extension(state.container).to_ascii_uppercase();
                             let label = format!(
@@ -255,7 +253,7 @@ pub fn draw_deliver_page(
                     let ff_label = state
                         .ffmpeg_version
                         .as_deref()
-                        .unwrap_or("ffmpeg not detected on PATH — PNG sequences work; encoded formats fail until ffmpeg is installed");
+                        .unwrap_or("Using native Media Foundation for MP4/MOV H.264/HEVC; PNG sequences enabled (install ffmpeg for ProRes/DNxHR/MKV)");
                     ui.label(egui::RichText::new(ff_label).monospace().size(9.5_f32).color(theme::TEXT_MUTED));
                 });
         });
@@ -283,7 +281,8 @@ pub fn draw_deliver_page(
             let vp = ui.painter_at(v_rect);
             vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
             vp.rect_stroke(v_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-            let frame_img = engine.preview_frame(320, 180);
+            let (pw, ph) = engine.preview_dimensions(1920, 1080);
+            let frame_img = engine.preview_frame(pw, ph);
             state.preview.paint_with_source(
                 ui,
                 v_rect,

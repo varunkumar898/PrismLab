@@ -40,7 +40,7 @@ pub use ffi::{
     AudioChunkDesc, AudioSamples, ColorInfo, ColorPrimaries, ColorRange, DecodedFrame,
     FfmpegSubprocessAdapter, MAX_PLANES, MatrixCoefficients, MediaDecoder, MediaError,
     MediaProbe, MediaStreamInfo, PixelFormat, PlaneDesc, RationalFps, SyntheticFrameDecoder,
-    TransferCharacteristics, VideoFrameDesc, parse_ffprobe_json, resolve_tool,
+    TransferCharacteristics, VideoFrameDesc, parse_ffprobe_json, resolve_tool, resolve_tool_in,
 };
 pub use graph::{ExecGraph, ExecLink, ExecNode, GraphError, GraphNodeKind, NodeParams, Param};
 pub use gpu::{GradeBackend, GradeResult, GpuGrader, grade_with_fallback};
@@ -52,8 +52,8 @@ pub use media_engine::{
     detect_container, probe_ffmpeg_version, relink_media_path, select_render_policy,
 };
 pub use model::{
-    Clip, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool, Track,
-    TrackKind, ValidationError, ViewerFocus, next_available_id, validate_project,
+    Clip, ClipTransform, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool,
+    Track, TrackKind, Transition, ValidationError, ViewerFocus, next_available_id, validate_project,
 };
 pub use playback::{
     AudioClock, AvSync, BoundedQueue, DisplayFrame, PlaybackConfig, PlaybackSession, PlaybackStats,

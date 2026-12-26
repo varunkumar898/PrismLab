@@ -10,6 +10,14 @@ pub enum PmLibraryTab {
     Cloud,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudProviderKind {
+    LocalFolder,
+    GoogleDrive,
+    OneDrive,
+    S3Compatible,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectEntry {
     pub name: String,
@@ -30,6 +38,18 @@ pub struct ProjectManagerState {
     pub projects: Vec<ProjectEntry>,
     pub selected_idx: Option<usize>,
     pub index_path: PathBuf,
+    // Network collaboration fields (shown directly on intro page)
+    pub network_url: String,
+    pub network_token: String,
+    pub network_user: String,
+    pub network_status: String,
+    // Cloud storage fields (shown directly on intro page)
+    pub cloud_provider: CloudProviderKind,
+    pub cloud_folder: String,
+    pub cloud_endpoint: String,
+    pub cloud_bucket: String,
+    pub cloud_status: String,
+    pub cloud_projects: Vec<ProjectEntry>,
 }
 
 impl ProjectManagerState {
@@ -51,7 +71,51 @@ impl ProjectManagerState {
             projects,
             selected_idx: None,
             index_path,
+            network_url: "https://localhost:8443".to_owned(),
+            network_token: String::new(),
+            network_user: "Editor 1".to_owned(),
+            network_status: "Disconnected — enter a host URL and token to connect.".to_owned(),
+            cloud_provider: CloudProviderKind::LocalFolder,
+            cloud_folder: nle_core::paths::projects_dir().to_string_lossy().into_owned(),
+            cloud_endpoint: String::new(),
+            cloud_bucket: String::new(),
+            cloud_status: "Select a provider to browse or sync projects.".to_owned(),
+            cloud_projects: Vec::new(),
         }
+    }
+
+    pub fn scan_cloud_folder(&mut self) {
+        let dir = PathBuf::from(self.cloud_folder.trim().trim_matches('"'));
+        if !dir.is_dir() {
+            self.cloud_projects.clear();
+            self.cloud_status = format!("Folder not found: {}", dir.display());
+            return;
+        }
+        let mut found = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && p.extension().and_then(|e| e.to_str()) == Some("json")
+                {
+                    let name = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Project")
+                        .trim_end_matches(".plp")
+                        .to_owned();
+                    found.push(ProjectEntry {
+                        name,
+                        path: p.to_string_lossy().into_owned(),
+                        fps: 24,
+                        resolution: "1920x1080".to_owned(),
+                    });
+                }
+            }
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        self.cloud_status = format!("Found {} project file(s) in {}", found.len(), dir.display());
+        self.cloud_projects = found;
     }
 
     pub fn save_index(&self) {
@@ -241,16 +305,15 @@ pub fn draw_project_manager(ctx: &egui::Context, state: &mut ProjectManagerState
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
                     ui.set_min_size(Vec2::new(modal_w - 36.0_f32, body_h));
-                    if state.library_tab != PmLibraryTab::Local {
-                        let msg = if state.library_tab == PmLibraryTab::Network {
-                            "Network collaboration server (`prismlab-server`) is planned for Step 4."
-                        } else {
-                            "Cloud storage providers (Google Drive, OneDrive, S3) are planned for Step 5."
-                        };
-                        ui.add_space(60.0_f32);
-                        ui.vertical_centered(|ui| {
-                            ui.label(egui::RichText::new(msg).color(theme::TEXT_MUTED).size(12.5_f32));
-                        });
+                    if state.library_tab == PmLibraryTab::Network {
+                        draw_network_panel(ui, state);
+                        return;
+                    }
+                    if state.library_tab == PmLibraryTab::Cloud {
+                        if let Some(open_entry) = draw_cloud_panel(ui, state) {
+                            state.open = false;
+                            action = Some(PmAction::OpenProject(open_entry));
+                        }
                         return;
                     }
 
@@ -494,4 +557,186 @@ fn draw_prism_glyph(painter: &egui::Painter, center: Pos2, radius: f32, color: C
         [Pos2::new(center.x - radius * 0.46_f32, center.y - radius * 0.08_f32), br],
         Stroke::new(1.0_f32, color.gamma_multiply(0.55_f32)),
     );
+}
+
+fn draw_network_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) {
+    ui.label(
+        egui::RichText::new("Host Server & Multi-Device Collaboration")
+            .strong()
+            .size(13.0_f32)
+            .color(Color32::WHITE),
+    );
+    ui.add_space(4.0_f32);
+    ui.label(
+        egui::RichText::new(
+            "Connect multiple laptops to one self-hosted PrismLab server (`prismlab-server`). Edits sync as small operations with clip locking; raw media stays on proxies/hashes.",
+        )
+        .size(11.0_f32)
+        .color(theme::TEXT_MUTED),
+    );
+    ui.add_space(14.0_f32);
+
+    egui::Grid::new("pm_network_grid")
+        .num_columns(2)
+        .spacing(Vec2::new(12.0_f32, 10.0_f32))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new("Host URL").color(theme::TEXT_SECONDARY));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.network_url)
+                    .desired_width(300.0_f32)
+                    .hint_text("https://192.168.1.10:8443"),
+            );
+            ui.end_row();
+
+            ui.label(egui::RichText::new("Display Name").color(theme::TEXT_SECONDARY));
+            ui.add(egui::TextEdit::singleline(&mut state.network_user).desired_width(300.0_f32));
+            ui.end_row();
+
+            ui.label(egui::RichText::new("Auth Token").color(theme::TEXT_SECONDARY));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.network_token)
+                    .password(true)
+                    .desired_width(300.0_f32)
+                    .hint_text("Bearer token"),
+            );
+            ui.end_row();
+        });
+
+    ui.add_space(14.0_f32);
+    if ui.button("Connect to Host").clicked() {
+        let url = state.network_url.trim();
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            state.network_status = "Invalid URL — start with https:// or http://".to_owned();
+        } else if state.network_token.trim().is_empty() {
+            state.network_status = "Enter an auth token issued by your PrismLab host server.".to_owned();
+        } else {
+            state.network_status = format!(
+                "Cannot reach {url} — start `prismlab-server` on the host machine (collaboration server crate not yet started)."
+            );
+        }
+    }
+    ui.add_space(10.0_f32);
+    ui.label(
+        egui::RichText::new(&state.network_status)
+            .size(10.5_f32)
+            .color(theme::ACCENT_AMBER),
+    );
+}
+
+fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Option<ProjectEntry> {
+    let mut open_entry = None;
+    ui.label(
+        egui::RichText::new("Cloud Storage Providers")
+            .strong()
+            .size(13.0_f32)
+            .color(Color32::WHITE),
+    );
+    ui.add_space(8.0_f32);
+
+    ui.horizontal(|ui| {
+        for (kind, label) in [
+            (CloudProviderKind::LocalFolder, "Local / Synced Folder"),
+            (CloudProviderKind::GoogleDrive, "Google Drive"),
+            (CloudProviderKind::OneDrive, "OneDrive"),
+            (CloudProviderKind::S3Compatible, "S3-Compatible"),
+        ] {
+            let active = state.cloud_provider == kind;
+            if ui.selectable_label(active, label).clicked() {
+                state.cloud_provider = kind;
+                state.cloud_status = match kind {
+                    CloudProviderKind::LocalFolder => {
+                        "Browse any local or synced Google Drive / OneDrive mount folder.".to_owned()
+                    }
+                    CloudProviderKind::GoogleDrive => {
+                        "Google Drive OAuth 2.0 + PKCE requires a registered client ID (or use Local / Synced Folder).".to_owned()
+                    }
+                    CloudProviderKind::OneDrive => {
+                        "OneDrive OAuth 2.0 + PKCE requires a registered client ID (or use Local / Synced Folder).".to_owned()
+                    }
+                    CloudProviderKind::S3Compatible => {
+                        "Enter an S3-compatible endpoint and bucket (keys stay in the OS keychain).".to_owned()
+                    }
+                };
+            }
+        }
+    });
+
+    ui.add_space(12.0_f32);
+    match state.cloud_provider {
+        CloudProviderKind::LocalFolder => {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Folder").color(theme::TEXT_SECONDARY));
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.cloud_folder)
+                        .desired_width(360.0_f32)
+                        .hint_text("Path to synced Google Drive / OneDrive / local folder"),
+                );
+                if ui.button("Scan Folder").clicked() {
+                    state.scan_cloud_folder();
+                }
+            });
+            ui.add_space(8.0_f32);
+            ui.label(
+                egui::RichText::new(&state.cloud_status)
+                    .size(10.5_f32)
+                    .color(theme::ACCENT_AMBER),
+            );
+            ui.add_space(10.0_f32);
+            egui::ScrollArea::vertical()
+                .id_salt("pm_cloud_list")
+                .max_height(220.0_f32)
+                .show(ui, |ui| {
+                    for entry in &state.cloud_projects {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&entry.name).color(theme::TEXT_PRIMARY));
+                            if ui.small_button("Open").clicked() {
+                                open_entry = Some(entry.clone());
+                            }
+                        });
+                    }
+                });
+        }
+        CloudProviderKind::GoogleDrive | CloudProviderKind::OneDrive => {
+            let name = if state.cloud_provider == CloudProviderKind::GoogleDrive {
+                "Google Drive"
+            } else {
+                "OneDrive"
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "{name} direct OAuth 2.0 + PKCE sync is not connected yet. For immediate sync, mount {name} locally and select 'Local / Synced Folder'."
+                ))
+                .size(11.0_f32)
+                .color(theme::TEXT_MUTED),
+            );
+        }
+        CloudProviderKind::S3Compatible => {
+            egui::Grid::new("pm_s3_grid")
+                .num_columns(2)
+                .spacing(Vec2::new(12.0_f32, 10.0_f32))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Endpoint").color(theme::TEXT_SECONDARY));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.cloud_endpoint)
+                            .desired_width(300.0_f32)
+                            .hint_text("https://s3.amazonaws.com"),
+                    );
+                    ui.end_row();
+                    ui.label(egui::RichText::new("Bucket").color(theme::TEXT_SECONDARY));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.cloud_bucket)
+                            .desired_width(300.0_f32)
+                            .hint_text("my-prismlab-projects"),
+                    );
+                    ui.end_row();
+                });
+            ui.add_space(10.0_f32);
+            ui.label(
+                egui::RichText::new(&state.cloud_status)
+                    .size(10.5_f32)
+                    .color(theme::ACCENT_AMBER),
+            );
+        }
+    }
+    open_entry
 }

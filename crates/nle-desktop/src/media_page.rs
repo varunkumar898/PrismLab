@@ -138,12 +138,8 @@ pub fn draw_media_page(
                                     .desired_width((storage_w - 92.0_f32).max(60.0_f32)),
                             );
                             if ui.small_button("Import Folder").on_hover_text("Probe and import supported media from this folder into the Media Pool").clicked() {
-                                let names = engine.import_media_folder(Path::new(state.selected_folder.trim()));
-                                state.status_msg = if names.is_empty() {
-                                    engine.snapshot().last_status
-                                } else {
-                                    format!("Imported {} file(s): {}", names.len(), names.join(", "))
-                                };
+                                engine.start_import_folder(Path::new(state.selected_folder.trim()), false);
+                                state.status_msg = engine.snapshot().last_status;
                             }
                         });
                         if !state.status_msg.is_empty() {
@@ -203,35 +199,58 @@ pub fn draw_media_page(
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, screen_h), egui::Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
-                let frame_img = engine.preview_frame(320, 180);
-                state.preview.paint_with_source(
-                    ui,
-                    rect,
-                    &frame_img,
-                    (
-                        snap.revision,
-                        snap.project.timeline.playhead_frame,
-                        0,
-                        "media_viewer",
-                    ),
-                );
-                p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
                 let c = rect.center();
                 if let Some(asset) = &selected_asset {
+                    let max_src = asset.duration_frames.saturating_sub(1).max(0);
+                    let src_frame = snap.project.timeline.playhead_frame.clamp(0, max_src);
+                    if asset.width > 0 && asset.height > 0 {
+                        let req_w = asset.width.clamp(16, 1920);
+                        let req_h = asset.height.clamp(16, 1080);
+                        if let Some(frame_img) = engine.clip_thumbnail(asset.id, src_frame, req_w, req_h) {
+                            state.preview.paint_with_source(
+                                ui,
+                                rect,
+                                &frame_img,
+                                (
+                                    snap.revision,
+                                    src_frame,
+                                    asset.id,
+                                    "media_pool_viewer",
+                                ),
+                            );
+                        } else {
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                "Cannot decode frame for selected clip",
+                                FontId::proportional(11.5_f32),
+                                theme::TEXT_MUTED,
+                            );
+                        }
+                    } else {
+                        p.text(
+                            c,
+                            Align2::CENTER_CENTER,
+                            "Audio-only clip",
+                            FontId::proportional(12.0_f32),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
                     let tag = format!("{}  ·  {}  ·  {}f", asset.resolution, asset.codec, asset.duration_frames);
                     let tag_pos = Pos2::new(rect.left() + 8.0_f32, rect.bottom() - 8.0_f32);
                     p.text(Pos2::new(rect.left() + 8.0_f32, rect.top() + 8.0_f32), Align2::LEFT_TOP, &asset.name, FontId::proportional(12.5_f32), Color32::WHITE);
                     p.text(tag_pos, Align2::LEFT_BOTTOM, tag, FontId::monospace(9.5_f32), theme::TEXT_SECONDARY);
-                } else if snap.project.media_pool.is_empty() {
+                    p.text(
+                        Pos2::new(rect.right() - 8.0_f32, rect.top() + 8.0_f32),
+                        Align2::RIGHT_TOP,
+                        format!("Source frame {src_frame}"),
+                        FontId::monospace(9.0_f32),
+                        theme::TEXT_SECONDARY,
+                    );
+                } else {
                     p.text(c, Align2::CENTER_CENTER, "No Clip Selected", FontId::proportional(12.0_f32), theme::TEXT_SECONDARY);
                 }
-                p.text(
-                    Pos2::new(rect.right() - 8.0_f32, rect.top() + 8.0_f32),
-                    Align2::RIGHT_TOP,
-                    format!("Timeline frame {}", snap.project.timeline.playhead_frame),
-                    FontId::monospace(9.0_f32),
-                    theme::TEXT_SECONDARY,
-                );
+                p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
                 ui.horizontal(|ui| {
                     if ui.small_button("|<").clicked() {
                         engine.apply_action(Action::JumpBoundary { to_end: false });
@@ -323,9 +342,15 @@ pub fn draw_media_page(
                                     let ch_rect = Rect::from_min_size(Pos2::new(bx, bar_top), Vec2::new(bw, bar_h));
                                     p.rect_stroke(ch_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
                                     if snap.playing && ch < 2 {
-                                        let lvl = if ch == 0 { 0.66_f32 } else { 0.60_f32 };
-                                        let fh = bar_h * lvl;
-                                        p.rect_filled(Rect::from_min_size(Pos2::new(bx + 1.0_f32, bar_bot - fh), Vec2::new((bw - 2.0_f32).max(1.0_f32), fh)), CornerRadius::ZERO, theme::ACCENT_GREEN);
+                                        let lvl = if ch == 0 {
+                                            snap.meter_levels.0
+                                        } else {
+                                            snap.meter_levels.1
+                                        };
+                                        if lvl > 0.001_f32 {
+                                            let fh = bar_h * lvl.clamp(0.0_f32, 1.0_f32);
+                                            p.rect_filled(Rect::from_min_size(Pos2::new(bx + 1.0_f32, bar_bot - fh), Vec2::new((bw - 2.0_f32).max(1.0_f32), fh)), CornerRadius::ZERO, theme::ACCENT_GREEN);
+                                        }
                                     }
                                 }
                                 let mon_x = m_rect.left() + 24.0_f32 + 16.0_f32 * col_w;
@@ -421,29 +446,53 @@ pub fn draw_media_page(
                             ui.end_row();
                             for asset in &snap.project.media_pool {
                                 let is_sel = state.selected_asset_id == Some(asset.id);
-                                if ui.selectable_label(is_sel, &asset.name).clicked() {
+                                let is_offline = asset.path.as_deref().is_some_and(|p| !p.is_file());
+                                let label = if is_offline {
+                                    egui::RichText::new(format!("[OFFLINE] {}", asset.name)).color(theme::ACCENT_RED)
+                                } else {
+                                    egui::RichText::new(&asset.name)
+                                };
+                                let resp = ui.selectable_label(is_sel, label);
+                                if let Some(p) = &asset.path
+                                    && is_offline
+                                    && resp.clone().on_hover_text(format!("Missing: {}", p.display())).clicked()
+                                {
+                                    state.selected_asset_id = Some(asset.id);
+                                } else if resp.clicked() {
                                     state.selected_asset_id = Some(asset.id);
                                 }
                                 ui.label(egui::RichText::new(&asset.resolution).monospace().size(10.5_f32));
                                 ui.label(egui::RichText::new(&asset.codec).color(theme::TEXT_MUTED));
                                 ui.label(egui::RichText::new(format!("{}f", asset.duration_frames)).monospace());
-                                if ui.small_button("Add").clicked() {
-                                    let kind = if asset.has_audio && asset.width == 0 && asset.height == 0 {
-                                        TrackKind::Audio
-                                    } else {
-                                        TrackKind::Video
-                                    };
-                                    let tid = snap
-                                        .project
-                                        .timeline
-                                        .tracks
-                                        .iter()
-                                        .find(|t| t.kind == kind && !t.locked)
-                                        .map(|t| t.id);
-                                    if let Some(tid) = tid {
-                                        engine.append_media_asset(asset.id, tid, None);
+                                ui.horizontal(|ui| {
+                                    if is_offline
+                                        && ui
+                                            .small_button("Relink")
+                                            .on_hover_text("Search the current Media Storage folder for this missing file")
+                                            .clicked()
+                                    {
+                                        let dir = Path::new(state.selected_folder.trim()).to_path_buf();
+                                        engine.relink_offline_media(&[dir]);
+                                        state.status_msg = engine.snapshot().last_status;
                                     }
-                                }
+                                    if ui.small_button("Add").clicked() {
+                                        let kind = if asset.has_audio && asset.width == 0 && asset.height == 0 {
+                                            TrackKind::Audio
+                                        } else {
+                                            TrackKind::Video
+                                        };
+                                        let tid = snap
+                                            .project
+                                            .timeline
+                                            .tracks
+                                            .iter()
+                                            .find(|t| t.kind == kind && !t.locked)
+                                            .map(|t| t.id);
+                                        if let Some(tid) = tid {
+                                            engine.append_media_asset(asset.id, tid, None);
+                                        }
+                                    }
+                                });
                                 ui.end_row();
                             }
                         });

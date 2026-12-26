@@ -130,10 +130,58 @@ impl Default for ColorGrade {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipTransform {
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub rotation_deg: f32,
+    pub crop_left: f32,
+    pub crop_right: f32,
+    pub crop_top: f32,
+    pub crop_bottom: f32,
+    pub opacity: f32,
+    pub speed: f32,
+    pub volume_db: f32,
+}
+
+impl Default for ClipTransform {
+    fn default() -> Self {
+        Self {
+            pos_x: 0.0,
+            pos_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+            crop_left: 0.0,
+            crop_right: 0.0,
+            crop_top: 0.0,
+            crop_bottom: 0.0,
+            opacity: 1.0,
+            speed: 1.0,
+            volume_db: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transition {
+    pub id: u64,
+    pub track_id: u64,
+    pub frame: i64,
+    pub duration_frames: i64,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: u64,
     #[serde(default)]
     pub asset_id: Option<u64>,
+    #[serde(default)]
+    pub linked_clip_id: Option<u64>,
+    #[serde(default)]
+    pub title_text: Option<String>,
     pub name: String,
     pub track_id: u64,
     pub start_frame: i64,
@@ -141,6 +189,8 @@ pub struct Clip {
     pub source_in_frame: i64,
     pub color_hex: String,
     pub grade: ColorGrade,
+    #[serde(default)]
+    pub transform: ClipTransform,
 }
 
 impl Clip {
@@ -273,6 +323,8 @@ pub struct Timeline {
     pub mark_out: Option<i64>,
     pub tracks: Vec<Track>,
     pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
 }
 
 impl Timeline {
@@ -306,6 +358,8 @@ pub struct Project {
     pub name: String,
     pub media_pool: Vec<MediaAsset>,
     pub timeline: Timeline,
+    #[serde(default)]
+    pub lut_path: Option<String>,
 }
 
 /// Validation failure returned when loading or importing a malformed project.

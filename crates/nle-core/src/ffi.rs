@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::io::BufReader;
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 pub const MAX_PLANES: usize = 4;
 pub const MAX_DECODE_FRAME_BYTES: usize = 512 * 1024 * 1024;
@@ -466,34 +467,50 @@ impl MediaDecoder for FfmpegSubprocessAdapter {
 
     fn decode_video_frame(&mut self, pts_frame: i64) -> Option<DecodedFrame> {
         let desc = self.decode_video_desc(pts_frame)?;
-        if desc.total_bytes > MAX_DECODE_FRAME_BYTES {
+        if desc.total_bytes > MAX_DECODE_FRAME_BYTES || self.ffmpeg.as_os_str().is_empty() {
             return None;
         }
-        let seconds = pts_frame as f64 / self.info.fps.as_f64().max(1.0);
-        let output = Command::new(&self.ffmpeg)
-            .args(["-v", "error", "-ss", &format!("{seconds:.6}"), "-i"])
-            .arg(&self.path)
-            .args([
-                "-map",
-                "0:v:0",
-                "-frames:v",
-                "1",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "pipe:1",
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .output()
-            .ok()?;
-        if !output.status.success() || output.stdout.len() < desc.total_bytes {
-            return None;
+        // Reuse persistent rawvideo pipe for sequential reads or short forward skips (Task 2.2).
+        let can_reuse = self
+            .video_pipe
+            .as_ref()
+            .is_some_and(|p| pts_frame >= p.next_pts && pts_frame - p.next_pts <= 12);
+        if !can_reuse {
+            self.video_pipe = None;
+            let seconds = pts_frame as f64 / self.info.fps.as_f64().max(1.0);
+            let mut child = Command::new(&self.ffmpeg)
+                .args(["-v", "error", "-ss", &format!("{seconds:.6}"), "-i"])
+                .arg(&self.path)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgba",
+                    "pipe:1",
+                ])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .ok()?;
+            let stdout = child.stdout.take()?;
+            self.video_pipe = Some(PersistentVideoPipe {
+                child,
+                stdout: BufReader::new(stdout),
+                next_pts: pts_frame,
+            });
         }
-        let mut data = output.stdout;
-        data.truncate(desc.total_bytes);
+        let pipe = self.video_pipe.as_mut()?;
+        let mut data = vec![0_u8; desc.total_bytes];
+        while pipe.next_pts <= pts_frame {
+            if pipe.stdout.read_exact(&mut data).is_err() {
+                self.video_pipe = None;
+                return None;
+            }
+            pipe.next_pts = pipe.next_pts.saturating_add(1);
+        }
         Some(DecodedFrame { desc, data })
     }
 
@@ -698,34 +715,97 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaProbe, MediaError> {
     })
 }
 
+/// Persistent `ffmpeg` rawvideo stdout pipe kept open across sequential frame reads.
+struct PersistentVideoPipe {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
+    next_pts: i64,
+}
+
+impl std::fmt::Debug for PersistentVideoPipe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistentVideoPipe")
+            .field("next_pts", &self.next_pts)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for PersistentVideoPipe {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Isolated `ffprobe` / `ffmpeg` subprocess adapter (safe, zero `unsafe`, no shell interpolation).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FfmpegSubprocessAdapter {
     path: PathBuf,
     ffmpeg: PathBuf,
     info: MediaStreamInfo,
     has_video: bool,
     has_audio: bool,
+    video_pipe: Option<PersistentVideoPipe>,
 }
 
-/// Resolves an executable from `PRISMLAB_FFMPEG_DIR`, then `PATH`.
+impl Clone for FfmpegSubprocessAdapter {
+    fn clone(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            ffmpeg: self.ffmpeg.clone(),
+            info: self.info.clone(),
+            has_video: self.has_video,
+            has_audio: self.has_audio,
+            video_pipe: None,
+        }
+    }
+}
+
+/// Resolves an executable from `PRISMLAB_FFMPEG_DIR`, next to the running PrismLab executable,
+/// then `PATH`.
 #[must_use]
 pub fn resolve_tool(name: &str) -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("PRISMLAB_FFMPEG_DIR") {
-        let candidate = PathBuf::from(dir).join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let app_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let env_dir = std::env::var_os("PRISMLAB_FFMPEG_DIR").map(PathBuf::from);
+    let path_var = std::env::var_os("PATH");
+    resolve_tool_in(
+        name,
+        app_dir.as_deref(),
+        env_dir.as_deref(),
+        path_var.as_deref(),
+    )
+}
+
+/// Pure tool-resolution helper: checks `env_dir` (`PRISMLAB_FFMPEG_DIR`), `app_dir` (next to the
+/// app executable), and `path_var` (`PATH`).
+#[must_use]
+pub fn resolve_tool_in(
+    name: &str,
+    app_dir: Option<&Path>,
+    env_dir: Option<&Path>,
+    path_var: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(dir) = env_dir {
+        let candidate = dir.join(&filename);
         if candidate.is_file() {
             return Some(candidate);
         }
     }
-    let candidate = PathBuf::from(name);
-    if candidate.is_file() {
-        return Some(candidate);
+    if let Some(dir) = app_dir {
+        let candidate = dir.join(&filename);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let full = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        if full.is_file() {
-            return Some(full);
+    if let Some(pv) = path_var {
+        for dir in std::env::split_paths(pv) {
+            let full = dir.join(&filename);
+            if full.is_file() {
+                return Some(full);
+            }
         }
     }
     None
@@ -766,6 +846,7 @@ impl FfmpegSubprocessAdapter {
             info: probe.stream,
             has_video: probe.has_video,
             has_audio: probe.has_audio,
+            video_pipe: None,
         })
     }
 
@@ -778,6 +859,7 @@ impl FfmpegSubprocessAdapter {
             info,
             has_video: true,
             has_audio: false,
+            video_pipe: None,
         }
     }
 

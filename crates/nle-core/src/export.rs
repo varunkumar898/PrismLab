@@ -273,14 +273,93 @@ impl RenderSource for SyntheticRenderSource {
     }
 }
 
-/// Real media source backed by the `ffmpeg` subprocess adapter, opening decoders lazily.
-#[derive(Debug, Default)]
+const RENDER_CACHE_CAPACITY: usize = 64;
+const RENDER_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+type FrameCacheKey = (u64, i64, u32, u32);
+
+/// Bounded LRU cache of decoded RGBA frames for instant scrubbing and replay (Task 2.2).
+#[derive(Default)]
+struct RgbaFrameLru {
+    entries: HashMap<FrameCacheKey, (u64, RgbaImage)>,
+    clock: u64,
+    bytes: usize,
+    hits: u64,
+    misses: u64,
+}
+
+impl RgbaFrameLru {
+    fn get(&mut self, key: &FrameCacheKey) -> Option<RgbaImage> {
+        if let Some((stamp, img)) = self.entries.get_mut(key) {
+            self.clock = self.clock.saturating_add(1);
+            *stamp = self.clock;
+            self.hits = self.hits.saturating_add(1);
+            return Some(img.clone());
+        }
+        self.misses = self.misses.saturating_add(1);
+        None
+    }
+
+    fn insert(&mut self, key: FrameCacheKey, img: RgbaImage) {
+        let size = img.data.len();
+        if size > RENDER_CACHE_MAX_BYTES {
+            return;
+        }
+        while self.entries.len() >= RENDER_CACHE_CAPACITY
+            || self.bytes.saturating_add(size) > RENDER_CACHE_MAX_BYTES
+        {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (stamp, _))| *stamp)
+                .map(|(k, _)| *k);
+            let Some(victim) = oldest else {
+                break;
+            };
+            if let Some((_, removed)) = self.entries.remove(&victim) {
+                self.bytes = self.bytes.saturating_sub(removed.data.len());
+            }
+        }
+        if let Some((_, old)) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(old.data.len());
+        }
+        self.clock = self.clock.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(size);
+        self.entries.insert(key, (self.clock, img));
+    }
+}
+
+/// Real media source backed by in-crate image loading, persistent `ffmpeg` pipe decoding, or
+/// Windows Media Foundation (`WmfDecoder`) when `ffmpeg` is not installed, fronted by a bounded
+/// LRU frame cache.
+#[derive(Default)]
 pub struct FfmpegRenderSource {
-    decoders: HashMap<u64, FfmpegSubprocessAdapter>,
+    stills: HashMap<u64, RgbaImage>,
+    decoders: HashMap<u64, Box<dyn MediaDecoder>>,
     failed: BTreeSet<u64>,
+    cache: RgbaFrameLru,
+}
+
+impl std::fmt::Debug for FfmpegRenderSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FfmpegRenderSource")
+            .field("stills", &self.stills.len())
+            .field("decoders", &self.decoders.len())
+            .field("failed", &self.failed.len())
+            .field("cache_entries", &self.cache.entries.len())
+            .field("cache_hits", &self.cache.hits)
+            .field("cache_misses", &self.cache.misses)
+            .finish()
+    }
 }
 
 impl FfmpegRenderSource {
+    /// Returns `(hits, misses)` recorded by the bounded decoded-frame LRU cache.
+    #[must_use]
+    pub const fn cache_stats(&self) -> (u64, u64) {
+        (self.cache.hits, self.cache.misses)
+    }
+
     pub fn from_project(project: &Project) -> Self {
         let mut source = Self::default();
         for asset in &project.media_pool {
@@ -288,14 +367,35 @@ impl FfmpegRenderSource {
                 source.failed.insert(asset.id);
                 continue;
             };
-            match FfmpegSubprocessAdapter::open(path) {
-                Ok(decoder) => {
-                    source.decoders.insert(asset.id, decoder);
-                }
-                Err(_) => {
-                    source.failed.insert(asset.id);
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if let Some(fmt) = crate::images::ImageFormat::from_extension(&ext)
+                && fmt != crate::images::ImageFormat::Raw
+            {
+                match crate::images::load_image_file(path) {
+                    Ok(img) => {
+                        source.stills.insert(asset.id, img);
+                        continue;
+                    }
+                    Err(_) => {
+                        source.failed.insert(asset.id);
+                        continue;
+                    }
                 }
             }
+            if let Ok(decoder) = FfmpegSubprocessAdapter::open(path) {
+                source.decoders.insert(asset.id, Box::new(decoder));
+                continue;
+            }
+            #[cfg(windows)]
+            if let Ok(decoder) = crate::native::win_media::WmfDecoder::open(path) {
+                source.decoders.insert(asset.id, Box::new(decoder));
+                continue;
+            }
+            source.failed.insert(asset.id);
         }
         source
     }
@@ -306,6 +406,16 @@ impl RenderSource for FfmpegRenderSource {
         if self.failed.contains(&asset_id) {
             return None;
         }
+        if let Some(still) = self.stills.get(&asset_id) {
+            if still.width == width && still.height == height {
+                return Some(still.clone());
+            }
+            return Some(nearest_resize(still, width, height));
+        }
+        let cache_key = (asset_id, source_frame, width, height);
+        if let Some(hit) = self.cache.get(&cache_key) {
+            return Some(hit);
+        }
         let decoder = self.decoders.get_mut(&asset_id)?;
         let decoded = decoder.decode_video_frame(source_frame)?;
         let (_, _, rgba) = descriptor_to_rgba(&decoded.desc, &decoded.data);
@@ -313,10 +423,13 @@ impl RenderSource for FfmpegRenderSource {
             return None;
         }
         let src = RgbaImage::from_rgba(decoded.desc.width, decoded.desc.height, rgba).ok()?;
-        if src.width == width && src.height == height {
-            return Some(src);
-        }
-        Some(nearest_resize(&src, width, height))
+        let out = if src.width == width && src.height == height {
+            src
+        } else {
+            nearest_resize(&src, width, height)
+        };
+        self.cache.insert(cache_key, out.clone());
+        Some(out)
     }
 }
 
@@ -996,20 +1109,74 @@ fn execute_export_job(
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+
+    // Task 6.3: encode single-file outputs to a temp path and rename only on clean finish,
+    // so cancelled or failed renders never leave a half-written file looking valid.
+    let target_ext = job
+        .output
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let tmp_output = if png {
+        job.output.clone()
+    } else {
+        // Keep the real container extension last so Media Foundation / ffmpeg picks the right muxer.
+        let stem = job
+            .output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        job.output.with_file_name(format!("{stem}.prismlab_tmp.{target_ext}"))
+    };
+
     let mut encoder: Box<dyn FrameEncoder> = if png {
         Box::new(PngSequenceEncoder::new(&job.output, "frame")?)
     } else {
-        Box::new(FfmpegEncoder::spawn(&job.output, &job.preset)?)
+        match FfmpegEncoder::spawn(&tmp_output, &job.preset) {
+            Ok(enc) => Box::new(enc),
+            Err(ff_err) => {
+                #[cfg(windows)]
+                {
+                    if matches!(
+                        job.preset.container,
+                        ContainerFormat::Mp4 | ContainerFormat::Mov
+                    ) && matches!(job.preset.codec, CodecFamily::H264 | CodecFamily::Hevc)
+                    {
+                        Box::new(crate::native::win_media::WmfEncoder::new(
+                            &tmp_output,
+                            &job.preset,
+                            None,
+                        )?)
+                    } else {
+                        return Err(ff_err);
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    return Err(ff_err);
+                }
+            }
+        }
     };
     let mut source: Box<dyn RenderSource> = match job.source_mode {
         ExportSourceMode::Synthetic => Box::new(SyntheticRenderSource),
         ExportSourceMode::Media => Box::new(FfmpegRenderSource::from_project(&job.project)),
     };
-    let pipeline = ColorPipeline::default();
+    // Task 6.1: load the project LUT into the export render graph so export matches viewer.
+    let mut pipeline = ColorPipeline::default();
+    if let Some(lut_path) = &job.project.lut_path
+        && let Ok(lut) = crate::color::Lut3d::load(Path::new(lut_path))
+    {
+        pipeline.lut = Some(lut);
+    }
     let total = job.end_frame.saturating_sub(job.start_frame).saturating_add(1);
     let mut done = 0_i64;
     for frame in job.start_frame..=job.end_frame {
         if shutdown.load(Ordering::SeqCst) || is_cancelled(shared, id) {
+            drop(encoder);
+            if !png {
+                let _ = fs::remove_file(&tmp_output);
+            }
             return Err(ExportError::Cancelled);
         }
         let image = render_timeline_frame(
@@ -1020,13 +1187,30 @@ fn execute_export_job(
             job.preset.height,
             &pipeline,
         );
-        encoder.write_frame(&image)?;
+        if let Err(err) = encoder.write_frame(&image) {
+            drop(encoder);
+            if !png {
+                let _ = fs::remove_file(&tmp_output);
+            }
+            return Err(err);
+        }
         done += 1;
         if done == 1 || done == total || done % 4 == 0 {
             update_progress(shared, id, done);
         }
     }
-    encoder.finish()?;
+    if let Err(err) = encoder.finish() {
+        drop(encoder);
+        if !png {
+            let _ = fs::remove_file(&tmp_output);
+        }
+        return Err(err);
+    }
+    drop(encoder);
+    if !png {
+        fs::rename(&tmp_output, &job.output)
+            .map_err(|e| ExportError::Io(format!("rename {}: {e}", job.output.display())))?;
+    }
     update_progress(shared, id, total);
     Ok(job.output.clone())
 }
