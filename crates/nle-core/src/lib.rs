@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod images;
 pub mod interchange;
 pub mod media_engine;
+pub mod mesh;
 pub mod model;
 pub mod native;
 pub mod paths;
@@ -50,6 +51,11 @@ pub use media_engine::{
     BitDepth, CacheStats, ChunkedFileSource, CodecFamily, ContainerFormat, FrameCache, FrameKey,
     KeyframeEntry, KeyframeIndex, RenderPolicy, StreamProfile, compute_pcm_peaks,
     detect_container, probe_ffmpeg_version, relink_media_path, select_render_policy,
+};
+pub use mesh::{
+    ClipLock, DriveKind, DriveProjectRef, MESH_PROTOCOL_VERSION, MeshConfig, MeshError, MeshOp,
+    MeshOpRecord, MeshPeer, MeshPing, MeshServer, MeshSnapshot, MeshState, Role, StorageDrive,
+    UserPermission, discover_lan_ipv4, generate_lan_token, mesh_fetch_state, mesh_ping_ms,
 };
 pub use model::{
     Clip, ClipTransform, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool,

@@ -1,7 +1,14 @@
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use nle_core::mesh::{
+    DriveKind, MeshConfig, MeshOp, MeshServer, MeshState, Role, StorageDrive, UserPermission,
+    generate_lan_token, mesh_fetch_state, mesh_ping_ms,
+};
 use serde::{Deserialize, Serialize};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PmLibraryTab {
@@ -15,7 +22,6 @@ pub enum CloudProviderKind {
     LocalFolder,
     GoogleDrive,
     OneDrive,
-    S3Compatible,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,16 +44,26 @@ pub struct ProjectManagerState {
     pub projects: Vec<ProjectEntry>,
     pub selected_idx: Option<usize>,
     pub index_path: PathBuf,
-    // Network collaboration fields (shown directly on intro page)
+    // Network collaboration & standalone LAN mesh host (shown directly on intro page)
     pub network_url: String,
     pub network_token: String,
     pub network_user: String,
     pub network_status: String,
-    // Cloud storage fields (shown directly on intro page)
+    pub network_latency_ms: Option<f64>,
+    pub host_port: u16,
+    pub host_running: bool,
+    pub show_token: bool,
+    pub mesh_state: Arc<RwLock<MeshState>>,
+    pub mesh_server: Option<MeshServer>,
+    // RBAC user form fields (Admin management)
+    pub new_user_id: String,
+    pub new_user_name: String,
+    pub new_user_role: Role,
+    pub new_user_token: String,
+    // Cloud & custom Wi-Fi/network drive registry fields
     pub cloud_provider: CloudProviderKind,
     pub cloud_folder: String,
-    pub cloud_endpoint: String,
-    pub cloud_bucket: String,
+    pub drive_name_input: String,
     pub cloud_status: String,
     pub cloud_projects: Vec<ProjectEntry>,
 }
@@ -60,6 +76,21 @@ impl ProjectManagerState {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
+        let mesh_cfg_path = MeshConfig::default_path();
+        let mesh_cfg = MeshConfig::load_or_default(&mesh_cfg_path);
+        let host_port = mesh_cfg.port;
+        let admin_token = mesh_cfg
+            .users
+            .iter()
+            .find(|u| u.role == Role::Admin)
+            .map(|u| u.token.clone())
+            .unwrap_or_default();
+        let lan_ip = nle_core::mesh::discover_lan_ipv4();
+        let mesh_state = Arc::new(RwLock::new(MeshState::from_config(
+            mesh_cfg,
+            Some(mesh_cfg_path),
+        )));
+
         Self {
             open: true,
             library_tab: PmLibraryTab::Local,
@@ -71,17 +102,135 @@ impl ProjectManagerState {
             projects,
             selected_idx: None,
             index_path,
-            network_url: "https://localhost:8443".to_owned(),
-            network_token: String::new(),
-            network_user: "Editor 1".to_owned(),
-            network_status: "Disconnected — enter a host URL and token to connect.".to_owned(),
+            network_url: format!("http://{lan_ip}:{host_port}"),
+            network_token: admin_token,
+            network_user: "Host Admin".to_owned(),
+            network_status: "Mesh server stopped — click 'Start Local Host' or connect to a LAN server.".to_owned(),
+            network_latency_ms: None,
+            host_port,
+            host_running: false,
+            show_token: false,
+            mesh_state,
+            mesh_server: None,
+            new_user_id: String::new(),
+            new_user_name: String::new(),
+            new_user_role: Role::Editor,
+            new_user_token: generate_lan_token(),
             cloud_provider: CloudProviderKind::LocalFolder,
             cloud_folder: nle_core::paths::projects_dir().to_string_lossy().into_owned(),
-            cloud_endpoint: String::new(),
-            cloud_bucket: String::new(),
-            cloud_status: "Select a provider to browse or sync projects.".to_owned(),
+            drive_name_input: String::new(),
+            cloud_status: "Register Local Host, Google Drive, OneDrive, or Wi-Fi / Network Drives into the mesh.".to_owned(),
             cloud_projects: Vec::new(),
         }
+    }
+
+    pub fn connect_provider_one_click(&mut self, kind: DriveKind) {
+        let (detected, official_url, label) = match kind {
+            DriveKind::GoogleDrive => (
+                detect_google_drive_path(),
+                "https://drive.google.com",
+                "Google Drive",
+            ),
+            DriveKind::OneDrive => (
+                detect_onedrive_path(),
+                "https://onedrive.live.com",
+                "OneDrive",
+            ),
+            DriveKind::LocalHost => (
+                Some(nle_core::paths::projects_dir()),
+                "",
+                "Local Host",
+            ),
+            DriveKind::NetworkDrive => (None, "", "Wi-Fi / Network Drive"),
+        };
+        if let Some(dir) = detected {
+            let path_str = dir.to_string_lossy().into_owned();
+            self.cloud_folder = path_str.clone();
+            self.drive_name_input = format!("{label} (Synced)");
+            self.register_mesh_drive(kind);
+            self.cloud_status = format!("Connected {label}: {path_str}");
+        } else if !official_url.is_empty() {
+            let _ = open_official_url(official_url);
+            self.cloud_status = format!(
+                "Opened {label} in your browser. Install {label} for Desktop to mount a local folder, or enter the mounted path below."
+            );
+        } else {
+            self.cloud_status =
+                "Enter your Wi-Fi / SMB HDD path below (e.g. \\\\ROUTER\\Share or Z:\\Projects) and click Add Drive to Mesh.".to_owned();
+        }
+    }
+
+    pub fn rotate_admin_token(&mut self) {
+        let new_tok = generate_lan_token();
+        if let Ok(mut st) = self.mesh_state.write() {
+            if let Some(admin) = st.users.iter().find(|u| u.user_id == "admin").cloned() {
+                let mut updated = admin;
+                updated.token = new_tok.clone();
+                let _ = st.apply_op("admin", MeshOp::UpsertUser { user: updated });
+            }
+        }
+        self.network_token = new_tok;
+        self.network_status = "Rotated Admin bearer token. Re-share with trusted devices.".to_owned();
+    }
+
+    pub fn start_mesh_host(&mut self) {
+        if self.mesh_server.is_some() {
+            return;
+        }
+        let bind_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, self.host_port));
+        match MeshServer::start(bind_addr, Arc::clone(&self.mesh_state)) {
+            Ok(server) => {
+                self.network_url = server.lan_url.clone();
+                self.host_running = true;
+                self.network_status = format!(
+                    "Hosting on {} (Wi-Fi/LAN ready). Share URL + user token with other laptops.",
+                    server.lan_url
+                );
+                self.mesh_server = Some(server);
+            }
+            Err(e) => {
+                self.host_running = false;
+                self.network_status = format!("Failed to start mesh host on port {}: {e}", self.host_port);
+            }
+        }
+    }
+
+    pub fn stop_mesh_host(&mut self) {
+        if let Some(mut srv) = self.mesh_server.take() {
+            srv.stop();
+        }
+        self.host_running = false;
+        self.network_latency_ms = None;
+        self.network_status = "Mesh host server stopped.".to_owned();
+    }
+
+    pub fn register_mesh_drive(&mut self, kind: DriveKind) {
+        let path = self.cloud_folder.trim().trim_matches('"').to_owned();
+        let name = if self.drive_name_input.trim().is_empty() {
+            kind.label().to_owned()
+        } else {
+            self.drive_name_input.trim().to_owned()
+        };
+        let id = nle_core::paths::sanitize_filename_stem(&format!("{}_{}", kind.label(), name));
+        let mut drive = StorageDrive {
+            id,
+            name,
+            kind,
+            root_path: path,
+            readonly: false,
+            online: false,
+            project_count: 0,
+            status: String::new(),
+            last_checked_ms: 0,
+        };
+        drive.refresh_status();
+        let status_copy = drive.status.clone();
+        if let Ok(mut st) = self.mesh_state.write() {
+            let _ = st.apply_op("admin", MeshOp::UpsertDrive { drive });
+        }
+        self.cloud_status = format!("Registered drive in mesh: {status_copy}");
+        self.drive_name_input.clear();
+        self.scan_cloud_folder();
     }
 
     pub fn scan_cloud_folder(&mut self) {
@@ -559,184 +708,617 @@ fn draw_prism_glyph(painter: &egui::Painter, center: Pos2, radius: f32, color: C
     );
 }
 
-fn draw_network_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) {
-    ui.label(
-        egui::RichText::new("Host Server & Multi-Device Collaboration")
-            .strong()
-            .size(13.0_f32)
-            .color(Color32::WHITE),
-    );
-    ui.add_space(4.0_f32);
-    ui.label(
-        egui::RichText::new(
-            "Connect multiple laptops to one self-hosted PrismLab server (`prismlab-server`). Edits sync as small operations with clip locking; raw media stays on proxies/hashes.",
-        )
-        .size(11.0_f32)
-        .color(theme::TEXT_MUTED),
-    );
-    ui.add_space(14.0_f32);
-
-    egui::Grid::new("pm_network_grid")
-        .num_columns(2)
-        .spacing(Vec2::new(12.0_f32, 10.0_f32))
+fn draw_status_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+    let bg = color.gamma_multiply(0.16_f32);
+    egui::Frame::NONE
+        .fill(bg)
+        .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.6_f32)))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("Host URL").color(theme::TEXT_SECONDARY));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.network_url)
-                    .desired_width(300.0_f32)
-                    .hint_text("https://192.168.1.10:8443"),
-            );
-            ui.end_row();
-
-            ui.label(egui::RichText::new("Display Name").color(theme::TEXT_SECONDARY));
-            ui.add(egui::TextEdit::singleline(&mut state.network_user).desired_width(300.0_f32));
-            ui.end_row();
-
-            ui.label(egui::RichText::new("Auth Token").color(theme::TEXT_SECONDARY));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.network_token)
-                    .password(true)
-                    .desired_width(300.0_f32)
-                    .hint_text("Bearer token"),
-            );
-            ui.end_row();
+            ui.label(egui::RichText::new(text).strong().size(9.5_f32).color(color));
         });
+}
 
-    ui.add_space(14.0_f32);
-    if ui.button("Connect to Host").clicked() {
-        let url = state.network_url.trim();
-        if !url.starts_with("https://") && !url.starts_with("http://") {
-            state.network_status = "Invalid URL — start with https:// or http://".to_owned();
-        } else if state.network_token.trim().is_empty() {
-            state.network_status = "Enter an auth token issued by your PrismLab host server.".to_owned();
-        } else {
-            state.network_status = format!(
-                "Cannot reach {url} — start `prismlab-server` on the host machine (collaboration server crate not yet started)."
-            );
+fn detect_google_drive_path() -> Option<PathBuf> {
+    let mut candidates = vec![
+        PathBuf::from("G:\\My Drive"),
+        PathBuf::from("H:\\My Drive"),
+        PathBuf::from("I:\\My Drive"),
+    ];
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = PathBuf::from(home);
+        candidates.push(h.join("Google Drive"));
+        candidates.push(h.join("My Drive"));
+        candidates.push(h.join("Google Drive").join("My Drive"));
+    }
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+fn detect_onedrive_path() -> Option<PathBuf> {
+    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Some(val) = std::env::var_os(var) {
+            let p = PathBuf::from(val);
+            if p.is_dir() {
+                return Some(p);
+            }
         }
     }
-    ui.add_space(10.0_f32);
-    ui.label(
-        egui::RichText::new(&state.network_status)
-            .size(10.5_f32)
-            .color(theme::ACCENT_AMBER),
-    );
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let p = PathBuf::from(home).join("OneDrive");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn open_official_url(url: &str) -> std::io::Result<()> {
+    // Only permit strictly hardcoded official HTTPS destinations.
+    if url != "https://drive.google.com" && url != "https://onedrive.live.com" {
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()?;
+    }
+    Ok(())
+}
+
+fn draw_network_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) {
+    let green = Color32::from_rgb(76, 206, 120);
+    egui::ScrollArea::vertical()
+        .id_salt("pm_network_scroll")
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("LAN Mesh Host & Multi-Device Collaboration")
+                        .strong()
+                        .size(13.0_f32)
+                        .color(Color32::WHITE),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(rtt) = state.network_latency_ms {
+                        let col = if rtt < 10.0 { green } else { theme::ACCENT_AMBER };
+                        draw_status_pill(ui, &format!("{rtt:.2} ms"), col);
+                    }
+                    if state.host_running {
+                        draw_status_pill(ui, "HOSTING", green);
+                    } else {
+                        draw_status_pill(ui, "STOPPED", theme::TEXT_MUTED);
+                    }
+                });
+            });
+            ui.add_space(6.0_f32);
+
+            // ── QUICK PAIRING CARD (Easiest & Most Secure LAN Connect) ─────────
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Quick Connect (Same Wi-Fi / LAN)")
+                                .strong()
+                                .size(11.5_f32)
+                                .color(Color32::WHITE),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if state.host_running {
+                                if ui.button("Stop Host").clicked() {
+                                    state.stop_mesh_host();
+                                }
+                            } else if ui.button("Start Local Host").clicked() {
+                                state.start_mesh_host();
+                            }
+                        });
+                    });
+                    ui.add_space(4.0_f32);
+                    ui.label(
+                        egui::RichText::new(
+                            "1. Start Local Host on the main PC   •   2. Copy URL + Token to another laptop   •   3. Click Connect & Sync (<10 ms LAN)",
+                        )
+                        .size(10.0_f32)
+                        .color(theme::TEXT_MUTED),
+                    );
+                    ui.add_space(10.0_f32);
+
+                    egui::Grid::new("pm_network_grid")
+                        .num_columns(3)
+                        .spacing(Vec2::new(10.0_f32, 7.0_f32))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new("Host Port").color(theme::TEXT_SECONDARY));
+                            ui.add_enabled(
+                                !state.host_running,
+                                egui::DragValue::new(&mut state.host_port).range(1024..=65535),
+                            );
+                            ui.label(
+                                egui::RichText::new("TCP_NODELAY • max 32 clients")
+                                    .size(9.5_f32)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            ui.end_row();
+
+                            ui.label(egui::RichText::new("Host URL").color(theme::TEXT_SECONDARY));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.network_url)
+                                    .desired_width(290.0_f32)
+                                    .hint_text("http://192.168.1.10:8443"),
+                            );
+                            if ui.small_button("Copy URL").clicked() {
+                                ui.ctx().copy_text(state.network_url.clone());
+                                state.network_status = "Copied LAN Host URL to clipboard.".to_owned();
+                            }
+                            ui.end_row();
+
+                            ui.label(egui::RichText::new("Display Name").color(theme::TEXT_SECONDARY));
+                            ui.add(egui::TextEdit::singleline(&mut state.network_user).desired_width(290.0_f32));
+                            ui.label(String::new());
+                            ui.end_row();
+
+                            ui.label(egui::RichText::new("Bearer Token").color(theme::TEXT_SECONDARY));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.network_token)
+                                    .password(!state.show_token)
+                                    .desired_width(290.0_f32)
+                                    .hint_text("LAN bearer token"),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.small_button(if state.show_token { "Hide" } else { "Show" }).clicked() {
+                                    state.show_token = !state.show_token;
+                                }
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(state.network_token.clone());
+                                    state.network_status = "Copied bearer token to clipboard.".to_owned();
+                                }
+                                if ui.small_button("Rotate").on_hover_text("Invalidate old Admin token and generate a new one").clicked() {
+                                    state.rotate_admin_token();
+                                }
+                            });
+                            ui.end_row();
+                        });
+
+                    ui.add_space(10.0_f32);
+                    ui.horizontal(|ui| {
+                        if ui.button("Ping Server").clicked() {
+                            let url = state.network_url.clone();
+                            match mesh_ping_ms(&url, Duration::from_secs(2)) {
+                                Ok((rtt, ping)) => {
+                                    state.network_latency_ms = Some(rtt);
+                                    state.network_status = format!(
+                                        "Ping OK ({rtt:.2} ms) — protocol v{}, rev {}",
+                                        ping.protocol_version, ping.revision
+                                    );
+                                }
+                                Err(e) => {
+                                    state.network_latency_ms = None;
+                                    state.network_status = format!("Ping failed: {e}");
+                                }
+                            }
+                        }
+
+                        if ui.button("Connect & Sync").clicked() {
+                            let url = state.network_url.clone();
+                            let tok = state.network_token.clone();
+                            match mesh_fetch_state(&url, &tok, Duration::from_secs(2)) {
+                                Ok((rtt, snap)) => {
+                                    state.network_latency_ms = Some(rtt);
+                                    state.network_status = format!(
+                                        "Connected ({rtt:.2} ms) — {} drive(s), {} peer(s), {} project(s), rev {}",
+                                        snap.drives.len(),
+                                        snap.peers.len(),
+                                        snap.projects.len(),
+                                        snap.revision
+                                    );
+                                }
+                                Err(e) => {
+                                    state.network_status = format!("Connection error: {e}");
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(6.0_f32);
+                    ui.label(
+                        egui::RichText::new(&state.network_status)
+                            .size(10.5_f32)
+                            .color(theme::ACCENT_AMBER),
+                    );
+                });
+
+            ui.add_space(12.0_f32);
+            ui.label(
+                egui::RichText::new("Admin RBAC Permissions")
+                    .strong()
+                    .size(12.0_f32)
+                    .color(Color32::WHITE),
+            );
+            ui.add_space(4.0_f32);
+
+            let (users, peers): (Vec<UserPermission>, Vec<_>) = state
+                .mesh_state
+                .read()
+                .map(|st| (st.users.clone(), st.peers.values().cloned().collect()))
+                .unwrap_or_default();
+
+            let mut remove_uid: Option<String> = None;
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    egui::Grid::new("pm_rbac_table")
+                        .striped(true)
+                        .num_columns(5)
+                        .spacing(Vec2::new(16.0_f32, 5.0_f32))
+                        .show(ui, |ui| {
+                            ui.strong("User ID");
+                            ui.strong("Name");
+                            ui.strong("Role");
+                            ui.strong("Drives");
+                            ui.strong("Action");
+                            ui.end_row();
+                            for u in &users {
+                                ui.label(egui::RichText::new(&u.user_id).monospace().size(10.5_f32));
+                                ui.label(egui::RichText::new(&u.display_name).size(10.5_f32));
+                                let role_col = match u.role {
+                                    Role::Admin => green,
+                                    Role::Editor => theme::ACCENT_AMBER,
+                                    Role::Viewer => theme::TEXT_SECONDARY,
+                                };
+                                ui.label(egui::RichText::new(u.role.label()).size(10.5_f32).color(role_col));
+                                ui.label(
+                                    egui::RichText::new(if u.allowed_drives.is_empty() {
+                                        "none".to_owned()
+                                    } else {
+                                        u.allowed_drives.join(", ")
+                                    })
+                                    .size(10.0_f32)
+                                    .color(theme::TEXT_MUTED),
+                                );
+                                if u.user_id == "admin" {
+                                    ui.label(egui::RichText::new("Primary").size(10.0_f32).color(theme::TEXT_MUTED));
+                                } else if ui.small_button("Remove").clicked() {
+                                    remove_uid = Some(u.user_id.clone());
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(8.0_f32);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.new_user_id)
+                                .desired_width(95.0_f32)
+                                .hint_text("user_id"),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.new_user_name)
+                                .desired_width(120.0_f32)
+                                .hint_text("Display name"),
+                        );
+                        egui::ComboBox::from_id_salt("pm_new_user_role")
+                            .selected_text(state.new_user_role.label())
+                            .width(82.0_f32)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut state.new_user_role, Role::Admin, "Admin");
+                                ui.selectable_value(&mut state.new_user_role, Role::Editor, "Editor");
+                                ui.selectable_value(&mut state.new_user_role, Role::Viewer, "Viewer");
+                            });
+                        if ui.button("Add User").clicked() && !state.new_user_id.trim().is_empty() {
+                            let uid = state.new_user_id.trim().to_owned();
+                            let name = if state.new_user_name.trim().is_empty() {
+                                uid.clone()
+                            } else {
+                                state.new_user_name.trim().to_owned()
+                            };
+                            let tok = state.new_user_token.trim().to_owned();
+                            let perm = match state.new_user_role {
+                                Role::Admin => UserPermission::admin(uid, name, tok),
+                                Role::Editor => UserPermission::editor(uid, name, tok, vec!["*".to_owned()]),
+                                Role::Viewer => UserPermission::viewer(uid, name, tok, vec!["*".to_owned()]),
+                            };
+                            if let Ok(mut st) = state.mesh_state.write() {
+                                let _ = st.apply_op("admin", MeshOp::UpsertUser { user: perm });
+                            }
+                            state.new_user_id.clear();
+                            state.new_user_name.clear();
+                            state.new_user_token = generate_lan_token();
+                            state.network_status = "Added user permission to mesh host.".to_owned();
+                        }
+                    });
+                });
+            if let Some(uid) = remove_uid
+                && let Ok(mut st) = state.mesh_state.write()
+            {
+                let _ = st.apply_op("admin", MeshOp::RemoveUser { user_id: uid });
+            }
+
+            if !peers.is_empty() {
+                ui.add_space(10.0_f32);
+                ui.label(
+                    egui::RichText::new(format!("Connected Peers ({})", peers.len()))
+                        .strong()
+                        .size(11.0_f32)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                for p in peers {
+                    ui.label(
+                        egui::RichText::new(format!("• {} ({}) — {}", p.display_name, p.role.label(), p.remote_addr))
+                            .size(10.5_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                }
+            }
+        });
+}
+
+struct ProviderCardSpec<'a> {
+    badge: &'a str,
+    badge_color: Color32,
+    title: &'a str,
+    subtitle: &'a str,
+    status_text: &'a str,
+    status_color: Color32,
+    btn_label: &'a str,
+    selected: bool,
+}
+
+fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
+    let mut clicked = false;
+    let stroke_col = if spec.selected { theme::ACCENT_RED } else { theme::BORDER_STRONG };
+    egui::Frame::NONE
+        .fill(theme::BG_PANEL)
+        .stroke(Stroke::new(if spec.selected { 1.5_f32 } else { 1.0_f32 }, stroke_col))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_width(250.0_f32);
+            ui.horizontal(|ui| {
+                let (br, _) = ui.allocate_exact_size(Vec2::splat(28.0_f32), Sense::hover());
+                ui.painter().rect_filled(br, CornerRadius::same(6), spec.badge_color.gamma_multiply(0.22_f32));
+                ui.painter().rect_stroke(br, CornerRadius::same(6), Stroke::new(1.0_f32, spec.badge_color), StrokeKind::Inside);
+                ui.painter().text(br.center(), Align2::CENTER_CENTER, spec.badge, FontId::proportional(10.5_f32), spec.badge_color);
+
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(spec.title).strong().size(12.0_f32).color(Color32::WHITE));
+                    ui.label(egui::RichText::new(spec.subtitle).size(10.0_f32).color(theme::TEXT_MUTED));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    draw_status_pill(ui, spec.status_text, spec.status_color);
+                });
+            });
+            ui.add_space(8.0_f32);
+            if ui.button(spec.btn_label).clicked() {
+                clicked = true;
+            }
+        });
+    clicked
 }
 
 fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Option<ProjectEntry> {
     let mut open_entry = None;
-    ui.label(
-        egui::RichText::new("Cloud Storage Providers")
-            .strong()
-            .size(13.0_f32)
-            .color(Color32::WHITE),
-    );
-    ui.add_space(8.0_f32);
+    let green = Color32::from_rgb(76, 206, 120);
+    let blue = Color32::from_rgb(90, 165, 250);
+    let g_found = detect_google_drive_path().is_some();
+    let od_found = detect_onedrive_path().is_some();
 
-    ui.horizontal(|ui| {
-        for (kind, label) in [
-            (CloudProviderKind::LocalFolder, "Local / Synced Folder"),
-            (CloudProviderKind::GoogleDrive, "Google Drive"),
-            (CloudProviderKind::OneDrive, "OneDrive"),
-            (CloudProviderKind::S3Compatible, "S3-Compatible"),
-        ] {
-            let active = state.cloud_provider == kind;
-            if ui.selectable_label(active, label).clicked() {
-                state.cloud_provider = kind;
-                state.cloud_status = match kind {
-                    CloudProviderKind::LocalFolder => {
-                        "Browse any local or synced Google Drive / OneDrive mount folder.".to_owned()
-                    }
-                    CloudProviderKind::GoogleDrive => {
-                        "Google Drive OAuth 2.0 + PKCE requires a registered client ID (or use Local / Synced Folder).".to_owned()
-                    }
-                    CloudProviderKind::OneDrive => {
-                        "OneDrive OAuth 2.0 + PKCE requires a registered client ID (or use Local / Synced Folder).".to_owned()
-                    }
-                    CloudProviderKind::S3Compatible => {
-                        "Enter an S3-compatible endpoint and bucket (keys stay in the OS keychain).".to_owned()
-                    }
-                };
-            }
-        }
-    });
-
-    ui.add_space(12.0_f32);
-    match state.cloud_provider {
-        CloudProviderKind::LocalFolder => {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Folder").color(theme::TEXT_SECONDARY));
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.cloud_folder)
-                        .desired_width(360.0_f32)
-                        .hint_text("Path to synced Google Drive / OneDrive / local folder"),
-                );
-                if ui.button("Scan Folder").clicked() {
-                    state.scan_cloud_folder();
-                }
-            });
-            ui.add_space(8.0_f32);
+    egui::ScrollArea::vertical()
+        .id_salt("pm_cloud_scroll")
+        .show(ui, |ui| {
             ui.label(
-                egui::RichText::new(&state.cloud_status)
+                egui::RichText::new("Cloud Accounts & Mesh Storage Drives")
+                    .strong()
+                    .size(13.0_f32)
+                    .color(Color32::WHITE),
+            );
+            ui.add_space(4.0_f32);
+            ui.label(
+                egui::RichText::new("One-click connect for Google Drive, OneDrive, Local Host storage, or a Wi-Fi / LAN external hard disk.")
                     .size(10.5_f32)
-                    .color(theme::ACCENT_AMBER),
+                    .color(theme::TEXT_MUTED),
             );
             ui.add_space(10.0_f32);
-            egui::ScrollArea::vertical()
-                .id_salt("pm_cloud_list")
-                .max_height(220.0_f32)
-                .show(ui, |ui| {
-                    for entry in &state.cloud_projects {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&entry.name).color(theme::TEXT_PRIMARY));
-                            if ui.small_button("Open").clicked() {
-                                open_entry = Some(entry.clone());
-                            }
-                        });
-                    }
-                });
-        }
-        CloudProviderKind::GoogleDrive | CloudProviderKind::OneDrive => {
-            let name = if state.cloud_provider == CloudProviderKind::GoogleDrive {
-                "Google Drive"
-            } else {
-                "OneDrive"
-            };
-            ui.label(
-                egui::RichText::new(format!(
-                    "{name} direct OAuth 2.0 + PKCE sync is not connected yet. For immediate sync, mount {name} locally and select 'Local / Synced Folder'."
-                ))
-                .size(11.0_f32)
-                .color(theme::TEXT_MUTED),
-            );
-        }
-        CloudProviderKind::S3Compatible => {
-            egui::Grid::new("pm_s3_grid")
+
+            // ── 2×2 PROVIDER CARDS ───────────────────────────────────────────
+            egui::Grid::new("pm_provider_cards")
                 .num_columns(2)
                 .spacing(Vec2::new(12.0_f32, 10.0_f32))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new("Endpoint").color(theme::TEXT_SECONDARY));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.cloud_endpoint)
-                            .desired_width(300.0_f32)
-                            .hint_text("https://s3.amazonaws.com"),
-                    );
+                    if draw_provider_card(
+                        ui,
+                        &ProviderCardSpec {
+                            badge: "GD",
+                            badge_color: Color32::from_rgb(80, 195, 130),
+                            title: "Google Drive",
+                            subtitle: "Gmail / Google Workspace Drive",
+                            status_text: if g_found { "DETECTED" } else { "BROWSER" },
+                            status_color: if g_found { green } else { theme::ACCENT_AMBER },
+                            btn_label: if g_found { "Link Google Drive" } else { "Connect Google Drive" },
+                            selected: state.cloud_provider == CloudProviderKind::GoogleDrive,
+                        },
+                    ) {
+                        state.cloud_provider = CloudProviderKind::GoogleDrive;
+                        state.connect_provider_one_click(DriveKind::GoogleDrive);
+                    }
+
+                    if draw_provider_card(
+                        ui,
+                        &ProviderCardSpec {
+                            badge: "OD",
+                            badge_color: blue,
+                            title: "OneDrive",
+                            subtitle: "Microsoft 365 / Personal OneDrive",
+                            status_text: if od_found { "DETECTED" } else { "BROWSER" },
+                            status_color: if od_found { green } else { theme::ACCENT_AMBER },
+                            btn_label: if od_found { "Link OneDrive" } else { "Connect OneDrive" },
+                            selected: state.cloud_provider == CloudProviderKind::OneDrive,
+                        },
+                    ) {
+                        state.cloud_provider = CloudProviderKind::OneDrive;
+                        state.connect_provider_one_click(DriveKind::OneDrive);
+                    }
                     ui.end_row();
-                    ui.label(egui::RichText::new("Bucket").color(theme::TEXT_SECONDARY));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.cloud_bucket)
-                            .desired_width(300.0_f32)
-                            .hint_text("my-prismlab-projects"),
-                    );
+
+                    if draw_provider_card(
+                        ui,
+                        &ProviderCardSpec {
+                            badge: "LH",
+                            badge_color: Color32::from_rgb(175, 180, 195),
+                            title: "Local Host Storage",
+                            subtitle: "Primary PC project library",
+                            status_text: "ONLINE",
+                            status_color: green,
+                            btn_label: "Scan Local Folder",
+                            selected: false,
+                        },
+                    ) {
+                        state.cloud_provider = CloudProviderKind::LocalFolder;
+                        state.cloud_folder = nle_core::paths::projects_dir().to_string_lossy().into_owned();
+                        state.scan_cloud_folder();
+                    }
+
+                    if draw_provider_card(
+                        ui,
+                        &ProviderCardSpec {
+                            badge: "LAN",
+                            badge_color: theme::ACCENT_AMBER,
+                            title: "Wi-Fi / Network HDD",
+                            subtitle: "Router HDD, SMB, or UNC share",
+                            status_text: "CUSTOM",
+                            status_color: theme::TEXT_SECONDARY,
+                            btn_label: "Configure Drive",
+                            selected: state.cloud_provider == CloudProviderKind::LocalFolder,
+                        },
+                    ) {
+                        state.cloud_provider = CloudProviderKind::LocalFolder;
+                        state.cloud_status =
+                            "Enter your Wi-Fi / SMB HDD path below (e.g. \\\\ROUTER\\Share or Z:\\Projects) and click Add Drive to Mesh.".to_owned();
+                    }
                     ui.end_row();
                 });
+
             ui.add_space(10.0_f32);
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    let drive_kind = match state.cloud_provider {
+                        CloudProviderKind::GoogleDrive => DriveKind::GoogleDrive,
+                        CloudProviderKind::OneDrive => DriveKind::OneDrive,
+                        _ => DriveKind::NetworkDrive,
+                    };
+                    egui::Grid::new("pm_drive_add_grid")
+                        .num_columns(2)
+                        .spacing(Vec2::new(10.0_f32, 6.0_f32))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new("Drive Name").color(theme::TEXT_SECONDARY));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.drive_name_input)
+                                    .desired_width(260.0_f32)
+                                    .hint_text("e.g. Studio Wi-Fi HDD"),
+                            );
+                            ui.end_row();
+                            ui.label(egui::RichText::new("Path / Mount").color(theme::TEXT_SECONDARY));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.cloud_folder)
+                                    .desired_width(380.0_f32)
+                                    .hint_text("Local folder, synced Google Drive/OneDrive, or \\\\SERVER\\Share"),
+                            );
+                            ui.end_row();
+                        });
+                    ui.add_space(6.0_f32);
+                    ui.horizontal(|ui| {
+                        if ui.button("Scan Folder").clicked() {
+                            state.scan_cloud_folder();
+                        }
+                        if ui.button("Add Drive to Mesh").clicked() {
+                            state.register_mesh_drive(drive_kind);
+                        }
+                    });
+                });
+
+            ui.add_space(6.0_f32);
             ui.label(
                 egui::RichText::new(&state.cloud_status)
                     .size(10.5_f32)
                     .color(theme::ACCENT_AMBER),
             );
-        }
-    }
+
+            ui.add_space(10.0_f32);
+            ui.label(
+                egui::RichText::new("Registered Mesh Drives")
+                    .strong()
+                    .size(11.5_f32)
+                    .color(Color32::WHITE),
+            );
+            let drives = state
+                .mesh_state
+                .read()
+                .map(|st| st.drives.clone())
+                .unwrap_or_default();
+            let mut remove_drive: Option<String> = None;
+            egui::Grid::new("pm_drives_table")
+                .striped(true)
+                .num_columns(5)
+                .spacing(Vec2::new(12.0_f32, 4.0_f32))
+                .show(ui, |ui| {
+                    ui.strong("Name");
+                    ui.strong("Type");
+                    ui.strong("Status");
+                    ui.strong("Path");
+                    ui.strong("Action");
+                    ui.end_row();
+                    for d in &drives {
+                        ui.label(egui::RichText::new(&d.name).size(10.5_f32));
+                        ui.label(egui::RichText::new(d.kind.label()).size(10.0_f32).color(theme::TEXT_MUTED));
+                        let st_col = if d.online { green } else { theme::ACCENT_AMBER };
+                        ui.label(egui::RichText::new(&d.status).size(10.0_f32).color(st_col));
+                        ui.label(egui::RichText::new(&d.root_path).monospace().size(9.5_f32));
+                        if d.id == "local-host" {
+                            ui.label(egui::RichText::new("Core").size(10.0_f32).color(theme::TEXT_MUTED));
+                        } else if ui.small_button("Remove").clicked() {
+                            remove_drive = Some(d.id.clone());
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(did) = remove_drive
+                && let Ok(mut st) = state.mesh_state.write()
+            {
+                let _ = st.apply_op("admin", MeshOp::RemoveDrive { drive_id: did });
+            }
+
+            if !state.cloud_projects.is_empty() {
+                ui.add_space(10.0_f32);
+                ui.label(
+                    egui::RichText::new("Scanned Projects")
+                        .strong()
+                        .size(11.5_f32)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                for entry in &state.cloud_projects {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&entry.name).color(theme::TEXT_PRIMARY));
+                        if ui.small_button("Open").clicked() {
+                            open_entry = Some(entry.clone());
+                        }
+                    });
+                }
+            }
+        });
     open_entry
 }
