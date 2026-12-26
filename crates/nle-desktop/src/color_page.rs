@@ -1,10 +1,12 @@
 use crate::nodes::{self, NodeGraph, NodeKind};
+use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Sense, Stroke, StrokeKind,
     Vec2,
 };
-use nle_core::{ColorGrade, EditorEngine, EditorSnapshot};
+use nle_core::{ColorGrade, EditorEngine, EditorSnapshot, ScopeData, WorkingSpace};
+use std::path::Path;
 
 #[derive(Debug)]
 pub struct ColorPageState {
@@ -15,6 +17,9 @@ pub struct ColorPageState {
     pub node_ratio: f32,
     pub fx_ratio: f32,
     pub left_bot_ratio: f32,
+    pub lut_path: String,
+    pub status_msg: String,
+    pub preview: PreviewTexture,
 }
 
 impl Default for ColorPageState {
@@ -24,7 +29,7 @@ impl Default for ColorPageState {
 }
 
 impl ColorPageState {
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             show_bars: true,
             show_effects: true,
@@ -33,6 +38,9 @@ impl ColorPageState {
             node_ratio: 0.24_f32,
             fx_ratio: 0.22_f32,
             left_bot_ratio: 0.52_f32,
+            lut_path: String::new(),
+            status_msg: String::new(),
+            preview: PreviewTexture::default(),
         }
     }
 }
@@ -101,8 +109,28 @@ pub fn draw_color_page(
         let vp = ui.painter_at(v_rect);
         vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
         vp.rect_stroke(v_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
+        let frame_img = engine.preview_frame(320, 180);
+        let lut_salt = engine.lut_name().map_or(0_u64, |n| n.len() as u64);
+        state.preview.paint_with_source(
+            ui,
+            v_rect,
+            &frame_img,
+            (
+                snap.revision,
+                snap.project.timeline.playhead_frame,
+                lut_salt,
+                "color_preview",
+            ),
+        );
         vp.text(Pos2::new(v_rect.left() + 8.0_f32, v_rect.top() + 6.0_f32), Align2::LEFT_TOP, "FIT", FontId::monospace(9.5_f32), theme::TEXT_MUTED);
-        vp.text(v_rect.center(), Align2::CENTER_CENTER, &snap.timecode, FontId::monospace(18.0_f32), Color32::WHITE);
+        vp.text(Pos2::new(v_rect.right() - 8.0_f32, v_rect.top() + 6.0_f32), Align2::RIGHT_TOP, &snap.timecode, FontId::monospace(10.0_f32), Color32::WHITE);
+        vp.text(
+            Pos2::new(v_rect.left() + 8.0_f32, v_rect.bottom() - 8.0_f32),
+            Align2::LEFT_BOTTOM,
+            format!("Space: {}", if engine.color_pipeline().working_space == WorkingSpace::LinearRec709 { "Linear Rec.709" } else { "ACEScg" }),
+            FontId::monospace(9.0_f32),
+            theme::TEXT_SECONDARY,
+        );
 
         draw_v_splitter(ui, top_h, |dx| {
             state.node_ratio = (state.node_ratio - dx / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.38_f32);
@@ -118,7 +146,21 @@ pub fn draw_color_page(
                     graph.toggle_bypass_selected();
                 }
             });
-            nodes::draw_node_graph(ui, graph, "color_nodes", Vec2::new(node_w, (top_h - 22.0_f32).max(110.0_f32)));
+            let exec = graph.to_exec_graph();
+            match exec.topological_order() {
+                Ok(order) => {
+                    ui.label(
+                        egui::RichText::new(format!("DAG valid · {} nodes · topo {:?}", order.len(), order))
+                            .monospace()
+                            .size(8.5_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                }
+                Err(err) => {
+                    ui.label(egui::RichText::new(format!("Graph error: {err}")).size(9.5_f32).color(theme::ACCENT_RED));
+                }
+            }
+            nodes::draw_node_graph(ui, graph, "color_nodes", Vec2::new(node_w, (top_h - 38.0_f32).max(100.0_f32)));
         });
 
         if state.show_effects {
@@ -221,7 +263,7 @@ pub fn draw_color_page(
                 .show(ui, |ui| {
                     ui.set_min_size(Vec2::new(right_w - 16.0_f32, bot_h - 16.0_f32));
                     ui.horizontal(|ui| {
-                        if ui.selectable_label(state.scope_tab == 0, "RGB Parade").on_hover_text("Live RGB Parade scope").clicked() {
+                        if ui.selectable_label(state.scope_tab == 0, "RGB Parade").on_hover_text("Live RGB Parade scope computed from preview pixels").clicked() {
                             state.scope_tab = 0;
                         }
                         if ui.selectable_label(state.scope_tab == 1, "Keyframes").on_hover_text("Color keyframes").clicked() {
@@ -229,8 +271,70 @@ pub fn draw_color_page(
                         }
                     });
                     ui.separator();
+                    // LUT + working-space controls (real ColorPipeline state)
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("LUT").size(9.5_f32).color(theme::TEXT_MUTED));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.lut_path)
+                                .hint_text("path/to/look.cube")
+                                .desired_width((right_w - 170.0_f32).max(70.0_f32)),
+                        );
+                        if ui.small_button("Load").on_hover_text("Load a .cube or .3dl LUT into the preview pipeline").clicked() {
+                            let path = state.lut_path.trim().to_owned();
+                            if path.is_empty() {
+                                state.status_msg = "Enter a .cube or .3dl LUT path".to_owned();
+                            } else {
+                                match engine.load_lut_file(Path::new(&path)) {
+                                    Ok(name) => state.status_msg = format!("Loaded LUT: {name}"),
+                                    Err(err) => state.status_msg = format!("LUT error: {err}"),
+                                }
+                            }
+                        }
+                        if ui.small_button("Clear").on_hover_text("Remove active LUT").clicked() {
+                            engine.clear_lut();
+                            state.status_msg = "Cleared LUT".to_owned();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Working Space").size(9.5_f32).color(theme::TEXT_MUTED));
+                        let current = engine.color_pipeline().working_space;
+                        egui::ComboBox::from_id_salt("color_working_space")
+                            .selected_text(match current {
+                                WorkingSpace::LinearRec709 => "Linear Rec.709",
+                                WorkingSpace::AcesCg => "ACEScg",
+                            })
+                            .show_ui(ui, |ui| {
+                                for space in [WorkingSpace::LinearRec709, WorkingSpace::AcesCg] {
+                                    let label = match space {
+                                        WorkingSpace::LinearRec709 => "Linear Rec.709",
+                                        WorkingSpace::AcesCg => "ACEScg",
+                                    };
+                                    if ui.selectable_label(current == space, label).clicked() {
+                                        engine.set_working_space(space);
+                                    }
+                                }
+                            });
+                        if let Some(name) = engine.lut_name() {
+                            ui.label(egui::RichText::new(format!("Active LUT: {name}")).size(9.5_f32).color(theme::ACCENT_AMBER));
+                        }
+                    });
+                    if !state.status_msg.is_empty() {
+                        ui.label(egui::RichText::new(&state.status_msg).size(9.5_f32).color(theme::ACCENT_AMBER));
+                    }
+                    ui.separator();
                     if state.scope_tab == 0 {
-                        draw_rgb_scope(ui, &sel_grade, Vec2::new((right_w - 20.0_f32).max(120.0_f32), (bot_h - 56.0_f32).max(70.0_f32)));
+                        let scope_img = engine.preview_frame(160, 90);
+                        let scope = ScopeData::from_image(&scope_img, 64);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "RGB min {:?} · max {:?} · avg {:?}",
+                                scope.min_rgb, scope.max_rgb, scope.average_rgb
+                            ))
+                            .monospace()
+                            .size(8.5_f32)
+                            .color(theme::TEXT_MUTED),
+                        );
+                        draw_scope_bars(ui, &scope, Vec2::new((right_w - 20.0_f32).max(120.0_f32), (bot_h - 118.0_f32).max(60.0_f32)));
                     } else {
                         ui.label(egui::RichText::new(&snap.timecode).monospace().size(10.5_f32).color(theme::ACCENT_RED));
                     }
@@ -273,7 +377,8 @@ fn draw_color_wheel(ui: &mut egui::Ui, label: &str, value: &mut f32, width: f32,
     false
 }
 
-fn draw_rgb_scope(ui: &mut egui::Ui, grade: &ColorGrade, size: Vec2) {
+/// Draws the RGB parade (plus luma overlay) from real per-column pixel maxima in a [`ScopeData`].
+fn draw_scope_bars(ui: &mut egui::Ui, scope: &ScopeData, size: Vec2) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, CornerRadius::same(2), theme::BG_VIEWER);
@@ -284,19 +389,35 @@ fn draw_rgb_scope(ui: &mut egui::Ui, grade: &ColorGrade, size: Vec2) {
         p.line_segment([Pos2::new(rect.left() + 4.0_f32, y), Pos2::new(rect.right() - 4.0_f32, y)], Stroke::new(0.6_f32, theme::BORDER));
     }
 
-    let bars = 18_usize;
-    let step = (rect.width() - 12.0_f32) / bars as f32;
-    let gain = grade.gain.clamp(0.1_f32, 2.0_f32);
-    for i in 0..bars {
-        let t = i as f32 / bars as f32;
-        let r = ((t * 3.1_f32).sin().abs() * 0.55_f32 + 0.15_f32 + grade.lift * 0.2_f32) * gain;
-        let g = ((t * 2.4_f32 + 1.0_f32).sin().abs() * 0.5_f32 + 0.15_f32 + grade.gamma * 0.2_f32) * gain;
-        let b = ((t * 3.9_f32 + 2.0_f32).cos().abs() * 0.5_f32 + 0.15_f32 + grade.offset * 0.2_f32) * gain;
-        let x = rect.left() + 6.0_f32 + i as f32 * step;
-        let bot = rect.bottom() - 6.0_f32;
-        p.line_segment([Pos2::new(x, bot), Pos2::new(x, bot - r.clamp(0.05_f32, 0.95_f32) * (rect.height() - 14.0_f32))], Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(230, 82, 82, 150)));
-        p.line_segment([Pos2::new(x + 1.5_f32, bot), Pos2::new(x + 1.5_f32, bot - g.clamp(0.05_f32, 0.95_f32) * (rect.height() - 14.0_f32))], Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(90, 210, 128, 150)));
-        p.line_segment([Pos2::new(x + 3.0_f32, bot), Pos2::new(x + 3.0_f32, bot - b.clamp(0.05_f32, 0.95_f32) * (rect.height() - 14.0_f32))], Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(180, 180, 195, 150)));
+    let cols = scope.columns.min(scope.red.len()).min(scope.green.len()).min(scope.blue.len());
+    if cols == 0 {
+        return;
+    }
+    let inner = rect.shrink2(Vec2::new(6.0_f32, 8.0_f32));
+    let step = inner.width() / cols as f32;
+    let channels = [
+        (&scope.red, Color32::from_rgba_unmultiplied(235, 84, 84, 170)),
+        (&scope.green, Color32::from_rgba_unmultiplied(84, 214, 132, 170)),
+        (&scope.blue, Color32::from_rgba_unmultiplied(120, 150, 240, 170)),
+    ];
+    for (values, color) in channels {
+        for (i, value) in values.iter().take(cols).enumerate() {
+            let h = value.clamp(0.0_f32, 1.0_f32) * inner.height();
+            let x = inner.left() + i as f32 * step + step * 0.5_f32;
+            p.line_segment(
+                [Pos2::new(x, inner.bottom()), Pos2::new(x, inner.bottom() - h)],
+                Stroke::new(1.4_f32, color),
+            );
+        }
+    }
+    for (i, value) in scope.luma_waveform.iter().take(cols).enumerate() {
+        let h = value.clamp(0.0_f32, 1.0_f32) * inner.height();
+        let x = inner.left() + i as f32 * step + step * 0.5_f32;
+        let y = inner.bottom() - h;
+        p.line_segment(
+            [Pos2::new(x - step * 0.35_f32, y), Pos2::new(x + step * 0.35_f32, y)],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(240, 240, 245, 200)),
+        );
     }
 }
 

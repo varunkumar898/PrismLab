@@ -5,6 +5,9 @@ use crate::theme::{
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
+use nle_core::{ExecGraph, ExecLink, ExecNode, GraphNodeKind, NodeParams};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
@@ -138,6 +141,62 @@ impl NodeGraph {
         self.nodes.retain(|n| n.id != id);
         self.links.retain(|l| l.from != id && l.to != id);
         self.selected = self.nodes.first().map(|n| n.id);
+    }
+
+    /// Converts the UI graph into the executable `nle-core` graph (topological order, cycle
+    /// detection, frame-evaluated parameters and bypass are all enforced by [`ExecGraph`]).
+    #[must_use]
+    pub fn to_exec_graph(&self) -> ExecGraph {
+        let exec_nodes = self
+            .nodes
+            .iter()
+            .map(|node| {
+                let kind = match node.kind {
+                    NodeKind::MediaIn => GraphNodeKind::MediaIn,
+                    NodeKind::Transform => GraphNodeKind::Transform,
+                    NodeKind::ColorCorrect => GraphNodeKind::ColorCorrect,
+                    NodeKind::Blur => GraphNodeKind::Blur,
+                    NodeKind::Merge => GraphNodeKind::Merge,
+                    NodeKind::MediaOut => GraphNodeKind::MediaOut,
+                };
+                let mut exec = ExecNode::new(node.id, node.name.clone(), kind);
+                exec.bypassed = node.bypassed;
+                exec.params = NodeParams::default();
+                exec
+            })
+            .collect();
+        let exec_links = self
+            .links
+            .iter()
+            .map(|link| ExecLink {
+                from: link.from,
+                to: link.to,
+            })
+            .collect();
+        ExecGraph {
+            nodes: exec_nodes,
+            links: exec_links,
+        }
+    }
+
+    /// Cheap structural hash used by pages to cache graph evaluation results.
+    #[must_use]
+    pub fn fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.selected.hash(&mut hasher);
+        for node in &self.nodes {
+            node.id.hash(&mut hasher);
+            node.name.hash(&mut hasher);
+            (node.kind as u8).hash(&mut hasher);
+            node.bypassed.hash(&mut hasher);
+            node.pos.x.to_bits().hash(&mut hasher);
+            node.pos.y.to_bits().hash(&mut hasher);
+        }
+        for link in &self.links {
+            link.from.hash(&mut hasher);
+            link.to.hash(&mut hasher);
+        }
+        hasher.finish()
     }
 }
 

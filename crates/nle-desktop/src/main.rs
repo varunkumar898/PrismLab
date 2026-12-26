@@ -8,6 +8,8 @@ mod icons;
 mod media_page;
 mod menus;
 mod nodes;
+mod plugins_page;
+mod preview;
 mod project_manager;
 mod theme;
 
@@ -59,6 +61,7 @@ fn main() -> ExitCode {
                 color_state: color_page::ColorPageState::new(),
                 fairlight_state: fairlight_page::FairlightPageState::new(),
                 deliver_state: deliver_page::DeliverPageState::new(),
+                plugins_state: plugins_page::PluginsPageState::new(),
                 pm_state: project_manager::ProjectManagerState::load(),
                 fusion_graph: nodes::NodeGraph::fusion_default(),
                 color_graph: nodes::NodeGraph::color_default(),
@@ -85,6 +88,7 @@ struct StudioApp {
     color_state: color_page::ColorPageState,
     fairlight_state: fairlight_page::FairlightPageState,
     deliver_state: deliver_page::DeliverPageState,
+    plugins_state: plugins_page::PluginsPageState,
     pm_state: project_manager::ProjectManagerState,
     fusion_graph: nodes::NodeGraph,
     color_graph: nodes::NodeGraph,
@@ -161,6 +165,9 @@ impl StudioApp {
                     fairlight_page::draw_fairlight_toolbar(ui, &mut self.fairlight_state, snap)
                 }
                 Page::Deliver => deliver_page::draw_deliver_toolbar(ui, snap),
+                Page::Plugins => {
+                    plugins_page::draw_plugins_toolbar(ui, &mut self.plugins_state, snap)
+                }
             });
     }
 
@@ -182,7 +189,7 @@ impl StudioApp {
                             .color(theme::TEXT_SECONDARY),
                     );
                     let total_w = ui.available_width();
-                    let pad = ((total_w - 570.0_f32) * 0.5_f32).max(0.0_f32);
+                    let pad = ((total_w - 640.0_f32) * 0.5_f32).max(0.0_f32);
                     ui.add_space(pad);
                     for page in Page::ALL {
                         let active = snap.active_page == page;
@@ -194,6 +201,7 @@ impl StudioApp {
                             Page::Color => Color32::from_rgb(208, 102, 124),
                             Page::Fairlight => theme::ACCENT_GREEN,
                             Page::Deliver => Color32::from_rgb(176, 176, 186),
+                            Page::Plugins => Color32::from_rgb(122, 170, 232),
                         };
                         let tab_size = Vec2::new(76.0_f32, 26.0_f32);
                         let (tab_rect, resp) = ui.allocate_exact_size(tab_size, egui::Sense::click());
@@ -329,14 +337,30 @@ impl eframe::App for StudioApp {
                         &mut self.deliver_state,
                     );
                 }
+                Page::Plugins => {
+                    plugins_page::draw_plugins_page(
+                        ui,
+                        &mut self.engine,
+                        &snap,
+                        &mut self.plugins_state,
+                    );
+                }
             });
 
         self.draw_shortcut_modal(ctx);
 
-        if let Some(project_manager::PmAction::OpenProject(_entry)) =
+        if let Some(project_manager::PmAction::OpenProject(entry)) =
             project_manager::draw_project_manager(ctx, &mut self.pm_state)
         {
-            if let Ok(fresh) = EditorEngine::new_empty() {
+            let path = std::path::PathBuf::from(&entry.path);
+            if path.is_file() {
+                if self.engine.load_project_from_file(&path).is_err() {
+                    if let Ok(fresh) = EditorEngine::new_empty_named(&entry.name) {
+                        self.engine = fresh;
+                    }
+                }
+            } else if let Ok(mut fresh) = EditorEngine::new_empty_named(&entry.name) {
+                let _ = fresh.save_project_atomic(&path);
                 self.engine = fresh;
             }
         }
@@ -365,6 +389,7 @@ fn map_egui_key(key: egui::Key) -> Option<&'static str> {
         egui::Key::Num6 => Some("6"),
         egui::Key::Num7 => Some("7"),
         egui::Key::Num8 => Some("8"),
+        egui::Key::Num9 => Some("9"),
         egui::Key::ArrowLeft => Some("arrowleft"),
         egui::Key::ArrowRight => Some("arrowright"),
         egui::Key::ArrowUp => Some("arrowup"),

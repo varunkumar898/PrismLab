@@ -73,5 +73,13 @@ pub fn draw_page_icon(painter: &Painter, page: Page, center: Pos2, size: f32, co
             painter.line_segment([Pos2::new(center.x - 2.6_f32, center.y - r * 0.45_f32), Pos2::new(center.x, center.y - r * 0.85_f32)], thin);
             painter.line_segment([Pos2::new(center.x + 2.6_f32, center.y - r * 0.45_f32), Pos2::new(center.x, center.y - r * 0.85_f32)], thin);
         }
+        Page::Plugins => {
+            // Modular plug-in glyph: socket body with two prongs and a center pin
+            let body = Rect::from_center_size(Pos2::new(center.x, center.y + r * 0.25_f32), Vec2::new(r * 1.55_f32, r * 1.15_f32));
+            painter.rect_stroke(body, CornerRadius::same(2), s, StrokeKind::Inside);
+            painter.line_segment([Pos2::new(center.x - r * 0.38_f32, body.top()), Pos2::new(center.x - r * 0.38_f32, body.top() - r * 0.5_f32)], s);
+            painter.line_segment([Pos2::new(center.x + r * 0.38_f32, body.top()), Pos2::new(center.x + r * 0.38_f32, body.top() - r * 0.5_f32)], s);
+            painter.circle_filled(Pos2::new(center.x, center.y + r * 0.25_f32), r * 0.22_f32, color);
+        }
     }
 }
