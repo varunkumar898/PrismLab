@@ -1,6 +1,6 @@
-# Phase 2, Task 2.1 — Decode Backend Decision Record
+# Phase 0, Task 0.3 / Phase 2, Task 2.1 — Decode Backend Decision Record
 
-**Status**: Proposed (awaiting approval before Task 2.2)  
+**Status**: Accepted & Implemented (`WmfDecoder` + `PersistentVideoPipe` + bounded `RgbaFrameLru`)  
 **Date**: 2026-12-26  
 **Primary target**: Windows (including Windows ARM64 / Snapdragon X); Linux must continue to build and pass CI.
 
@@ -32,14 +32,15 @@
 ---
 
 ## 3. License Impact Summary
-- **No new Cargo dependencies** are added for Task 2.2.
-- `windows` (`0.62.2`, `MIT OR Apache-2.0`) is already in `Cargo.toml` and `Cargo.lock` (note: we will add a row for `windows` to `THIRD_PARTY_LICENSES` when approved).
+- **No new Cargo dependencies** are added for Task 0.3 / Task 2.2.
+- `windows` (`0.62.2`, `MIT OR Apache-2.0`) is recorded in `Cargo.toml`, `Cargo.lock`, and `THIRD_PARTY_LICENSES`.
 - **Zero GPL/LGPL code** is linked or bundled inside PrismLab.
 - Optional `ffmpeg`/`ffprobe` remain external user-supplied subprocesses, preserving PrismLab's `MIT OR Apache-2.0` licensing.
 
 ---
 
-## 4. Next Steps (Task 2.2 — after approval)
-1. Upgrade `FfmpegSubprocessAdapter` to keep a **persistent child `ffmpeg` stdout pipe** for sequential frame reads (only respawning on backward/distant seeks), eliminating spawn-per-frame overhead.
-2. Add a bounded **O(1) LRU frame cache** (`FrameCache` from `playback.rs`) in front of `MediaDecoder` inside `FfmpegRenderSource` / `MediaService` so scrubbing backward/forward hits RAM instantaneously.
-3. Add a seek + sequential throughput test comparing warm-cache and persistent decode timings against a generated media file.
+## 4. Implemented Architecture (Task 0.3)
+1. `FfmpegSubprocessAdapter` ([ffi.rs](../crates/nle-core/src/ffi.rs)) maintains a `PersistentVideoPipe` (`Child` + `BufReader<ChildStdout>`) for sequential reads and short forward skips, only respawning on backward/distant seeks.
+2. `FfmpegRenderSource` ([export.rs](../crates/nle-core/src/export.rs)) holds one persistent `Box<dyn MediaDecoder>` per asset (`WmfDecoder` on Windows first, `FfmpegSubprocessAdapter` fallback), fronted by a bounded `RgbaFrameLru` (64 frames / 256 MB).
+3. In-crate still images (`images::load_image_file`) and WAV (`audio::load_wav_file`) decode directly with zero external dependencies.
+4. Verified via `lru_frame_cache_and_engine_playback_session_on_real_mp4` and `mf_decode_unaligned_width_no_stride_shearing` in `step1_real_playback_tests.rs`.

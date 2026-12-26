@@ -52,7 +52,7 @@ impl EditPageState {
             bins_ratio: 0.09_f32,
             pool_ratio: 0.20_f32,
             insp_ratio: 0.24_f32,
-            upper_ratio: 0.50_f32,
+            upper_ratio: 0.62_f32,
             param_ratio: 0.14_f32,
             timeline_zoom: 1.0_f32,
             preview: PreviewTexture::default(),
@@ -114,8 +114,13 @@ pub fn draw_edit_toolbar(ui: &mut egui::Ui, state: &mut EditPageState, snap: &Ed
             ui.label(egui::RichText::new("Quick Export").size(11.0_f32).color(theme::TEXT_MUTED))
                 .on_hover_text("Quick export current timeline");
             ui.separator();
+            let title_text = if snap.dirty {
+                format!("{}  |  Edited", snap.project.name)
+            } else {
+                snap.project.name.clone()
+            };
             ui.label(
-                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
+                egui::RichText::new(title_text)
                     .size(11.0_f32)
                     .color(theme::TEXT_SECONDARY),
             );
@@ -133,8 +138,8 @@ pub fn draw_edit_page(
     let tc = Timecode { fps: tl.fps };
     let avail = ui.available_size();
     let tool_strip_h = 28.0_f32;
-    let upper_h = (avail.y * state.upper_ratio).clamp(160.0_f32, (avail.y - 190.0_f32).max(165.0_f32));
-    let lower_h = (avail.y - upper_h - tool_strip_h - 14.0_f32).max(135.0_f32);
+    let upper_h = (avail.y * state.upper_ratio).clamp(160.0_f32, (avail.y - 214.0_f32).max(165.0_f32));
+    let lower_h = (avail.y - upper_h - tool_strip_h - 38.0_f32).max(125.0_f32);
 
     let bins_w = (avail.x * state.bins_ratio).clamp(80.0_f32, (avail.x * 0.22_f32).max(100.0_f32));
     let pool_w = (avail.x * state.pool_ratio).clamp(150.0_f32, (avail.x * 0.36_f32).max(170.0_f32));
@@ -201,8 +206,21 @@ pub fn draw_edit_page(
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(&asset.name).size(10.5_f32));
                                     if ui.small_button("Add").on_hover_text("Append asset to timeline").clicked() {
-                                        let tid = if asset.name.ends_with(".wav") { 2 } else { 1 };
-                                        engine.append_media_asset(asset.id, tid, None);
+                                        let kind = if asset.has_audio && asset.width == 0 && asset.height == 0 {
+                                            TrackKind::Audio
+                                        } else {
+                                            TrackKind::Video
+                                        };
+                                        if let Some(tid) = snap
+                                            .project
+                                            .timeline
+                                            .tracks
+                                            .iter()
+                                            .find(|t| t.kind == kind && !t.locked)
+                                            .map(|t| t.id)
+                                        {
+                                            engine.append_media_asset(asset.id, tid, None);
+                                        }
                                     }
                                 });
                             }
@@ -241,7 +259,7 @@ pub fn draw_edit_page(
             let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
-            let (pw, ph) = engine.preview_dimensions(1920, 1080);
+            let (pw, ph) = engine.preview_dimensions(960, 540);
             let frame_img = engine.preview_frame(pw, ph);
             state.preview.paint_with_source(
                 ui,
@@ -340,33 +358,208 @@ pub fn draw_edit_page(
                                 }
                             });
                             ui.separator();
-                            let mut g = clip.grade;
-                            let mut changed = false;
-                            changed |= ui.add(egui::Slider::new(&mut g.contrast, 0.0_f32..=2.0_f32).text("Contrast")).changed();
-                            changed |= ui.add(egui::Slider::new(&mut g.saturation, 0.0_f32..=2.0_f32).text("Sat")).changed();
-                            changed |= ui.add(egui::Slider::new(&mut g.gain, 0.0_f32..=2.0_f32).text("Gain")).changed();
-                            if changed {
-                                engine.update_selected_grade(g);
-                            }
-                            ui.separator();
-                            let mut tr = clip.transform;
-                            let mut tr_changed = false;
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_x, -1920.0_f32..=1920.0_f32).text("Pos X")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_y, -1080.0_f32..=1080.0_f32).text("Pos Y")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_x, 0.1_f32..=4.0_f32).text("Scale X")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_y, 0.1_f32..=4.0_f32).text("Scale Y")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.rotation_deg, -180.0_f32..=180.0_f32).text("Rotate")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.opacity, 0.0_f32..=1.0_f32).text("Opacity")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.speed, 0.1_f32..=4.0_f32).text("Speed")).changed();
-                            tr_changed |= ui.add(egui::Slider::new(&mut tr.volume_db, -48.0_f32..=12.0_f32).text("Vol dB")).changed();
-                            if tr_changed {
-                                engine.update_selected_transform(tr);
+                            match state.inspector_tab {
+                                0 => {
+                                    // Video tab: transform + opacity + speed + crop
+                                    let saved_vol = clip.transform.volume_db;
+                                    let mut tr = clip.transform;
+                                    let mut tr_changed = false;
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_x, -1920.0_f32..=1920.0_f32).text("Pos X")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.pos_y, -1080.0_f32..=1080.0_f32).text("Pos Y")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_x, 0.1_f32..=4.0_f32).text("Scale X")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.scale_y, 0.1_f32..=4.0_f32).text("Scale Y")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.rotation_deg, -180.0_f32..=180.0_f32).text("Rotate")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.opacity, 0.0_f32..=1.0_f32).text("Opacity")).changed();
+                                    tr_changed |= ui.add(egui::Slider::new(&mut tr.speed, 0.1_f32..=4.0_f32).text("Speed")).changed();
+                                    if tr_changed {
+                                        engine.update_selected_transform(tr);
+                                    }
+                                    if ui.small_button("Reset Transform").clicked() {
+                                        let reset = nle_core::ClipTransform {
+                                            volume_db: saved_vol,
+                                            ..Default::default()
+                                        };
+                                        engine.update_selected_transform(reset);
+                                    }
+                                }
+                                1 => {
+                                    // Audio tab: clip volume dB, track mute, link status
+                                    let mut tr = clip.transform;
+                                    if ui.add(egui::Slider::new(&mut tr.volume_db, -48.0_f32..=12.0_f32).text("Vol dB")).changed() {
+                                        engine.update_selected_transform(tr);
+                                    }
+                                    if let Some(track) = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip.id)) {
+                                        if ui
+                                            .selectable_label(track.muted, if track.muted { "Track Muted [M]" } else { "Mute Track [M]" })
+                                            .clicked()
+                                        {
+                                            engine.toggle_track_mute(track.id);
+                                        }
+                                    }
+                                    let link_on = engine.is_linked_selection();
+                                    if ui.selectable_label(link_on, if link_on { "Linked Selection [ON]" } else { "Linked Selection [OFF]" }).clicked() {
+                                        engine.set_linked_selection(!link_on);
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(if clip.linked_clip_id.is_some() {
+                                            "Partner clip linked"
+                                        } else {
+                                            "Unlinked clip"
+                                        })
+                                        .size(10.0_f32)
+                                        .color(theme::TEXT_MUTED),
+                                    );
+                                }
+                                2 => {
+                                    // FX tab: quick look presets + full primary grade controls
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.small_button("B&W").clicked() {
+                                            let mut g = clip.grade.clone();
+                                            g.saturation = 0.0;
+                                            engine.update_selected_grade(g);
+                                        }
+                                        if ui.small_button("Punchy").clicked() {
+                                            let mut g = clip.grade.clone();
+                                            g.contrast = 1.28;
+                                            g.saturation = 1.18;
+                                            engine.update_selected_grade(g);
+                                        }
+                                        if ui.small_button("Warm").clicked() {
+                                            let mut g = clip.grade.clone();
+                                            g.gamma = 0.12;
+                                            g.gain = 1.08;
+                                            engine.update_selected_grade(g);
+                                        }
+                                        if ui.small_button("Reset").clicked() {
+                                            engine.update_selected_grade(nle_core::ColorGrade::default());
+                                        }
+                                    });
+                                    ui.separator();
+                                    let mut g = clip.grade;
+                                    let mut changed = false;
+                                    changed |= ui.add(egui::Slider::new(&mut g.contrast, 0.0_f32..=2.0_f32).text("Contrast")).changed();
+                                    changed |= ui.add(egui::Slider::new(&mut g.saturation, 0.0_f32..=2.0_f32).text("Sat")).changed();
+                                    changed |= ui.add(egui::Slider::new(&mut g.gain, 0.0_f32..=2.0_f32).text("Gain")).changed();
+                                    changed |= ui.add(egui::Slider::new(&mut g.lift, -1.0_f32..=1.0_f32).text("Lift")).changed();
+                                    changed |= ui.add(egui::Slider::new(&mut g.gamma, -1.0_f32..=1.0_f32).text("Gamma")).changed();
+                                    changed |= ui.add(egui::Slider::new(&mut g.offset, -1.0_f32..=1.0_f32).text("Offset")).changed();
+                                    if changed {
+                                        engine.update_selected_grade(g);
+                                    }
+                                }
+                                3 => {
+                                    // Transitions tab: add transitions with preset lengths
+                                    if let Some(track) = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip.id)) {
+                                        for (label, kind, dur) in [
+                                            ("Cross Dissolve (12f)", "Cross Dissolve", 12),
+                                            ("Cross Dissolve (24f)", "Cross Dissolve", 24),
+                                            ("Dip to Color (12f)", "Dip to Color", 12),
+                                            ("Dip to Color (24f)", "Dip to Color", 24),
+                                        ] {
+                                            if ui.small_button(label).clicked() {
+                                                engine.add_transition(track.id, clip.start_frame, kind, dur);
+                                            }
+                                        }
+                                    }
+                                    ui.separator();
+                                    ui.label(egui::RichText::new(format!("{} transition(s) on timeline", tl.transitions.len())).size(10.0_f32).color(theme::TEXT_MUTED));
+                                    for tr in tl.transitions.iter().take(6) {
+                                        ui.label(egui::RichText::new(format!("{} @ {}f ({}f)", tr.kind, tr.frame, tr.duration_frames)).monospace().size(9.0_f32).color(theme::TEXT_SECONDARY));
+                                    }
+                                }
+                                4 => {
+                                    // Image tab: Crop margins + quick aspect presets
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.small_button("Reset Crop").clicked() {
+                                            let mut tr = clip.transform.clone();
+                                            tr.crop_left = 0.0;
+                                            tr.crop_right = 0.0;
+                                            tr.crop_top = 0.0;
+                                            tr.crop_bottom = 0.0;
+                                            engine.update_selected_transform(tr);
+                                        }
+                                        if ui.small_button("2.39:1").clicked() {
+                                            let mut tr = clip.transform.clone();
+                                            tr.crop_left = 0.0;
+                                            tr.crop_right = 0.0;
+                                            tr.crop_top = 0.12;
+                                            tr.crop_bottom = 0.12;
+                                            engine.update_selected_transform(tr);
+                                        }
+                                    });
+                                    let mut tr = clip.transform;
+                                    let mut crop_changed = false;
+                                    crop_changed |= ui.add(egui::Slider::new(&mut tr.crop_left, 0.0_f32..=0.45_f32).text("Crop L")).changed();
+                                    crop_changed |= ui.add(egui::Slider::new(&mut tr.crop_right, 0.0_f32..=0.45_f32).text("Crop R")).changed();
+                                    crop_changed |= ui.add(egui::Slider::new(&mut tr.crop_top, 0.0_f32..=0.45_f32).text("Crop T")).changed();
+                                    crop_changed |= ui.add(egui::Slider::new(&mut tr.crop_bottom, 0.0_f32..=0.45_f32).text("Crop B")).changed();
+                                    if crop_changed {
+                                        engine.update_selected_transform(tr);
+                                    }
+                                }
+                                _ => {
+                                    // File tab: complete real backing media metadata
+                                    if let Some(asset) = clip.asset_id.and_then(|aid| snap.project.media_pool.iter().find(|a| a.id == aid)) {
+                                        ui.label(egui::RichText::new(format!("File: {}", asset.name)).size(10.0_f32));
+                                        ui.label(egui::RichText::new(format!("Res: {}", asset.resolution)).monospace().size(9.5_f32).color(theme::TEXT_MUTED));
+                                        ui.label(egui::RichText::new(format!("Codec: {}", asset.codec)).size(9.5_f32).color(theme::TEXT_MUTED));
+                                        ui.label(egui::RichText::new(format!("Source FPS: {}", asset.fps)).monospace().size(9.5_f32).color(theme::TEXT_MUTED));
+                                        ui.label(egui::RichText::new(format!("Duration: {}f", asset.duration_frames)).monospace().size(9.5_f32).color(theme::TEXT_MUTED));
+                                        ui.label(egui::RichText::new(format!("Audio: {}", if asset.has_audio { format!("{} Hz / {} ch", asset.sample_rate_hz, asset.channels) } else { "None".to_owned() })).size(9.5_f32).color(theme::TEXT_MUTED));
+                                        if let Some(color) = &asset.color {
+                                            ui.label(egui::RichText::new(format!("Color: {:?}", color.primaries)).size(9.5_f32).color(theme::TEXT_MUTED));
+                                        }
+                                        if let Some(p) = &asset.path {
+                                            ui.label(egui::RichText::new(p.display().to_string()).monospace().size(8.5_f32).color(theme::TEXT_MUTED));
+                                        }
+                                    } else {
+                                        ui.label(egui::RichText::new("No backing media asset").size(10.0_f32).color(theme::TEXT_MUTED));
+                                    }
+                                }
                             }
                         } else {
                             ui.add_space(40.0_f32);
                             ui.vertical_centered(|ui| {
                                 ui.label(egui::RichText::new("Nothing to inspect").size(12.5_f32).color(theme::TEXT_MUTED));
                             });
+                        }
+                        if state.show_metadata {
+                            ui.separator();
+                            ui.label(egui::RichText::new("Metadata").strong().size(10.5_f32).color(theme::TEXT_SECONDARY));
+                            if let Some(asset) = snap
+                                .selected_clip_id
+                                .and_then(|cid| tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == cid))
+                                .and_then(|c| c.asset_id)
+                                .and_then(|aid| snap.project.media_pool.iter().find(|a| a.id == aid))
+                            {
+                                ui.label(egui::RichText::new(format!("{} · {} · {}", asset.name, asset.resolution, asset.codec)).size(9.5_f32).color(theme::TEXT_MUTED));
+                                ui.label(egui::RichText::new(format!("FPS: {} · Audio: {}", asset.fps, if asset.has_audio { format!("{} Hz / {} ch", asset.sample_rate_hz, asset.channels) } else { "None".to_owned() })).monospace().size(9.0_f32).color(theme::TEXT_MUTED));
+                            } else {
+                                ui.label(egui::RichText::new("Select a clip with media to view metadata").size(9.5_f32).color(theme::TEXT_MUTED));
+                            }
+                        }
+                        if state.show_mixer {
+                            ui.separator();
+                            ui.label(egui::RichText::new("Mixer").strong().size(10.5_f32).color(theme::TEXT_SECONDARY));
+                            for tr in tl.tracks.iter().filter(|t| t.kind == TrackKind::Audio) {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&tr.name).size(9.5_f32));
+                                    if ui
+                                        .small_button(if tr.muted { "M*" } else { "M" })
+                                        .on_hover_text("Mute / unmute audio track")
+                                        .clicked()
+                                    {
+                                        engine.toggle_track_mute(tr.id);
+                                    }
+                                    if ui
+                                        .small_button(if tr.locked { "L*" } else { "L" })
+                                        .on_hover_text("Lock / unlock audio track")
+                                        .clicked()
+                                    {
+                                        engine.toggle_track_lock(tr.id);
+                                    }
+                                });
+                            }
                         }
                     });
             });
@@ -433,6 +626,34 @@ pub fn draw_edit_page(
                     let count = tl.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count() + 1;
                     let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
                 }
+                ui.separator();
+                let tl_names = engine.timeline_names();
+                let active_tl_idx = engine.active_timeline_index();
+                let active_tl_name = tl_names
+                    .get(active_tl_idx)
+                    .map_or("Timeline 1", String::as_str)
+                    .to_owned();
+                let mut switch_to: Option<usize> = None;
+                egui::ComboBox::from_id_salt("edit_tl_switcher")
+                    .width(96.0_f32)
+                    .selected_text(&active_tl_name)
+                    .show_ui(ui, |ui| {
+                        for (idx, tname) in tl_names.iter().enumerate() {
+                            if ui.selectable_label(idx == active_tl_idx, tname).clicked() {
+                                switch_to = Some(idx);
+                            }
+                        }
+                    });
+                if let Some(idx) = switch_to {
+                    engine.switch_timeline(idx);
+                }
+                if ui
+                    .small_button("+ TL")
+                    .on_hover_text("Create a new timeline (Ctrl+N)")
+                    .clicked()
+                {
+                    engine.create_timeline(None);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(tc.format_frames(tl.playhead_frame)).monospace().size(11.0_f32).color(theme::TEXT_PRIMARY));
                     ui.add(egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32).show_value(false).text("Zoom"));
@@ -440,7 +661,68 @@ pub fn draw_edit_page(
             });
         });
 
-    ui.add_space(3.0_f32);
+    ui.add_space(2.0_f32);
+
+    // ── SINGLE-ROW TIMELINE TAB BAR ([ Timeline 1 ] [ Timeline 2 ] [ + ]) ────
+    let tl_names = engine.timeline_names();
+    let active_tl_idx = engine.active_timeline_index();
+    let mut tab_switch: Option<usize> = None;
+    let mut tab_close = false;
+    let mut tab_new = false;
+    egui::Frame::NONE
+        .fill(theme::BG_PANEL)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.set_min_size(Vec2::new(avail.x - 16.0_f32, 20.0_f32));
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Timelines:")
+                        .size(10.0_f32)
+                        .color(theme::TEXT_MUTED),
+                );
+                for (idx, tname) in tl_names.iter().enumerate() {
+                    let active = idx == active_tl_idx;
+                    let resp = ui.selectable_label(
+                        active,
+                        egui::RichText::new(tname).size(10.5_f32).color(if active {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        }),
+                    );
+                    if active {
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(resp.rect.left(), resp.rect.bottom()),
+                                Pos2::new(resp.rect.right(), resp.rect.bottom()),
+                            ],
+                            Stroke::new(2.0_f32, theme::ACCENT_RED),
+                        );
+                    }
+                    if resp.clicked() {
+                        tab_switch = Some(idx);
+                    }
+                    if active && tl_names.len() > 1 && ui.small_button("×").on_hover_text("Close active timeline").clicked() {
+                        tab_close = true;
+                    }
+                }
+                if ui.small_button("+ New Timeline").on_hover_text("Create a new timeline (Ctrl+N)").clicked() {
+                    tab_new = true;
+                }
+            });
+        });
+    if let Some(idx) = tab_switch {
+        engine.switch_timeline(idx);
+    }
+    if tab_close {
+        engine.close_active_timeline();
+    }
+    if tab_new {
+        engine.create_timeline(None);
+    }
+
+    ui.add_space(2.0_f32);
 
     // ── BOTTOM ROW: Parameters Sidebar + Clean Multi-Track Timeline ──────────
     let param_w = if state.show_parameters {
@@ -459,11 +741,60 @@ pub fn draw_edit_page(
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(param_w - 12.0_f32, lower_h - 12.0_f32));
-                        ui.label(egui::RichText::new("Parameters").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Parameters").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("4x").on_hover_text("Timeline zoom 4x").clicked() {
+                                    state.timeline_zoom = 4.0_f32;
+                                }
+                                if ui.small_button("2x").on_hover_text("Timeline zoom 2x").clicked() {
+                                    state.timeline_zoom = 2.0_f32;
+                                }
+                                if ui.small_button("Fit").on_hover_text("Zoom to fit timeline").clicked() {
+                                    state.timeline_zoom = 1.0_f32;
+                                }
+                            });
+                        });
                         ui.separator();
-                        ui.label(egui::RichText::new(format!("FPS: {}", tl.fps)).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
-                        ui.label(egui::RichText::new(format!("Tracks: {}", tl.tracks.len())).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
-                        ui.label(egui::RichText::new(format!("Markers: {}", tl.markers.len())).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                        egui::ScrollArea::vertical()
+                            .id_salt("edit_params_scroll")
+                            .max_height((lower_h - 46.0_f32).max(40.0_f32))
+                            .show(ui, |ui| {
+                                if let Some(clip) = snap
+                                    .selected_clip_id
+                                    .and_then(|id| tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == id))
+                                    .cloned()
+                                {
+                                    ui.label(egui::RichText::new(&clip.name).strong().size(9.5_f32).color(Color32::WHITE));
+                                    let mut tr = clip.transform;
+                                    let mut ch = false;
+                                    ui.collapsing("Transform", |ui| {
+                                        ch |= param_row(ui, Color32::from_rgb(80, 165, 240), "Zoom X", &mut tr.scale_x, 0.1..=4.0, 0.02, 1.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(80, 165, 240), "Zoom Y", &mut tr.scale_y, 0.1..=4.0, 0.02, 1.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(220, 200, 75), "Pos X", &mut tr.pos_x, -1920.0..=1920.0, 2.0, 0.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(175, 110, 225), "Pos Y", &mut tr.pos_y, -1080.0..=1080.0, 2.0, 0.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(235, 120, 120), "Rotate", &mut tr.rotation_deg, -180.0..=180.0, 0.5, 0.0, engine);
+                                    });
+                                    ui.collapsing("Cropping", |ui| {
+                                        ch |= param_row(ui, Color32::from_rgb(140, 110, 220), "Crop L", &mut tr.crop_left, 0.0..=0.45, 0.01, 0.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(235, 145, 70), "Crop R", &mut tr.crop_right, 0.0..=0.45, 0.01, 0.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(225, 165, 55), "Crop T", &mut tr.crop_top, 0.0..=0.45, 0.01, 0.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(220, 205, 75), "Crop B", &mut tr.crop_bottom, 0.0..=0.45, 0.01, 0.0, engine);
+                                    });
+                                    ui.collapsing("Composite", |ui| {
+                                        ch |= param_row(ui, Color32::from_rgb(210, 210, 220), "Opacity", &mut tr.opacity, 0.0..=1.0, 0.01, 1.0, engine);
+                                        ch |= param_row(ui, Color32::from_rgb(120, 205, 150), "Speed", &mut tr.speed, 0.1..=4.0, 0.05, 1.0, engine);
+                                    });
+                                    if ch {
+                                        engine.update_selected_transform(tr);
+                                    }
+                                } else {
+                                    ui.label(egui::RichText::new(format!("FPS: {}", tl.fps)).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new(format!("Tracks: {}", tl.tracks.len())).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new(format!("Markers: {}", tl.markers.len())).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                                    ui.label(egui::RichText::new("Select a clip to edit keyframes").size(9.5_f32).color(theme::TEXT_MUTED));
+                                }
+                            });
                     });
             });
             draw_v_splitter(ui, lower_h, |dx| {
@@ -517,18 +848,26 @@ pub fn draw_edit_page(
                 tf += major_step;
             }
 
-            let row_h = ((lower_h - 32.0_f32) / tl.tracks.len().max(1) as f32).max(38.0_f32);
+            let row_h = ((lower_h - 32.0_f32) / tl.tracks.len().max(1) as f32).clamp(24.0_f32, 34.0_f32);
             let mut clicked_clip: Option<u64> = None;
             let mut toggle_mute: Option<u64> = None;
             let mut toggle_lock: Option<u64> = None;
-            let mut move_op: Option<(u64, i64)> = None;
-            let mut new_thumbs_this_frame = 0_usize;
+            let mut move_op: Option<(u64, i64, Option<u64>)> = None;
+            let mut auto_new_video_track_move: Option<(u64, i64)> = None;
 
+            let mut v_idx = 0_usize;
+            let mut a_idx = 0_usize;
             for (ti, track) in tl.tracks.iter().enumerate() {
                 let ry = rect.top() + 30.0_f32 + (ti as f32) * row_h;
                 let stripe = if track.kind == TrackKind::Video { theme::ACCENT_RED } else { theme::ACCENT_GREEN };
                 p.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), ry), Vec2::new(3.0_f32, row_h - 2.0_f32)), CornerRadius::ZERO, stripe);
-                let badge = if track.kind == TrackKind::Video { format!("V{}", ti + 1) } else { format!("A{}", ti + 1) };
+                let badge = if track.kind == TrackKind::Video {
+                    v_idx += 1;
+                    format!("V{v_idx}")
+                } else {
+                    a_idx += 1;
+                    format!("A{a_idx}")
+                };
                 p.text(Pos2::new(rect.left() + 8.0_f32, ry + 11.0_f32), Align2::LEFT_CENTER, badge, FontId::monospace(9.5_f32), Color32::WHITE);
                 p.text(Pos2::new(rect.left() + 28.0_f32, ry + 11.0_f32), Align2::LEFT_CENTER, &track.name, FontId::proportional(10.0_f32), theme::TEXT_SECONDARY);
                 p.text(
@@ -578,8 +917,8 @@ pub fn draw_edit_page(
                         };
                         let thumb_h = (crect.height() - 14.0_f32).max(14.0_f32);
                         let thumb_w = (thumb_h * aspect).max(18.0_f32);
-                        let req_h = 54_u32;
-                        let req_w = ((req_h as f32 * aspect).round() as u32).clamp(24, 160);
+                        let req_h = 108_u32;
+                        let req_w = ((req_h as f32 * aspect).round() as u32).clamp(48, 320);
                         let tiles = ((crect.width() / thumb_w).ceil() as usize).clamp(1, 12);
                         for tile in 0..tiles {
                             let tx = crect.left() + (tile as f32) * thumb_w;
@@ -600,26 +939,23 @@ pub fn draw_edit_page(
                             let cache_key = (asset_id, src_frame);
                             if !state.thumb_cache.contains_key(&cache_key)
                                 && state.thumb_cache.len() < 64
-                                && new_thumbs_this_frame < 2
+                                && let Some(img) = engine.request_thumbnail(asset_id, src_frame, req_w, req_h)
                             {
-                                if let Some(img) = engine.clip_thumbnail(asset_id, src_frame, req_w, req_h) {
-                                    let expected = (img.width as usize)
-                                        .saturating_mul(img.height as usize)
-                                        .saturating_mul(4);
-                                    if img.data.len() >= expected {
-                                        let ci = ColorImage::from_rgba_unmultiplied(
-                                            [img.width as usize, img.height as usize],
-                                            &img.data[..expected],
-                                        );
-                                        let tex = ui.ctx().load_texture(
-                                            format!("clip_thumb_{asset_id}_{src_frame}"),
-                                            ci,
-                                            TextureOptions::LINEAR,
-                                        );
-                                        state.thumb_cache.insert(cache_key, tex);
-                                    }
+                                let expected = (img.width as usize)
+                                    .saturating_mul(img.height as usize)
+                                    .saturating_mul(4);
+                                if img.data.len() >= expected {
+                                    let ci = ColorImage::from_rgba_unmultiplied(
+                                        [img.width as usize, img.height as usize],
+                                        &img.data[..expected],
+                                    );
+                                    let tex = ui.ctx().load_texture(
+                                        format!("clip_thumb_{asset_id}_{src_frame}"),
+                                        ci,
+                                        TextureOptions::LINEAR,
+                                    );
+                                    state.thumb_cache.insert(cache_key, tex);
                                 }
-                                new_thumbs_this_frame += 1;
                             }
                             if let Some(tex) = state.thumb_cache.get(&cache_key) {
                                 let u_max = (tw / thumb_w).clamp(0.0_f32, 1.0_f32);
@@ -634,24 +970,34 @@ pub fn draw_edit_page(
                                 );
                             }
                         }
-                    } else if track.kind == TrackKind::Audio && !snap.waveform_samples.is_empty() {
-                        // Draw real decoded PCM waveform bars inside the green audio clip capsule.
-                        let top = crect.top() + 14.0_f32;
-                        let bot = crect.bottom() - 2.0_f32;
-                        let mid = (top + bot) * 0.5_f32;
-                        let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
-                        let bars = ((crect.width() / 2.5_f32) as usize)
-                            .clamp(1, snap.waveform_samples.len());
-                        let step = crect.width() / bars as f32;
-                        for i in 0..bars {
-                            let sample_idx = i * snap.waveform_samples.len() / bars.max(1);
-                            let peak = snap.waveform_samples[sample_idx].clamp(0.0_f32, 1.0_f32);
-                            let h = (peak * half_max).max(0.5_f32);
-                            let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
-                            p.line_segment(
-                                [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
-                                Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
-                            );
+                    } else if track.kind == TrackKind::Audio {
+                        let bars_target = ((crect.width() / 2.0_f32) as usize).clamp(8, 256);
+                        let per_clip = clip
+                            .asset_id
+                            .map(|aid| engine.clip_waveform(aid, clip.source_in_frame, clip.duration_frames, bars_target))
+                            .unwrap_or_default();
+                        let wf = if !per_clip.is_empty() {
+                            per_clip.as_slice()
+                        } else {
+                            snap.waveform_samples.as_slice()
+                        };
+                        if !wf.is_empty() {
+                            let top = crect.top() + 14.0_f32;
+                            let bot = crect.bottom() - 2.0_f32;
+                            let mid = (top + bot) * 0.5_f32;
+                            let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
+                            let bars = ((crect.width() / 2.0_f32) as usize).clamp(1, wf.len());
+                            let step = crect.width() / bars as f32;
+                            for i in 0..bars {
+                                let sample_idx = i * wf.len() / bars.max(1);
+                                let peak = wf[sample_idx].clamp(0.0_f32, 1.0_f32);
+                                let h = (peak * half_max).max(0.75_f32);
+                                let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
+                                p.line_segment(
+                                    [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
+                                    Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
+                                );
+                            }
                         }
                     }
 
@@ -682,8 +1028,24 @@ pub fn draw_edit_page(
                         let df = (cresp.drag_delta().x / lane_w) * total_frames;
                         let raw_start = (clip.start_frame + df.round() as i64).max(0);
                         let snapped = engine.snap_frame(raw_start, 4);
-                        if snapped != clip.start_frame {
-                            move_op = Some((clip.id, snapped));
+                        if let Some(pos) = cresp.interact_pointer_pos() {
+                            let rel_y = pos.y - (rect.top() + 30.0_f32);
+                            if track.kind == TrackKind::Video && rel_y < -8.0_f32 {
+                                // Dragged above the top track -> auto-create a new Video track above!
+                                auto_new_video_track_move = Some((clip.id, snapped));
+                            } else {
+                                let hovered_idx = (rel_y / row_h).floor().max(0.0_f32) as usize;
+                                let target_tid = tl
+                                    .tracks
+                                    .get(hovered_idx)
+                                    .filter(|t| t.kind == track.kind && !t.locked)
+                                    .map(|t| t.id);
+                                if snapped != clip.start_frame || target_tid.is_some_and(|id| id != track.id) {
+                                    move_op = Some((clip.id, snapped, target_tid));
+                                }
+                            }
+                        } else if snapped != clip.start_frame {
+                            move_op = Some((clip.id, snapped, None));
                         }
                     }
                 }
@@ -717,11 +1079,55 @@ pub fn draw_edit_page(
             if let Some(tid) = toggle_lock {
                 engine.toggle_track_lock(tid);
             }
-            if let Some((cid, new_start)) = move_op {
-                engine.move_clip(cid, new_start, None);
+            if let Some((cid, new_start)) = auto_new_video_track_move {
+                let v_count = tl.tracks.iter().filter(|t| t.kind == TrackKind::Video).count() + 1;
+                let new_tid = engine.add_track(&format!("Video {v_count}"), TrackKind::Video);
+                engine.move_clip(cid, new_start, Some(new_tid));
+            } else if let Some((cid, new_start, target_tid)) = move_op {
+                engine.move_clip(cid, new_start, target_tid);
             }
         });
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn param_row(
+    ui: &mut egui::Ui,
+    dot_color: Color32,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    speed: f32,
+    default_val: f32,
+    engine: &mut EditorEngine,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0_f32), Sense::hover());
+        ui.painter().circle_filled(dot_r.center(), 3.0_f32, dot_color);
+        ui.label(egui::RichText::new(label).size(9.5_f32).color(theme::TEXT_SECONDARY));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .small_button("R")
+                .on_hover_text(format!("Reset {label} to {default_val}"))
+                .clicked()
+            {
+                *value = default_val;
+                changed = true;
+            }
+            if ui
+                .small_button("◆")
+                .on_hover_text(format!("Add marker/keyframe for {label} at playhead"))
+                .clicked()
+            {
+                engine.apply_action(Action::AddMarker);
+            }
+            changed |= ui
+                .add(egui::DragValue::new(value).speed(speed).range(range).fixed_decimals(2))
+                .changed();
+        });
+    });
+    changed
 }
 
 fn draw_v_splitter(ui: &mut egui::Ui, height: f32, mut on_drag: impl FnMut(f32)) {

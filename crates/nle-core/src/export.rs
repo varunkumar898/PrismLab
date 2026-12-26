@@ -491,9 +491,107 @@ fn overlay(dst: &mut RgbaImage, src: &RgbaImage, opacity: f32) {
     }
 }
 
+fn is_identity_transform(tr: &crate::model::ClipTransform) -> bool {
+    tr.pos_x.abs() < 1e-4
+        && tr.pos_y.abs() < 1e-4
+        && (tr.scale_x - 1.0).abs() < 1e-4
+        && (tr.scale_y - 1.0).abs() < 1e-4
+        && tr.rotation_deg.abs() < 1e-4
+        && tr.crop_left.abs() < 1e-4
+        && tr.crop_right.abs() < 1e-4
+        && tr.crop_top.abs() < 1e-4
+        && tr.crop_bottom.abs() < 1e-4
+}
+
+fn overlay_transformed(
+    dst: &mut RgbaImage,
+    src: &RgbaImage,
+    tr: &crate::model::ClipTransform,
+    opacity: f32,
+) {
+    let alpha_mul = opacity.clamp(0.0, 1.0);
+    if alpha_mul <= 0.0 || src.width == 0 || src.height == 0 {
+        return;
+    }
+    if is_identity_transform(tr) {
+        overlay(dst, src, alpha_mul);
+        return;
+    }
+    let sx_scale = tr.scale_x.clamp(0.05, 16.0);
+    let sy_scale = tr.scale_y.clamp(0.05, 16.0);
+    let angle = tr.rotation_deg.to_radians();
+    let cos_a = angle.cos();
+    let sin_a = angle.sin();
+    let cx = dst.width as f32 * 0.5;
+    let cy = dst.height as f32 * 0.5;
+    let scx = src.width as f32 * 0.5;
+    let scy = src.height as f32 * 0.5;
+    let crop_l = tr.crop_left.clamp(0.0, 0.99);
+    let crop_r = tr.crop_right.clamp(0.0, 0.99);
+    let crop_t = tr.crop_top.clamp(0.0, 0.99);
+    let crop_b = tr.crop_bottom.clamp(0.0, 0.99);
+    // Scale pos_x/pos_y proportionally from a 1920x1080 reference canvas.
+    let tx = tr.pos_x * (dst.width as f32 / 1920.0);
+    let ty = tr.pos_y * (dst.height as f32 / 1080.0);
+
+    for y in 0..dst.height {
+        let dy = y as f32 - cy - ty;
+        for x in 0..dst.width {
+            let dx = x as f32 - cx - tx;
+            let rx = dx * cos_a + dy * sin_a;
+            let ry = -dx * sin_a + dy * cos_a;
+            let sx = rx / sx_scale + scx;
+            let sy = ry / sy_scale + scy;
+            if sx < 0.0 || sy < 0.0 || sx >= src.width as f32 || sy >= src.height as f32 {
+                continue;
+            }
+            let u = sx / src.width as f32;
+            let v = sy / src.height as f32;
+            if u < crop_l || u > (1.0 - crop_r) || v < crop_t || v > (1.0 - crop_b) {
+                continue;
+            }
+            let f = src.pixel(sx as u32, sy as u32);
+            let b = dst.pixel(x, y);
+            let alpha = (f32::from(f[3]) / 255.0) * alpha_mul;
+            let mut px = [0_u8; 4];
+            for c in 0..4 {
+                px[c] = (f32::from(f[c]) * alpha + f32::from(b[c]) * (1.0 - alpha))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+            dst.set_pixel(x, y, px);
+        }
+    }
+}
+
+fn transition_opacity_factor(
+    transitions: &[crate::model::Transition],
+    track_id: u64,
+    clip_start: i64,
+    frame: i64,
+) -> f32 {
+    for tr in transitions {
+        if tr.track_id != track_id || tr.duration_frames <= 0 {
+            continue;
+        }
+        let half = (tr.duration_frames / 2).max(1);
+        let start = tr.frame.saturating_sub(half);
+        let end = tr.frame.saturating_add(half);
+        if frame >= start && frame <= end && (clip_start - tr.frame).abs() <= half {
+            let t = ((frame - start) as f32 / (end - start).max(1) as f32).clamp(0.0, 1.0);
+            if tr.kind.to_ascii_lowercase().contains("dip") {
+                return (t * 2.0 - 1.0).abs();
+            }
+            return t;
+        }
+    }
+    1.0
+}
+
 /// Renders one timeline frame at `width x height`:
-/// bottom-to-top video track compositing, per-clip grade, source-in offsets, mute handling,
-/// offline synthetic fallback, then the global LUT / working-space pipeline.
+/// bottom-to-top video track compositing, speed & transform (pos/scale/rotate/crop/opacity),
+/// cross-dissolve / dip transitions, per-clip grade, source-in offsets, mute handling,
+/// then the global LUT / working-space pipeline.
 #[must_use]
 pub fn render_timeline_frame(
     source: &mut dyn RenderSource,
@@ -514,13 +612,22 @@ pub fn render_timeline_frame(
                 continue;
             }
             any_clip = true;
-            let source_frame = clip.source_in_frame + (frame - clip.start_frame);
+            let rel = (frame - clip.start_frame).max(0) as f64;
+            let speed = f64::from(clip.transform.speed.clamp(0.05, 16.0));
+            let source_frame = clip.source_in_frame.saturating_add((rel * speed).round() as i64);
             let asset_id = clip.asset_id.unwrap_or(0);
             let frame_image = source
                 .frame_at(asset_id, source_frame, canvas.width, canvas.height)
                 .unwrap_or_else(|| generated_pattern(asset_id, source_frame, canvas.width, canvas.height));
             let graded = apply_grade_rgba(&frame_image, &clip.grade);
-            overlay(&mut canvas, &graded, 1.0);
+            let trans_alpha = transition_opacity_factor(
+                &project.timeline.transitions,
+                track.id,
+                clip.start_frame,
+                frame,
+            );
+            let final_opacity = clip.transform.opacity.clamp(0.0, 1.0) * trans_alpha;
+            overlay_transformed(&mut canvas, &graded, &clip.transform, final_opacity);
         }
     }
     if !any_clip {
@@ -1142,10 +1249,11 @@ fn execute_export_job(
                         ContainerFormat::Mp4 | ContainerFormat::Mov
                     ) && matches!(job.preset.codec, CodecFamily::H264 | CodecFamily::Hevc)
                     {
+                        let audio_arg = build_windows_export_audio(&job.project, &job.preset, job.start_frame);
                         Box::new(crate::native::win_media::WmfEncoder::new(
                             &tmp_output,
                             &job.preset,
-                            None,
+                            audio_arg,
                         )?)
                     } else {
                         return Err(ff_err);
@@ -1213,4 +1321,59 @@ fn execute_export_job(
     }
     update_progress(shared, id, total);
     Ok(job.output.clone())
+}
+
+#[cfg(windows)]
+fn build_windows_export_audio(
+    project: &Project,
+    preset: &ExportPreset,
+    start_frame: i64,
+) -> Option<(crate::audio::PcmBuffer, usize)> {
+    let mut media_audio: HashMap<u64, crate::audio::PcmBuffer> = HashMap::new();
+    for asset in &project.media_pool {
+        if !asset.has_audio {
+            continue;
+        }
+        let Some(path) = asset.path.as_deref() else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if ext == "wav" {
+            if let Ok(pcm) = crate::audio::load_wav_file(path) {
+                media_audio.insert(asset.id, pcm);
+            }
+        } else if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(path)
+            && let Ok(decoded) = dec.decode_all_audio()
+            && !decoded.samples.is_empty()
+        {
+            media_audio.insert(
+                asset.id,
+                crate::audio::PcmBuffer {
+                    sample_rate: decoded.sample_rate_hz.max(1),
+                    channels: decoded.channels.max(1),
+                    samples: decoded.samples,
+                },
+            );
+        }
+    }
+    if media_audio.is_empty() {
+        return None;
+    }
+    let sample_rate = preset.sample_rate.max(1);
+    let channels = preset.channels.max(1);
+    let mixed = crate::audio::mix_timeline_audio(project, &media_audio, sample_rate, channels);
+    if mixed.samples.is_empty() {
+        return None;
+    }
+    let fps = f64::from(project.timeline.fps.max(1));
+    let start_sample_frame =
+        ((start_frame.max(0) as f64 / fps) * f64::from(sample_rate)).round() as usize;
+    Some((mixed, start_sample_frame))
 }

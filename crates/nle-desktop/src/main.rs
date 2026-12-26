@@ -52,6 +52,7 @@ fn main() -> ExitCode {
             Ok(Box::new(StudioApp {
                 engine,
                 show_shortcuts: false,
+                show_settings: false,
                 show_media_pool: true,
                 show_inspector: true,
                 media_state: media_page::MediaPageState::new(),
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
 struct StudioApp {
     engine: EditorEngine,
     show_shortcuts: bool,
+    show_settings: bool,
     show_media_pool: bool,
     show_inspector: bool,
     media_state: media_page::MediaPageState,
@@ -159,6 +161,93 @@ impl StudioApp {
                         self.pm_state.open = !self.pm_state.open;
                         continue;
                     }
+                    let ctrl = modifiers.ctrl || modifiers.command;
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::N {
+                        self.engine.create_timeline(None);
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::Slash {
+                        let on = self.engine.is_looping();
+                        self.engine.set_loop(!on);
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::S {
+                        let snap = self.engine.snapshot();
+                        let target = self
+                            .engine
+                            .current_project_path()
+                            .map(std::path::Path::to_path_buf)
+                            .unwrap_or_else(|| {
+                                let stem = nle_core::paths::sanitize_filename_stem(&snap.project.name);
+                                nle_core::paths::projects_dir().join(format!("{stem}.plp.json"))
+                            });
+                        let _ = self.engine.save_project_atomic(&target);
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::C {
+                        let _ = self.engine.copy_selected_clip();
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::V {
+                        let _ = self.engine.paste_clip_at_playhead();
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && *key == egui::Key::X {
+                        let _ = self.engine.copy_selected_clip();
+                        self.engine.apply_action(Action::DeleteClip { ripple: modifiers.shift });
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::T {
+                        let ph = self.engine.snapshot().project.timeline.playhead_frame;
+                        self.engine.add_transition(1, ph, "Cross Dissolve", 12);
+                        continue;
+                    }
+                    if ctrl && modifiers.shift && !modifiers.alt && *key == egui::Key::L {
+                        let on = self.engine.is_linked_selection();
+                        self.engine.set_linked_selection(!on);
+                        continue;
+                    }
+                    if !ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::N {
+                        let on = self.engine.is_snapping();
+                        self.engine.set_snapping(!on);
+                        continue;
+                    }
+                    if !ctrl && modifiers.alt && !modifiers.shift && *key == egui::Key::M {
+                        let snap = self.engine.snapshot();
+                        let ph = snap.project.timeline.playhead_frame;
+                        if let Some(mid) = snap
+                            .project
+                            .timeline
+                            .markers
+                            .iter()
+                            .min_by_key(|m| (m.frame - ph).abs())
+                            .map(|m| m.id)
+                        {
+                            self.engine.delete_marker(mid);
+                        }
+                        continue;
+                    }
+                    if !ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::F9 {
+                        let snap = self.engine.snapshot();
+                        if let Some(a) = snap.project.media_pool.first() {
+                            self.engine.insert_media_asset(a.id, 1, snap.project.timeline.playhead_frame);
+                        }
+                        continue;
+                    }
+                    if !ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::F10 {
+                        let snap = self.engine.snapshot();
+                        if let Some(a) = snap.project.media_pool.first() {
+                            self.engine.overwrite_media_asset(a.id, 1, snap.project.timeline.playhead_frame);
+                        }
+                        continue;
+                    }
+                    if !ctrl && !modifiers.alt && modifiers.shift && *key == egui::Key::F12 {
+                        let snap = self.engine.snapshot();
+                        if let Some(a) = snap.project.media_pool.first() {
+                            self.engine.append_media_asset(a.id, 1, None);
+                        }
+                        continue;
+                    }
                     if let Some(name) = map_egui_key(*key) {
                         events.push(KeyEvent {
                             key: name.to_owned(),
@@ -186,6 +275,7 @@ impl StudioApp {
             show_media_pool: &mut self.show_media_pool,
             show_inspector: &mut self.show_inspector,
             show_project_manager: &mut self.pm_state.open,
+            show_settings: &mut self.show_settings,
             fusion_graph: &mut self.fusion_graph,
             color_graph: &mut self.color_graph,
         };
@@ -286,8 +376,78 @@ impl StudioApp {
                         }
                         ui.add_space(3.0_f32);
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button("Settings")
+                            .on_hover_text("Project Settings")
+                            .clicked()
+                        {
+                            self.show_settings = !self.show_settings;
+                        }
+                        if ui
+                            .small_button("Home")
+                            .on_hover_text("Project Manager (Shift+0)")
+                            .clicked()
+                        {
+                            self.pm_state.open = true;
+                        }
+                    });
                 });
             });
+    }
+
+    fn draw_settings_modal(&mut self, ctx: &egui::Context, snap: &EditorSnapshot) {
+        if !self.show_settings {
+            return;
+        }
+        let mut open = self.show_settings;
+        egui::Window::new("Project Settings")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(420.0_f32)
+            .show(ctx, |ui| {
+                egui::Grid::new("proj_settings_grid").num_columns(2).striped(true).show(ui, |ui| {
+                    ui.strong("Project Name");
+                    ui.label(&snap.project.name);
+                    ui.end_row();
+                    ui.strong("Status");
+                    ui.label(if snap.dirty { "Edited (unsaved changes)" } else { "Saved" });
+                    ui.end_row();
+                    ui.strong("Frame Rate");
+                    ui.label(format!("{} fps", snap.project.timeline.fps));
+                    ui.end_row();
+                    ui.strong("Tracks");
+                    ui.label(format!("{}", snap.project.timeline.tracks.len()));
+                    ui.end_row();
+                    ui.strong("Media Pool Clips");
+                    ui.label(format!("{}", snap.project.media_pool.len()));
+                    ui.end_row();
+                    ui.strong("Project File");
+                    ui.label(
+                        self.engine
+                            .current_project_path()
+                            .map_or_else(|| "Unsaved project".to_owned(), |p| p.display().to_string()),
+                    );
+                    ui.end_row();
+                    ui.strong("Active LUT");
+                    ui.label(
+                        self.engine
+                            .lut_name()
+                            .unwrap_or("None"),
+                    );
+                    ui.end_row();
+                    ui.strong("Working Space");
+                    ui.label(format!("{:?}", self.engine.color_pipeline().working_space));
+                    ui.end_row();
+                    ui.strong("Loop Playback");
+                    let mut looping = self.engine.is_looping();
+                    if ui.checkbox(&mut looping, "Loop timeline").changed() {
+                        self.engine.set_loop(looping);
+                    }
+                    ui.end_row();
+                });
+            });
+        self.show_settings = open;
     }
 
     fn draw_shortcut_modal(&mut self, ctx: &egui::Context) {
@@ -321,11 +481,12 @@ impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_shortcuts(ctx);
         self.handle_dropped_files(ctx);
-        if self.engine.poll_import() {
+        if self.engine.poll_import() || self.engine.is_importing() {
             self.media_state.status_msg = self.engine.snapshot().last_status;
         }
-        if self.engine.is_importing() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+        let thumbs_ready = self.engine.poll_thumbnails();
+        if self.engine.is_importing() || self.engine.has_pending_thumbnails() || thumbs_ready > 0 {
+            ctx.request_repaint_after(Duration::from_millis(32));
         }
 
         let now = Instant::now();
@@ -408,6 +569,7 @@ impl eframe::App for StudioApp {
             });
 
         self.draw_shortcut_modal(ctx);
+        self.draw_settings_modal(ctx, &snap);
 
         if let Some(project_manager::PmAction::OpenProject(entry)) =
             project_manager::draw_project_manager(ctx, &mut self.pm_state)

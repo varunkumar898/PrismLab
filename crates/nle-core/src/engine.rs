@@ -13,10 +13,11 @@ use crate::plugins::{PluginRegistry, PluginRequest, PluginResponse};
 use crate::shortcuts::Action;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
+use std::sync::{Arc, RwLock};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
 /// Lightweight revision-based view of editor state avoiding full-project clones per UI frame.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ pub struct EditorSnapshot {
     pub waveform_samples: Vec<f32>,
     #[serde(default)]
     pub meter_levels: (f32, f32),
+    #[serde(default)]
+    pub dirty: bool,
 }
 
 type MediaPoolKey = Vec<(u64, Option<PathBuf>)>;
@@ -57,20 +60,39 @@ struct PreviewCache {
     image: RgbaImage,
 }
 
-/// Result returned by a background media import job (Task 1.3).
-#[derive(Debug, Default)]
-struct ImportJobResult {
-    assets: Vec<MediaAsset>,
-    errors: Vec<(PathBuf, String)>,
+/// Streaming progress message emitted by the background media import worker (Task 0.2).
+#[derive(Debug)]
+struct ImportProgress {
+    done: usize,
+    total: usize,
+    asset: Option<MediaAsset>,
+    error: Option<(PathBuf, String)>,
+}
+
+type ThumbKey = (u64, i64, u32, u32);
+
+#[derive(Debug)]
+struct ThumbRequest {
+    pool_key: MediaPoolKey,
+    project: Arc<Project>,
+    key: ThumbKey,
+}
+
+#[derive(Debug)]
+struct ThumbResult {
+    pool_key: MediaPoolKey,
+    key: ThumbKey,
+    image: Option<RgbaImage>,
 }
 
 /// Core pure-Rust NLE state machine with a bounded `rayon` work-stealing pool.
 #[derive(Debug)]
 pub struct EditorEngine {
     project: Project,
-    cached_project: Arc<Project>,
+    cached_project: RwLock<(u64, Arc<Project>)>,
     revision: u64,
     dirty: bool,
+    current_project_path: Option<PathBuf>,
     active_page: Page,
     active_tool: Tool,
     viewer_focus: ViewerFocus,
@@ -100,8 +122,15 @@ pub struct EditorEngine {
     snapping: bool,
     clipboard_clip: Option<Clip>,
     meter_levels: (f32, f32),
-    import_rx: Option<Receiver<ImportJobResult>>,
+    import_rx: Option<Receiver<ImportProgress>>,
     import_append_to_timeline: bool,
+    import_names: Vec<String>,
+    import_errors: Vec<(PathBuf, String)>,
+    thumb_req_tx: Option<SyncSender<ThumbRequest>>,
+    thumb_res_rx: Option<Receiver<ThumbResult>>,
+    thumb_pool_key: MediaPoolKey,
+    thumb_inflight: HashSet<ThumbKey>,
+    thumb_cache: HashMap<ThumbKey, Option<RgbaImage>>,
     plugins: PluginRegistry,
     assets: AssetLibrary,
     render_queue: RenderQueue,
@@ -120,12 +149,13 @@ impl EditorEngine {
             .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
 
         let project = demo_project();
-        let cached_project = Arc::new(project.clone());
+        let cached_project = RwLock::new((1, Arc::new(project.clone())));
         let mut engine = Self {
             project,
             cached_project,
             revision: 1,
             dirty: false,
+            current_project_path: None,
             active_page: Page::Edit,
             active_tool: Tool::Select,
             viewer_focus: ViewerFocus::Timeline,
@@ -156,6 +186,13 @@ impl EditorEngine {
             meter_levels: (0.0, 0.0),
             import_rx: None,
             import_append_to_timeline: false,
+            import_names: Vec::new(),
+            import_errors: Vec::new(),
+            thumb_req_tx: None,
+            thumb_res_rx: None,
+            thumb_pool_key: Vec::new(),
+            thumb_inflight: HashSet::new(),
+            thumb_cache: HashMap::new(),
             plugins: PluginRegistry::new(Vec::new()),
             assets: AssetLibrary::new("PrismLab Library"),
             render_queue: RenderQueue::new(2),
@@ -201,7 +238,31 @@ impl EditorEngine {
                     },
                     Track {
                         id: 2,
+                        name: "Video 2".to_owned(),
+                        kind: TrackKind::Video,
+                        muted: false,
+                        locked: false,
+                        clips: Vec::new(),
+                    },
+                    Track {
+                        id: 3,
+                        name: "Video 3".to_owned(),
+                        kind: TrackKind::Video,
+                        muted: false,
+                        locked: false,
+                        clips: Vec::new(),
+                    },
+                    Track {
+                        id: 4,
                         name: "Audio 1".to_owned(),
+                        kind: TrackKind::Audio,
+                        muted: false,
+                        locked: false,
+                        clips: Vec::new(),
+                    },
+                    Track {
+                        id: 5,
+                        name: "Audio 2".to_owned(),
                         kind: TrackKind::Audio,
                         muted: false,
                         locked: false,
@@ -212,14 +273,17 @@ impl EditorEngine {
                 transitions: Vec::new(),
             },
             lut_path: None,
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
         };
-        let cached_project = Arc::new(project.clone());
+        let cached_project = RwLock::new((1, Arc::new(project.clone())));
         let next_id = next_available_id(&project);
         Ok(Self {
             project,
             cached_project,
             revision: 1,
             dirty: false,
+            current_project_path: None,
             active_page: Page::Edit,
             active_tool: Tool::Select,
             viewer_focus: ViewerFocus::Timeline,
@@ -250,6 +314,13 @@ impl EditorEngine {
             meter_levels: (0.0, 0.0),
             import_rx: None,
             import_append_to_timeline: false,
+            import_names: Vec::new(),
+            import_errors: Vec::new(),
+            thumb_req_tx: None,
+            thumb_res_rx: None,
+            thumb_pool_key: Vec::new(),
+            thumb_inflight: HashSet::new(),
+            thumb_cache: HashMap::new(),
             plugins: PluginRegistry::new(Vec::new()),
             assets: AssetLibrary::new("PrismLab Library"),
             render_queue: RenderQueue::new(2),
@@ -387,6 +458,116 @@ impl EditorEngine {
         cache
             .source
             .frame_at(asset_id, source_frame, width.max(16), height.max(9))
+    }
+
+    /// Returns a cached thumbnail immediately, or queues a background decode on
+    /// `"prismlab-thumbs"` without blocking the UI thread (Task 0.2).
+    pub fn request_thumbnail(
+        &mut self,
+        asset_id: u64,
+        source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<&RgbaImage> {
+        let w = width.clamp(16, 1920);
+        let h = height.clamp(9, 1080);
+        let pool_key: MediaPoolKey = self
+            .project
+            .media_pool
+            .iter()
+            .map(|a| (a.id, a.path.clone()))
+            .collect();
+        if self.thumb_pool_key != pool_key {
+            self.thumb_pool_key = pool_key.clone();
+            self.thumb_cache.clear();
+            self.thumb_inflight.clear();
+        }
+        let key: ThumbKey = (asset_id, source_frame, w, h);
+        if self.thumb_cache.contains_key(&key) {
+            return self.thumb_cache.get(&key).and_then(Option::as_ref);
+        }
+        if self.thumb_inflight.contains(&key) {
+            return None;
+        }
+        self.ensure_thumb_worker();
+        if let Some(tx) = &self.thumb_req_tx
+            && tx
+                .try_send(ThumbRequest {
+                    pool_key,
+                    project: self.project_snapshot_arc(),
+                    key,
+                })
+                .is_ok()
+        {
+            self.thumb_inflight.insert(key);
+        }
+        None
+    }
+
+    /// Drains completed background thumbnails into the bounded cache; returns how many arrived.
+    pub fn poll_thumbnails(&mut self) -> usize {
+        let Some(rx) = &self.thumb_res_rx else {
+            return 0;
+        };
+        let mut received = 0_usize;
+        while let Ok(res) = rx.try_recv() {
+            if res.pool_key != self.thumb_pool_key {
+                continue;
+            }
+            self.thumb_inflight.remove(&res.key);
+            if self.thumb_cache.len() >= 128 {
+                self.thumb_cache.clear();
+            }
+            self.thumb_cache.insert(res.key, res.image);
+            received += 1;
+        }
+        received
+    }
+
+    /// Returns `true` while background thumbnail requests are still decoding.
+    #[must_use]
+    pub fn has_pending_thumbnails(&self) -> bool {
+        !self.thumb_inflight.is_empty()
+    }
+
+    fn ensure_thumb_worker(&mut self) {
+        if self.thumb_req_tx.is_some() {
+            return;
+        }
+        let (req_tx, req_rx) = sync_channel::<ThumbRequest>(32);
+        let (res_tx, res_rx) = sync_channel::<ThumbResult>(32);
+        let spawned = std::thread::Builder::new()
+            .name("prismlab-thumbs".to_owned())
+            .spawn(move || {
+                let mut cached_source: Option<(MediaPoolKey, crate::export::FfmpegRenderSource)> =
+                    None;
+                while let Ok(req) = req_rx.recv() {
+                    if cached_source
+                        .as_ref()
+                        .is_none_or(|(k, _)| *k != req.pool_key)
+                    {
+                        let src = crate::export::FfmpegRenderSource::from_project(&req.project);
+                        cached_source = Some((req.pool_key.clone(), src));
+                    }
+                    let image = cached_source.as_mut().and_then(|(_, src)| {
+                        src.frame_at(req.key.0, req.key.1, req.key.2, req.key.3)
+                    });
+                    if res_tx
+                        .send(ThumbResult {
+                            pool_key: req.pool_key,
+                            key: req.key,
+                            image,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            self.thumb_req_tx = Some(req_tx);
+            self.thumb_res_rx = Some(res_rx);
+        }
     }
 
     /// Renders the current timeline frame without reading or updating the preview cache.
@@ -546,31 +727,44 @@ impl EditorEngine {
         imported
     }
 
-    /// Starts importing `paths` on a background thread so the UI never blocks (Task 1.3).
+    /// Starts importing `paths` on a background thread with streaming progress (Task 0.2).
     /// When `append_to_timeline` is true, imported assets are placed on Video 1 / Audio 1.
     pub fn start_import_paths(&mut self, paths: Vec<PathBuf>, append_to_timeline: bool) -> bool {
         if paths.is_empty() || self.import_rx.is_some() {
             return false;
         }
-        let count = paths.len();
+        let total = paths.len();
         let base_id = self.next_id;
-        self.next_id = self.next_id.saturating_add(count as u64);
-        let (tx, rx) = sync_channel(1);
+        self.next_id = self.next_id.saturating_add(total as u64);
+        let (tx, rx) = sync_channel(64);
         self.import_rx = Some(rx);
         self.import_append_to_timeline = append_to_timeline;
-        self.last_status = format!("Importing {count} file(s)...");
+        self.import_names.clear();
+        self.import_errors.clear();
+        self.last_status = format!("Importing 0/{total} file(s)...");
         std::thread::Builder::new()
             .name("prismlab-import".to_owned())
             .spawn(move || {
-                let mut result = ImportJobResult::default();
                 for (idx, path) in paths.into_iter().enumerate() {
                     let id = base_id.saturating_add(idx as u64);
-                    match probe_media_asset(&path, id) {
-                        Ok(asset) => result.assets.push(asset),
-                        Err(err) => result.errors.push((path, err)),
+                    let msg = match probe_media_asset(&path, id) {
+                        Ok(asset) => ImportProgress {
+                            done: idx + 1,
+                            total,
+                            asset: Some(asset),
+                            error: None,
+                        },
+                        Err(err) => ImportProgress {
+                            done: idx + 1,
+                            total,
+                            asset: None,
+                            error: Some((path, err)),
+                        },
+                    };
+                    if tx.send(msg).is_err() {
+                        break;
                     }
                 }
-                let _ = tx.send(result);
             })
             .is_ok()
     }
@@ -601,50 +795,85 @@ impl EditorEngine {
         self.import_rx.is_some()
     }
 
-    /// Polls the active background import job; returns `true` when it finishes and updates state.
+    /// Polls the active background import job; streams assets and progress as files finish.
+    /// Returns `true` when the job finishes (or the worker disconnects).
     pub fn poll_import(&mut self) -> bool {
         let Some(rx) = &self.import_rx else {
             return false;
         };
-        match rx.try_recv() {
-            Ok(result) => {
-                self.import_rx = None;
-                let append = self.import_append_to_timeline;
-                self.import_append_to_timeline = false;
-                let mut imported_names = Vec::new();
-                let mut imported_ids = Vec::new();
-                for asset in result.assets {
-                    imported_names.push(asset.name.clone());
-                    imported_ids.push((asset.id, asset.has_audio && asset.width == 0));
-                    self.project.media_pool.push(asset);
-                }
-                if append {
-                    for (asset_id, audio_only) in imported_ids {
-                        let track_id = if audio_only { 2 } else { 1 };
-                        let _ = self.append_media_asset(asset_id, track_id, None);
+        let mut finished = false;
+        let mut disconnected = false;
+        let append = self.import_append_to_timeline;
+        let mut added_any = false;
+        let mut to_append: Vec<(u64, u64)> = Vec::new();
+
+        loop {
+            match rx.try_recv() {
+                Ok(msg) => {
+                    if let Some(asset) = msg.asset {
+                        let asset_id = asset.id;
+                        let audio_only = asset.has_audio && asset.width == 0;
+                        self.import_names.push(asset.name.clone());
+                        self.project.media_pool.push(asset);
+                        added_any = true;
+                        if append {
+                            let track_id = if audio_only { 2 } else { 1 };
+                            to_append.push((asset_id, track_id));
+                        }
                     }
-                }
-                if !imported_names.is_empty() {
-                    self.waveform_samples = self.compute_waveform_summary(64);
-                    self.mark_mutated();
-                    self.last_status = format_import_status(&imported_names, &result.errors);
-                } else if let Some((path, err)) = result.errors.first() {
+                    if let Some(err) = msg.error {
+                        self.import_errors.push(err);
+                    }
+                    if msg.done >= msg.total {
+                        finished = true;
+                        break;
+                    }
                     self.last_status = format!(
-                        "Import failed ({} error(s)) — {}: {err}",
-                        result.errors.len(),
-                        path.display()
+                        "Importing {}/{} file(s) ({} ok, {} failed)...",
+                        msg.done,
+                        msg.total,
+                        self.import_names.len(),
+                        self.import_errors.len()
                     );
                 }
-                true
-            }
-            Err(TryRecvError::Empty) => false,
-            Err(TryRecvError::Disconnected) => {
-                self.import_rx = None;
-                self.import_append_to_timeline = false;
-                self.last_status = "Import worker stopped unexpectedly".to_owned();
-                true
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
             }
         }
+
+        for (asset_id, track_id) in to_append {
+            let _ = self.append_media_asset(asset_id, track_id, None);
+        }
+
+        if added_any {
+            self.waveform_samples = self.compute_waveform_summary(64);
+            self.mark_mutated();
+        }
+        if finished {
+            self.import_rx = None;
+            self.import_append_to_timeline = false;
+            let names = std::mem::take(&mut self.import_names);
+            let errors = std::mem::take(&mut self.import_errors);
+            if !names.is_empty() {
+                self.last_status = format_import_status(&names, &errors);
+            } else if let Some((path, err)) = errors.first() {
+                self.last_status = format!(
+                    "Import failed ({} error(s)) — {}: {err}",
+                    errors.len(),
+                    path.display()
+                );
+            }
+        } else if disconnected {
+            self.import_rx = None;
+            self.import_append_to_timeline = false;
+            self.import_names.clear();
+            self.import_errors.clear();
+            self.last_status = "Import worker stopped unexpectedly".to_owned();
+        }
+        finished || disconnected
     }
 
     /// Imports every supported media file directly inside `dir` (non-recursive, no silent 64-file cap).
@@ -663,10 +892,25 @@ impl EditorEngine {
         self.import_media_paths(&paths)
     }
 
+    fn project_snapshot_arc(&self) -> Arc<Project> {
+        let mut guard = self
+            .cached_project
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.0 != self.revision {
+            guard.0 = self.revision;
+            guard.1 = Arc::new(self.project.clone());
+        }
+        Arc::clone(&guard.1)
+    }
+
     fn mark_mutated(&mut self) {
         self.revision = self.revision.saturating_add(1);
         self.dirty = true;
-        self.cached_project = Arc::new(self.project.clone());
+    }
+
+    fn mark_view_changed(&mut self) {
+        self.revision = self.revision.saturating_add(1);
     }
 
     #[must_use]
@@ -677,6 +921,45 @@ impl EditorEngine {
     #[must_use]
     pub const fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// Computes high-resolution per-clip PCM peak bars aligned to `source_in_frame..+duration_frames`.
+    #[must_use]
+    pub fn clip_waveform(
+        &self,
+        asset_id: u64,
+        source_in_frame: i64,
+        duration_frames: i64,
+        bins: usize,
+    ) -> Vec<f32> {
+        if bins == 0 {
+            return Vec::new();
+        }
+        let Some(pcm) = self.audio_cache.get(&asset_id) else {
+            return Vec::new();
+        };
+        if pcm.samples.is_empty() {
+            return Vec::new();
+        }
+        let fps = f64::from(self.project.timeline.fps.max(1));
+        let sr = f64::from(pcm.sample_rate.max(1));
+        let ch = usize::from(pcm.channels.max(1));
+        let total_frames = pcm.samples.len() / ch;
+        let start_s = ((source_in_frame.max(0) as f64 / fps) * sr).round() as usize;
+        let len_s = ((duration_frames.max(1) as f64 / fps) * sr).round() as usize;
+        let s0 = start_s.min(total_frames);
+        let s1 = start_s.saturating_add(len_s).min(total_frames);
+        if s1 <= s0 {
+            return vec![0.0; bins];
+        }
+        let slice_start = s0.saturating_mul(ch);
+        let slice_end = s1.saturating_mul(ch).min(pcm.samples.len());
+        let sub = crate::audio::PcmBuffer {
+            sample_rate: pcm.sample_rate,
+            channels: pcm.channels,
+            samples: pcm.samples[slice_start..slice_end].to_vec(),
+        };
+        crate::audio::pcm_peaks_f32(&sub, bins)
     }
 
     /// Computes real PCM waveform peak summaries from decoded audio clips (Task 2.5).
@@ -804,7 +1087,7 @@ impl EditorEngine {
         };
         EditorSnapshot {
             revision: self.revision,
-            project: Arc::clone(&self.cached_project),
+            project: self.project_snapshot_arc(),
             active_page: self.active_page,
             active_tool: self.active_tool,
             viewer_focus: self.viewer_focus,
@@ -819,6 +1102,7 @@ impl EditorEngine {
             last_status: self.last_status.clone(),
             waveform_samples: self.waveform_samples.clone(),
             meter_levels: self.meter_levels,
+            dirty: self.dirty,
         }
     }
 
@@ -834,7 +1118,7 @@ impl EditorEngine {
                 let end = self.project.timeline.total_duration_frames().max(src_frame);
                 let _ = session.seek(src_frame, end);
             }
-            self.mark_mutated();
+            self.mark_view_changed();
         }
     }
 
@@ -1027,7 +1311,7 @@ impl EditorEngine {
                 self.project.timeline.playhead_frame = tl_frame;
                 self.meter_levels = self.compute_meter_levels_at(tl_frame);
                 if let Ok(img) = RgbaImage::from_rgba(df.width, df.height, df.rgba) {
-                    self.mark_mutated();
+                    self.mark_view_changed();
                     self.preview_cache = Some(PreviewCache {
                         revision: self.revision,
                         frame: tl_frame,
@@ -1036,7 +1320,7 @@ impl EditorEngine {
                         image: img,
                     });
                 } else {
-                    self.mark_mutated();
+                    self.mark_view_changed();
                 }
                 if self.playback_dropped_frames > 0 {
                     self.last_status = format!(
@@ -1564,6 +1848,230 @@ impl EditorEngine {
     }
 
     /// Adds a new unlocked track (Task 3.4, undoable).
+    /// Returns the names of all timelines in this project in order.
+    #[must_use]
+    pub fn timeline_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .project
+            .extra_timelines
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        let idx = self.project.active_timeline_idx.min(names.len());
+        names.insert(idx, self.project.timeline.name.clone());
+        names
+    }
+
+    /// Index of the currently active timeline within [`Self::timeline_names`].
+    #[must_use]
+    pub const fn active_timeline_index(&self) -> usize {
+        self.project.active_timeline_idx
+    }
+
+    /// Creates a fresh multi-track timeline (`V1–V3`, `A1–A2`) and switches to it.
+    pub fn create_timeline(&mut self, name: Option<&str>) -> usize {
+        let count = self.project.extra_timelines.len() + 1;
+        let tl_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| format!("Timeline {}", count + 1), str::to_owned);
+        let new_tl = Timeline {
+            name: tl_name.clone(),
+            fps: self.project.timeline.fps.max(1),
+            playhead_frame: 0,
+            mark_in: None,
+            mark_out: None,
+            tracks: vec![
+                Track {
+                    id: self.alloc_id(),
+                    name: "Video 1".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                Track {
+                    id: self.alloc_id(),
+                    name: "Video 2".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                Track {
+                    id: self.alloc_id(),
+                    name: "Video 3".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                Track {
+                    id: self.alloc_id(),
+                    name: "Audio 1".to_owned(),
+                    kind: TrackKind::Audio,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                Track {
+                    id: self.alloc_id(),
+                    name: "Audio 2".to_owned(),
+                    kind: TrackKind::Audio,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+            ],
+            markers: Vec::new(),
+            transitions: Vec::new(),
+        };
+        let old_idx = self
+            .project
+            .active_timeline_idx
+            .min(self.project.extra_timelines.len());
+        let old_tl = std::mem::replace(&mut self.project.timeline, new_tl);
+        self.project.extra_timelines.insert(old_idx, old_tl);
+        let new_idx = self.project.extra_timelines.len();
+        self.project.active_timeline_idx = new_idx;
+        self.stop_playback_session();
+        self.selected_clip_id = None;
+        self.history = UndoStack::default();
+        self.preview_cache = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.last_status = format!("Created and switched to '{tl_name}'");
+        self.mark_mutated();
+        new_idx
+    }
+
+    /// Switches the active timeline to `target_idx`.
+    pub fn switch_timeline(&mut self, target_idx: usize) -> bool {
+        let total = self.project.extra_timelines.len() + 1;
+        if target_idx >= total {
+            return false;
+        }
+        let cur_idx = self
+            .project
+            .active_timeline_idx
+            .min(self.project.extra_timelines.len());
+        if target_idx == cur_idx {
+            return true;
+        }
+        let mut all = std::mem::take(&mut self.project.extra_timelines);
+        let placeholder_idx = if target_idx < cur_idx {
+            target_idx
+        } else {
+            target_idx - 1
+        };
+        let next_tl = all.remove(placeholder_idx);
+        let next_name = next_tl.name.clone();
+        let old_tl = std::mem::replace(&mut self.project.timeline, next_tl);
+        all.insert(cur_idx.min(all.len()), old_tl);
+        self.project.extra_timelines = all;
+        self.project.active_timeline_idx = target_idx;
+        self.stop_playback_session();
+        self.selected_clip_id = None;
+        self.history = UndoStack::default();
+        self.preview_cache = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.last_status = format!("Switched to '{next_name}'");
+        self.mark_view_changed();
+        true
+    }
+
+    /// Closes the active timeline if more than one timeline exists.
+    pub fn close_active_timeline(&mut self) -> bool {
+        if self.project.extra_timelines.is_empty() {
+            self.last_status = "Cannot close the only timeline in the project".to_owned();
+            return false;
+        }
+        let cur_idx = self
+            .project
+            .active_timeline_idx
+            .min(self.project.extra_timelines.len());
+        let closed = self.project.timeline.name.clone();
+        let next_idx = cur_idx.saturating_sub(1).min(self.project.extra_timelines.len() - 1);
+        let next_tl = self.project.extra_timelines.remove(next_idx);
+        self.project.timeline = next_tl;
+        self.project.active_timeline_idx = next_idx;
+        self.stop_playback_session();
+        self.selected_clip_id = None;
+        self.history = UndoStack::default();
+        self.preview_cache = None;
+        self.waveform_samples = self.compute_waveform_summary(64);
+        self.last_status = format!("Closed '{closed}'");
+        self.mark_mutated();
+        true
+    }
+
+    /// Clears only the Mark In point.
+    pub fn clear_mark_in(&mut self) {
+        if self.project.timeline.mark_in.take().is_some() {
+            self.mark_mutated();
+            self.last_status = "Cleared Mark In".to_owned();
+        }
+    }
+
+    /// Removes gaps between consecutive clips on unlocked tracks and returns how many clips shifted.
+    pub fn delete_gaps(&mut self) -> usize {
+        let prev = self.project.timeline.clone();
+        let mut shifted = 0_usize;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked || track.clips.is_empty() {
+                continue;
+            }
+            track.clips.sort_by_key(|c| c.start_frame);
+            let mut cursor = 0_i64;
+            for clip in &mut track.clips {
+                if clip.start_frame != cursor {
+                    clip.start_frame = cursor;
+                    shifted += 1;
+                }
+                cursor = clip.end_frame();
+            }
+        }
+        if shifted > 0 {
+            self.history.push(prev);
+            self.preview_cache = None;
+            self.mark_mutated();
+            self.last_status = format!("Closed gaps ({shifted} clip(s) shifted)");
+        } else {
+            self.last_status = "No gaps to delete".to_owned();
+        }
+        shifted
+    }
+
+    /// Sets Mark In / Out to match the currently selected clip's range.
+    pub fn mark_selected_clip(&mut self) -> bool {
+        let Some(cid) = self.selected_clip_id else {
+            return false;
+        };
+        let found = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .find(|c| c.id == cid)
+            .map(|c| (c.start_frame, c.end_frame()));
+        if let Some((s, e)) = found {
+            self.project.timeline.mark_in = Some(s);
+            self.project.timeline.mark_out = Some(e);
+            self.mark_mutated();
+            self.last_status = format!("Marked clip #{cid} ({s}f..{e}f)");
+            return true;
+        }
+        false
+    }
+
+    /// Clears only the Mark Out point.
+    pub fn clear_mark_out(&mut self) {
+        if self.project.timeline.mark_out.take().is_some() {
+            self.mark_mutated();
+            self.last_status = "Cleared Mark Out".to_owned();
+        }
+    }
+
     pub fn add_track(&mut self, name: &str, kind: TrackKind) -> u64 {
         let prev = self.project.timeline.clone();
         let id = self.next_id;
@@ -1767,9 +2275,16 @@ impl EditorEngine {
         validate_project(&project)?;
         self.next_id = next_available_id(&project);
         self.project = project;
-        self.cached_project = Arc::new(self.project.clone());
-        self.preview_cache = None;
         self.revision = self.revision.saturating_add(1);
+        {
+            let mut guard = self
+                .cached_project
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.0 = self.revision;
+            guard.1 = Arc::new(self.project.clone());
+        }
+        self.preview_cache = None;
         self.dirty = false;
         self.history = UndoStack::default();
         self.selected_clip_id = None;
@@ -1778,25 +2293,47 @@ impl EditorEngine {
         Ok(())
     }
 
-    /// Atomically saves the project to `path` via temp-file write + rename.
+    /// Returns the disk path of the currently opened or saved project, if any.
+    #[must_use]
+    pub fn current_project_path(&self) -> Option<&Path> {
+        self.current_project_path.as_deref()
+    }
+
+    /// Atomically saves the project to `path` via synced temp-file write + rename.
     pub fn save_project_atomic(&mut self, path: &Path) -> Result<(), CoreError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let json = self.export_project_json()?;
         let tmp_path = path.with_extension("tmp");
-        fs::write(&tmp_path, json.as_bytes())?;
-        fs::rename(&tmp_path, path)?;
+        let write_res = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp_path)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CoreError::Io(err));
+        }
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CoreError::Io(err));
+        }
+        self.current_project_path = Some(path.to_path_buf());
         self.dirty = false;
         self.last_status = format!("Saved '{}'", path.display());
         Ok(())
     }
 
     /// Loads and validates a project file from `path`.
-    /// On error, the in-memory project and the file on disk remain unchanged.
+    /// On error, the in-memory project, `current_project_path`, and the file on disk remain unchanged.
     pub fn load_project_from_file(&mut self, path: &Path) -> Result<(), CoreError> {
         let json = fs::read_to_string(path)?;
-        self.import_project_json(&json)
+        self.import_project_json(&json)?;
+        self.current_project_path = Some(path.to_path_buf());
+        Ok(())
     }
 
     /// Returns IDs of media pool assets whose backing file path is missing on disk.
@@ -2354,6 +2891,8 @@ fn demo_project() -> Project {
             transitions: Vec::new(),
         },
         lut_path: None,
+        extra_timelines: Vec::new(),
+        active_timeline_idx: 0,
     }
 }
 
@@ -2379,15 +2918,36 @@ fn clean_input_path(path: &Path) -> PathBuf {
 }
 
 fn collect_folder_media_paths(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let read_dir = fs::read_dir(dir)
-        .map_err(|e| format!("Cannot read media folder {}: {e}", dir.display()))?;
-    let mut paths: Vec<PathBuf> = read_dir
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && media_extension_supported(p))
-        .collect();
+    let mut paths = Vec::new();
+    collect_folder_media_recursive(dir, 0, &mut paths)?;
     paths.sort();
     Ok(paths)
+}
+
+fn collect_folder_media_recursive(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if depth > 16 {
+        return Ok(());
+    }
+    let read_dir = fs::read_dir(dir)
+        .map_err(|e| format!("Cannot read media folder {}: {e}", dir.display()))?;
+    for entry in read_dir.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                let _ = collect_folder_media_recursive(&p, depth + 1, out);
+            } else if meta.is_file() && media_extension_supported(&p) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn format_import_status(imported: &[String], errors: &[(PathBuf, String)]) -> String {

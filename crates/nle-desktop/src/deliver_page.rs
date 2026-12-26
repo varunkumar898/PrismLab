@@ -19,6 +19,7 @@ pub struct DeliverPageState {
     pub codec: CodecFamily,
     pub bit_depth: BitDepth,
     pub resolution: &'static str,
+    pub entire_timeline: bool,
     pub status_msg: String,
     pub left_ratio: f32,
     pub right_ratio: f32,
@@ -43,6 +44,7 @@ impl DeliverPageState {
             codec: CodecFamily::H264,
             bit_depth: BitDepth::Bit8,
             resolution: "1920 x 1080",
+            entire_timeline: true,
             status_msg: String::new(),
             left_ratio: 0.28_f32,
             right_ratio: 0.24_f32,
@@ -173,17 +175,35 @@ pub fn draw_deliver_page(
                                         }
                                     });
                                 ui.label(egui::RichText::new(format!("Frame rate: {} fps", snap.project.timeline.fps)).monospace().size(10.5_f32).color(theme::TEXT_MUTED));
+                                egui::ComboBox::from_label("Render")
+                                    .selected_text(if state.entire_timeline { "Entire Timeline" } else { "In/Out Range" })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut state.entire_timeline, true, "Entire Timeline");
+                                        ui.selectable_value(&mut state.entire_timeline, false, "In/Out Range");
+                                    });
+                                let total_f = snap.project.timeline.total_duration_frames().max(1);
+                                let dur_secs = total_f as f64 / f64::from(snap.project.timeline.fps.max(1));
+                                let est_mb = (24_000.0_f64 * dur_secs) / 8.0 / 1024.0;
+                                ui.label(
+                                    egui::RichText::new(format!("Estimated Size: ~{est_mb:.1} MB"))
+                                        .monospace()
+                                        .size(10.0_f32)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
                                 if state.container == ContainerFormat::PngSequence {
                                     ui.label(egui::RichText::new("PNG sequence: output is a folder of frame_000000.png files").size(9.5_f32).color(theme::TEXT_MUTED));
                                 }
                             }
                             1 => {
-                                ui.label("Codec: Linear PCM");
+                                ui.label("Codec: AAC (MP4/MOV) / Linear PCM (WAV)");
                                 ui.label("Sample Rate: 48 kHz");
-                                ui.label("Bit Depth: 24-bit");
+                                ui.label("Channels: Stereo (2 ch)");
+                                ui.label("Bit Depth: 24-bit (PCM)");
                             }
                             _ => {
-                                ui.label("Filename Uses: Custom name");
+                                ui.label(format!("Target: {}.{}", state.file_name.trim(), container_extension(state.container)));
+                                ui.label(format!("Folder: {}", state.location.trim()));
+                                ui.label("Atomic write: uses temporary file renamed on success");
                                 ui.label("Lossless Smart Copy: Enabled when matched");
                             }
                         }
@@ -202,8 +222,13 @@ pub fn draw_deliver_page(
                             state.status_msg = "Output location must not be empty".to_owned();
                         } else if let Some((width, height)) = parse_resolution(state.resolution) {
                             let total = snap.project.timeline.total_duration_frames().max(1);
-                            let start = snap.project.timeline.playhead_frame.clamp(0, total - 1);
-                            let end = total - 1;
+                            let (start, end) = if state.entire_timeline {
+                                (0, total - 1)
+                            } else {
+                                let mi = snap.project.timeline.mark_in.unwrap_or(0).clamp(0, total - 1);
+                                let mo = snap.project.timeline.mark_out.unwrap_or(total - 1).clamp(mi, total - 1);
+                                (mi, mo)
+                            };
                             let base = PathBuf::from(&location);
                             let output = if state.container == ContainerFormat::PngSequence {
                                 base.join(&name)
@@ -281,7 +306,7 @@ pub fn draw_deliver_page(
             let vp = ui.painter_at(v_rect);
             vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
             vp.rect_stroke(v_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-            let (pw, ph) = engine.preview_dimensions(1920, 1080);
+            let (pw, ph) = engine.preview_dimensions(960, 540);
             let frame_img = engine.preview_frame(pw, ph);
             state.preview.paint_with_source(
                 ui,
@@ -310,20 +335,51 @@ pub fn draw_deliver_page(
             let tp = ui.painter_at(t_rect);
             tp.rect_filled(t_rect, CornerRadius::ZERO, theme::BG_LANE);
             tp.rect_stroke(t_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-            tp.text(Pos2::new(t_rect.left() + 12.0_f32, t_rect.top() + 14.0_f32), Align2::LEFT_TOP, &snap.timecode, FontId::monospace(13.5_f32), Color32::WHITE);
+            tp.text(Pos2::new(t_rect.left() + 10.0_f32, t_rect.top() + 8.0_f32), Align2::LEFT_TOP, &snap.timecode, FontId::monospace(11.5_f32), Color32::WHITE);
             let total = snap.project.timeline.total_duration_frames().max(1) as f32;
+            let t_hdr = 42.0_f32;
+            let lane_l = t_rect.left() + t_hdr;
+            let lane_w = (t_rect.width() - t_hdr - 8.0_f32).max(40.0_f32);
+            let row_h = ((tl_h - 30.0_f32) / snap.project.timeline.tracks.len().max(1) as f32).clamp(12.0_f32, 26.0_f32);
+            let mut v_n = 0_usize;
+            let mut a_n = 0_usize;
+            for (ti, tr) in snap.project.timeline.tracks.iter().enumerate() {
+                let ry = t_rect.top() + 26.0_f32 + ti as f32 * row_h;
+                let badge = if tr.kind == nle_core::TrackKind::Video {
+                    v_n += 1;
+                    format!("V{v_n}")
+                } else {
+                    a_n += 1;
+                    format!("A{a_n}")
+                };
+                tp.text(Pos2::new(t_rect.left() + 8.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, badge, FontId::monospace(8.5_f32), theme::TEXT_SECONDARY);
+                for clip in &tr.clips {
+                    let x0 = lane_l + (clip.start_frame as f32 / total) * lane_w;
+                    let cw = ((clip.duration_frames as f32 / total) * lane_w).max(4.0_f32);
+                    let col = if tr.kind == nle_core::TrackKind::Audio {
+                        Color32::from_rgb(46, 125, 91)
+                    } else {
+                        theme::parse_hex_color(&clip.color_hex, Color32::from_rgb(66, 86, 118))
+                    };
+                    tp.rect_filled(egui::Rect::from_min_size(Pos2::new(x0, ry + 1.0_f32), Vec2::new(cw, (row_h - 2.0_f32).max(4.0_f32))), CornerRadius::same(1), col);
+                }
+            }
             let frac = (snap.project.timeline.playhead_frame as f32 / total).clamp(0.0_f32, 1.0_f32);
-            let x = t_rect.left() + 8.0_f32 + frac * (t_rect.width() - 16.0_f32);
+            let x = lane_l + frac * lane_w;
             tp.line_segment(
-                [Pos2::new(x, t_rect.top() + 4.0_f32), Pos2::new(x, t_rect.bottom() - 4.0_f32)],
+                [Pos2::new(x, t_rect.top() + 22.0_f32), Pos2::new(x, t_rect.bottom() - 2.0_f32)],
                 Stroke::new(1.6_f32, theme::ACCENT_RED),
             );
-            for i in 1..8_usize {
-                let gx = t_rect.left() + t_rect.width() * i as f32 / 8.0_f32;
-                tp.line_segment(
-                    [Pos2::new(gx, t_rect.top() + 28.0_f32), Pos2::new(gx, t_rect.bottom() - 6.0_f32)],
-                    Stroke::new(0.6_f32, theme::BORDER),
-                );
+            let scrub_resp = ui.interact(
+                egui::Rect::from_min_size(Pos2::new(lane_l, t_rect.top() + 20.0_f32), Vec2::new(lane_w, (tl_h - 20.0_f32).max(16.0_f32))),
+                ui.id().with("deliver_mini_tl"),
+                Sense::click_and_drag(),
+            );
+            if (scrub_resp.clicked() || scrub_resp.dragged())
+                && let Some(pos) = scrub_resp.interact_pointer_pos()
+            {
+                let ratio = ((pos.x - lane_l) / lane_w).clamp(0.0_f32, 1.0_f32);
+                engine.set_playhead((ratio * total).round() as i64);
             }
         });
 

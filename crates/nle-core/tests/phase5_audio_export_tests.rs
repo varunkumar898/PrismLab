@@ -359,6 +359,8 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
             transitions: Vec::new(),
         },
         lut_path: None,
+        extra_timelines: Vec::new(),
+        active_timeline_idx: 0,
     };
     let full_tone = PcmBuffer {
         sample_rate: 48_000,
@@ -985,6 +987,8 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
             transitions: Vec::new(),
         },
         lut_path: None,
+        extra_timelines: Vec::new(),
+        active_timeline_idx: 0,
     };
     let project_on = make_project(false);
     let mut solid = ConstantSource {

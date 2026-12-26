@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "PrismLab"
+path = "src/main.rs"
+
 [dependencies]
 eframe.workspace = true
 nle-core.workspace = true
