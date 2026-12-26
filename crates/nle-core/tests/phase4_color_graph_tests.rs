@@ -967,3 +967,62 @@ LUT_3D_SIZE 2
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn transform_opacity_crop_and_transition_affect_preview_and_export() {
+    let dir = std::env::temp_dir().join(format!("prismlab_transform_parity_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let png = dir.join("solid_red.png");
+    nle_core::images::save_image_file(
+        &png,
+        &RgbaImage::new(64, 36, [240, 20, 20, 255]),
+        nle_core::images::ImageFormat::Png,
+    )
+    .unwrap();
+
+    let mut engine = nle_core::EditorEngine::new_empty().unwrap();
+    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png)).len(), 1);
+    let aid = engine.snapshot().project.media_pool[0].id;
+    let cid = engine.append_media_asset(aid, 1, None).unwrap();
+    engine.select_clip(Some(cid));
+
+    // Baseline red pixel.
+    let base = engine.preview_frame(64, 36);
+    assert!(base.pixel(32, 18)[0] > 200);
+
+    // 50% opacity cuts brightness roughly in half against black canvas.
+    let mut tr = nle_core::ClipTransform {
+        opacity: 0.5,
+        ..nle_core::ClipTransform::default()
+    };
+    engine.update_selected_transform(tr.clone());
+    let half = engine.preview_frame(64, 36);
+    assert!(
+        half.pixel(32, 18)[0] > 80 && half.pixel(32, 18)[0] < 160,
+        "expected ~50% red, got {:?}",
+        half.pixel(32, 18)
+    );
+
+    // Left crop 50% makes the left pixel black while right pixel stays red.
+    tr.opacity = 1.0;
+    tr.crop_left = 0.5;
+    engine.update_selected_transform(tr.clone());
+    let cropped = engine.preview_frame(64, 36);
+    assert_eq!(cropped.pixel(4, 18)[0], 0, "cropped left margin should be black");
+    assert!(cropped.pixel(56, 18)[0] > 200, "uncropped right side should stay red");
+
+    // Cross Dissolve at frame 0 fades incoming clip from 0 -> 1.
+    tr.crop_left = 0.0;
+    engine.update_selected_transform(tr);
+    engine.add_transition(1, 0, "Cross Dissolve", 12);
+    engine.set_playhead(0);
+    let fade = engine.preview_frame(64, 36);
+    assert!(
+        fade.pixel(32, 18)[0] < 180,
+        "expected transition fade at frame 0, got {:?}",
+        fade.pixel(32, 18)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

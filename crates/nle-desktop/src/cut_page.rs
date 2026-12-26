@@ -36,7 +36,7 @@ impl CutPageState {
             search_query: String::new(),
             show_parameters: true,
             pool_ratio: 0.36_f32,
-            upper_ratio: 0.48_f32,
+            upper_ratio: 0.60_f32,
             preview: PreviewTexture::default(),
         }
     }
@@ -91,8 +91,13 @@ pub fn draw_cut_toolbar(ui: &mut egui::Ui, state: &mut CutPageState, snap: &Edit
                 // Handled from top menu; keeps toolbar parity
             }
             ui.separator();
+            let title_text = if snap.dirty {
+                format!("{}  |  Edited", snap.project.name)
+            } else {
+                snap.project.name.clone()
+            };
             ui.label(
-                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
+                egui::RichText::new(title_text)
                     .size(11.0_f32)
                     .color(theme::TEXT_SECONDARY),
             );
@@ -175,8 +180,21 @@ pub fn draw_cut_page(
                                             ui.label(egui::RichText::new(&asset.name).size(11.0_f32).color(theme::TEXT_PRIMARY));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 if ui.small_button("Add").clicked() {
-                                                    let tid = if asset.name.ends_with(".wav") { 3 } else { 1 };
-                                                    engine.append_media_asset(asset.id, tid, None);
+                                                    let kind = if asset.has_audio && asset.width == 0 && asset.height == 0 {
+                                                        TrackKind::Audio
+                                                    } else {
+                                                        TrackKind::Video
+                                                    };
+                                                    if let Some(tid) = snap
+                                                        .project
+                                                        .timeline
+                                                        .tracks
+                                                        .iter()
+                                                        .find(|t| t.kind == kind && !t.locked)
+                                                        .map(|t| t.id)
+                                                    {
+                                                        engine.append_media_asset(asset.id, tid, None);
+                                                    }
                                                 }
                                                 ui.label(egui::RichText::new(format!("{}f", asset.duration_frames)).monospace().size(9.5_f32).color(theme::TEXT_MUTED));
                                             });
@@ -232,7 +250,7 @@ pub fn draw_cut_page(
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
-                let (pw, ph) = engine.preview_dimensions(1920, 1080);
+                let (pw, ph) = engine.preview_dimensions(960, 540);
                 let frame_img = engine.preview_frame(pw, ph);
                 state.preview.paint_with_source(
                     ui,
@@ -336,8 +354,10 @@ pub fn draw_cut_page(
                 if ui.small_button(">|").on_hover_text("Jump to timeline end (End)").clicked() {
                     engine.apply_action(Action::JumpBoundary { to_end: true });
                 }
-                if ui.selectable_label(state.loop_playback, "Loop").on_hover_text("Toggle loop playback").clicked() {
-                    state.loop_playback = !state.loop_playback;
+                let looping = engine.is_looping();
+                if ui.selectable_label(looping, "Loop").on_hover_text("Toggle loop playback").clicked() {
+                    engine.set_loop(!looping);
+                    state.loop_playback = !looping;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -421,7 +441,7 @@ pub fn draw_cut_page(
         engine.apply_action(Action::SelectTool { tool: Tool::Blade });
     }
 
-    let d_row_h = ((detail_h - 24.0_f32) / tl.tracks.len().max(1) as f32).max(18.0_f32);
+    let d_row_h = ((detail_h - 24.0_f32) / tl.tracks.len().max(1) as f32).clamp(20.0_f32, 30.0_f32);
     for (ti, track) in tl.tracks.iter().enumerate() {
         let ry = d_lane.top() + 20.0_f32 + (ti as f32) * d_row_h;
         p_d.text(Pos2::new(d_full.left() + 10.0_f32, ry + d_row_h * 0.5_f32 + 12.0_f32), Align2::LEFT_CENTER, &track.name, FontId::proportional(9.5_f32), theme::TEXT_SECONDARY);

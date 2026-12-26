@@ -360,6 +360,10 @@ pub struct Project {
     pub timeline: Timeline,
     #[serde(default)]
     pub lut_path: Option<String>,
+    #[serde(default)]
+    pub extra_timelines: Vec<Timeline>,
+    #[serde(default)]
+    pub active_timeline_idx: usize,
 }
 
 /// Validation failure returned when loading or importing a malformed project.
