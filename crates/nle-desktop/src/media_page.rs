@@ -572,6 +572,23 @@ pub fn draw_media_page(
                                     egui::RichText::new(display_name)
                                 };
                                 let resp = ui.selectable_label(is_sel, label);
+                                if is_sel {
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(resp.rect.left() + 1.0_f32, resp.rect.top() + 1.0_f32),
+                                            Pos2::new(resp.rect.left() + 1.0_f32, resp.rect.bottom() - 1.0_f32),
+                                        ],
+                                        Stroke::new(2.0_f32, theme::ACCENT_ORANGE),
+                                    );
+                                }
+                                if asset.has_audio {
+                                    crate::icons::draw_badge_audio_note(
+                                        ui.painter(),
+                                        Pos2::new(resp.rect.right() - 8.0_f32, resp.rect.center().y),
+                                        9.0_f32,
+                                        theme::ACCENT_GREEN,
+                                    );
+                                }
                                 if is_used {
                                     ui.painter().line_segment(
                                         [

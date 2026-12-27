@@ -210,14 +210,47 @@ pub fn draw_fairlight_page(
                     ui.add(egui::TextEdit::singleline(&mut state.fx_search).hint_text("Search FX...").desired_width(140.0_f32));
                 });
                 let query = state.fx_search.trim().to_ascii_lowercase();
-                egui::ScrollArea::horizontal().id_salt("fairlight_fx_strip").show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("fairlight_fx_strip")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0_f32;
                         for (idx, fx) in nle_core::FAIRLIGHT_FX_CATALOG.iter().enumerate() {
                             if !query.is_empty() && !fx.to_ascii_lowercase().contains(&query) {
                                 continue;
                             }
                             let selected = state.selected_fx == Some(idx);
-                            if ui.selectable_label(selected, egui::RichText::new(*fx).size(10.0_f32)).clicked() {
+                            let (crect, cresp) = ui.allocate_exact_size(Vec2::new(118.0_f32, 24.0_f32), Sense::click());
+                            let cp = ui.painter_at(crect);
+                            let fill = if selected {
+                                Color32::from_rgb(56, 78, 66)
+                            } else if cresp.hovered() {
+                                Color32::from_rgb(48, 52, 60)
+                            } else {
+                                Color32::from_rgb(38, 40, 46)
+                            };
+                            let bcol = if selected {
+                                theme::ACCENT_GREEN
+                            } else {
+                                Color32::from_rgb(62, 66, 74)
+                            };
+                            cp.rect_filled(crect, CornerRadius::same(4), fill);
+                            cp.rect_stroke(crect, CornerRadius::same(4), Stroke::new(1.0_f32, bcol), StrokeKind::Inside);
+                            crate::icons::draw_badge_audio_note(
+                                &cp,
+                                Pos2::new(crect.left() + 11.0_f32, crect.center().y),
+                                8.5_f32,
+                                if selected { Color32::WHITE } else { theme::ACCENT_GREEN },
+                            );
+                            cp.text(
+                                Pos2::new(crect.left() + 22.0_f32, crect.center().y),
+                                Align2::LEFT_CENTER,
+                                *fx,
+                                FontId::proportional(9.5_f32),
+                                if selected || cresp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                            );
+                            if cresp.on_hover_text(format!("Select {fx} audio processor")).clicked() {
                                 state.selected_fx = Some(idx);
                             }
                         }

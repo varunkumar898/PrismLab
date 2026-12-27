@@ -1068,7 +1068,20 @@ pub fn draw_edit_page(
                         );
                         let col =
                             theme::parse_hex_color(&clip.color_hex, Color32::from_rgb(66, 68, 76));
+                        // Subtle drop shadow + clip body + top bevel highlight for studio depth.
+                        p.rect_filled(
+                            crect.translate(Vec2::new(0.0_f32, 1.5_f32)),
+                            CornerRadius::same(2),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 95),
+                        );
                         p.rect_filled(crect, CornerRadius::same(2), col);
+                        p.line_segment(
+                            [
+                                Pos2::new(crect.left() + 1.0_f32, crect.top() + 0.5_f32),
+                                Pos2::new(crect.right() - 1.0_f32, crect.top() + 0.5_f32),
+                            ],
+                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 55)),
+                        );
 
                         // Paint real video filmstrip thumbnails inside the clip capsule.
                         if track.kind == TrackKind::Video
@@ -1171,30 +1184,39 @@ pub fn draw_edit_page(
                             }
                         }
 
-                        // Bottom title bar (matching reference Edit screenshot) with link badge and duration.
+                        // Bottom title bar with vector chain-link & FX sparkle badges + duration.
                         let bar_rect = Rect::from_min_size(
-                            Pos2::new(crect.left(), crect.bottom() - 13.0_f32),
-                            Vec2::new(cw, 13.0_f32),
+                            Pos2::new(crect.left(), crect.bottom() - 14.0_f32),
+                            Vec2::new(cw, 14.0_f32),
                         );
                         p.rect_filled(
                             bar_rect,
                             CornerRadius::same(2),
-                            Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 185),
                         );
-                        let link_prefix = if clip.linked_clip_id.is_some() {
-                            "<> "
-                        } else {
-                            ""
-                        };
+                        let mut text_x = bar_rect.left() + 4.0_f32;
+                        if clip.linked_clip_id.is_some() && cw >= 28.0_f32 {
+                            crate::icons::draw_badge_link(
+                                &p,
+                                Pos2::new(text_x + 5.0_f32, bar_rect.center().y),
+                                9.0_f32,
+                                Color32::from_rgb(220, 224, 232),
+                            );
+                            text_x += 13.0_f32;
+                        }
+                        if !clip.keyframes.is_empty() && cw >= 42.0_f32 {
+                            crate::icons::draw_badge_fx(
+                                &p,
+                                Pos2::new(text_x + 4.0_f32, bar_rect.center().y),
+                                8.5_f32,
+                                theme::ACCENT_CYAN,
+                            );
+                            text_x += 11.0_f32;
+                        }
                         let secs = (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
-                        let label = format!(
-                            "{link_prefix}{}  {:02}:{:02}",
-                            clip.name,
-                            secs / 60,
-                            secs % 60
-                        );
+                        let label = format!("{}  {:02}:{:02}", clip.name, secs / 60, secs % 60);
                         p.text(
-                            Pos2::new(bar_rect.left() + 4.0_f32, bar_rect.center().y),
+                            Pos2::new(text_x, bar_rect.center().y),
                             Align2::LEFT_CENTER,
                             label,
                             FontId::proportional(8.8_f32),
@@ -1205,6 +1227,13 @@ pub fn draw_edit_page(
                                 crect,
                                 CornerRadius::same(2),
                                 Stroke::new(1.5_f32, theme::ACCENT_RED),
+                                StrokeKind::Inside,
+                            );
+                        } else {
+                            p.rect_stroke(
+                                crect,
+                                CornerRadius::same(2),
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
                                 StrokeKind::Inside,
                             );
                         }
