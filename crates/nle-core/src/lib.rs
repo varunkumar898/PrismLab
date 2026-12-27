@@ -26,7 +26,8 @@ pub use assets::{AssetKind, AssetLibrary, AssetRecord, AssetVersion};
 pub use audio::{
     AudioChainStage, AudioOutput, AudioPlaybackHandle, DEFAULT_AUDIO_CHAIN_ORDER,
     DevicePlaybackHandle, FAIRLIGHT_FX_CATALOG, FilterKind, LoudnessMeter, LoudnessReading,
-    PcmBuffer, open_default_audio_output, parse_wav, read_scrub_grain, spawn_device_playback,
+    PcmBuffer, apply_studio_audio_fx, open_default_audio_output, parse_wav, read_scrub_grain,
+    spawn_device_playback,
 };
 pub use captions::{CaptionCue, CaptionFormat, CaptionTrack};
 pub use color::{

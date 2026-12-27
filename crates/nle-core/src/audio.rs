@@ -1053,9 +1053,198 @@ impl LoudnessMeter {
     }
 }
 
+/// Applies a lightweight, pure-Rust studio audio FX processor in-place on interleaved `f32` PCM.
+///
+/// `amount` is normalized (`0.0..=1.0`, clamped). Metering/monitoring processors pass through cleanly.
+pub fn apply_studio_audio_fx(
+    processor: &str,
+    samples: &mut [f32],
+    sample_rate: u32,
+    channels: u16,
+    amount: f32,
+) {
+    let amt = amount.clamp(0.0, 1.0);
+    if samples.is_empty() || (amt <= 0.0 && processor != "Stereo Width") {
+        return;
+    }
+    let ch = usize::from(channels.max(1));
+    let sr = sample_rate.max(1) as f32;
+
+    match processor {
+        "Gain" => {
+            let gain = 10.0_f32.powf((amt * 12.0) / 20.0);
+            for s in samples.iter_mut() {
+                *s = (*s * gain).clamp(-2.0, 2.0);
+            }
+        }
+        "Soft Clipper" => {
+            let drive = 1.0 + amt * 5.0;
+            let norm = drive.tanh().max(1e-4);
+            for s in samples.iter_mut() {
+                *s = (*s * drive).tanh() / norm;
+            }
+        }
+        "Limiter" => {
+            // Brickwall ceiling ranging from 0.0 dBFS down to -6.0 dBFS.
+            let ceiling = 10.0_f32.powf((-amt * 6.0) / 20.0);
+            for s in samples.iter_mut() {
+                *s = s.clamp(-ceiling, ceiling);
+            }
+        }
+        "Noise Reduction" => {
+            let thresh = 0.005 + amt * 0.08;
+            for s in samples.iter_mut() {
+                let a = s.abs();
+                if a < thresh {
+                    let att = (a / thresh).powi(2);
+                    *s *= att;
+                }
+            }
+        }
+        "Stereo Width" if ch >= 2 => {
+            let width = amt * 2.0; // 0.0 = mono, 0.5 = original, 1.0 = wide
+            for frame in samples.chunks_exact_mut(ch) {
+                let mid = 0.5 * (frame[0] + frame[1]);
+                let side = 0.5 * (frame[0] - frame[1]) * width;
+                frame[0] = (mid + side).clamp(-1.0, 1.0);
+                frame[1] = (mid - side).clamp(-1.0, 1.0);
+            }
+        }
+        "Stereo Fixer" if ch >= 2 => {
+            for frame in samples.chunks_exact_mut(ch) {
+                let mono = 0.5 * (frame[0] + frame[1]);
+                frame[0] = frame[0] * (1.0 - amt) + mono * amt;
+                frame[1] = frame[1] * (1.0 - amt) + mono * amt;
+            }
+        }
+        "LFE Filter" => {
+            // One-pole low-pass around 120 Hz.
+            let alpha = (2.0 * std::f32::consts::PI * 120.0 / sr).clamp(0.001, 0.99);
+            let mut state = [0.0_f32; 8];
+            for frame in samples.chunks_exact_mut(ch) {
+                for (c, s) in frame.iter_mut().enumerate().take(8) {
+                    state[c] += alpha * (*s - state[c]);
+                    *s = *s * (1.0 - amt) + state[c] * amt;
+                }
+            }
+        }
+        "Fairlight EQ" | "Vocal Channel" => {
+            // High-pass rumble cut (~100 Hz) + gentle presence blend.
+            let alpha = (2.0 * std::f32::consts::PI * 100.0 / sr).clamp(0.001, 0.99);
+            let mut lp = [0.0_f32; 8];
+            let boost = 1.0 + amt * 0.4;
+            for frame in samples.chunks_exact_mut(ch) {
+                for (c, s) in frame.iter_mut().enumerate().take(8) {
+                    lp[c] += alpha * (*s - lp[c]);
+                    let hp = *s - lp[c];
+                    *s = (*s * (1.0 - amt) + hp * boost * amt).clamp(-1.0, 1.0);
+                }
+            }
+        }
+        "Multiband Compressor" => {
+            let thresh = 0.5 - amt * 0.3;
+            let ratio = 2.0 + amt * 4.0;
+            for s in samples.iter_mut() {
+                let a = s.abs();
+                if a > thresh {
+                    let over = a - thresh;
+                    let compressed = thresh + over / ratio;
+                    *s = s.signum() * compressed;
+                }
+            }
+        }
+        "Echo" => {
+            let delay_frames = ((sr * 0.22) as usize).max(1);
+            let delay_len = delay_frames * ch;
+            if samples.len() > delay_len {
+                let fb = 0.25 + amt * 0.4;
+                for i in delay_len..samples.len() {
+                    let wet = samples[i - delay_len] * fb;
+                    samples[i] = (samples[i] + wet).clamp(-1.0, 1.0);
+                }
+            }
+        }
+        "Reverb" => {
+            // Lightweight multi-tap Schroeder-style comb diffusion tail.
+            let taps = [0.037_f32, 0.059_f32, 0.083_f32];
+            for (ti, &t_sec) in taps.iter().enumerate() {
+                let dlen = ((sr * t_sec) as usize).max(1) * ch;
+                let gain = (0.28 - ti as f32 * 0.06) * amt;
+                if samples.len() > dlen {
+                    for i in dlen..samples.len() {
+                        samples[i] = (samples[i] + samples[i - dlen] * gain).clamp(-1.0, 1.0);
+                    }
+                }
+            }
+        }
+        "Flanger" => {
+            let max_d = ((sr * 0.005) as usize).max(2);
+            let orig = samples.to_vec();
+            let total_frames = samples.len() / ch;
+            for f in 0..total_frames {
+                let lfo = 0.5 * (1.0 + (2.0 * std::f32::consts::PI * 0.5 * f as f32 / sr).sin());
+                let df = (lfo * max_d as f32) as usize;
+                let src_f = f.saturating_sub(df);
+                for c in 0..ch {
+                    let idx = f * ch + c;
+                    let src = src_f * ch + c;
+                    samples[idx] = (orig[idx] * (1.0 - 0.5 * amt) + orig[src] * 0.5 * amt).clamp(-1.0, 1.0);
+                }
+            }
+        }
+        "Modulation" => {
+            let rate_hz = 2.0 + amt * 8.0;
+            let total_frames = samples.len() / ch;
+            for f in 0..total_frames {
+                let m = 1.0 - amt * 0.5 * (1.0 - (2.0 * std::f32::consts::PI * rate_hz * f as f32 / sr).sin());
+                for c in 0..ch {
+                    samples[f * ch + c] *= m;
+                }
+            }
+        }
+        "Pitch" => {
+            // Lightweight resampling pitch shift within +/- 6 semitones.
+            let ratio = 1.0 + (amt - 0.5) * 0.5;
+            let orig = samples.to_vec();
+            let total_frames = samples.len() / ch;
+            for f in 0..total_frames {
+                let src = ((f as f32 * ratio) as usize).min(total_frames.saturating_sub(1));
+                for c in 0..ch {
+                    samples[f * ch + c] = orig[src * ch + c];
+                }
+            }
+        }
+        // Metering/monitoring/sampler processors pass audio through unmodified.
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod parity_audio_tests {
     use super::*;
+
+    #[test]
+    fn studio_audio_fx_kernels_transform_signal() {
+        let mut loud = vec![0.9_f32, -0.9_f32, 0.8_f32, -0.8_f32];
+        apply_studio_audio_fx("Limiter", &mut loud, 48_000, 2, 1.0);
+        let ceiling = 10.0_f32.powf(-6.0 / 20.0);
+        assert!(loud.iter().all(|s| s.abs() <= ceiling + 1e-4));
+
+        let mut clip = vec![0.8_f32, -0.8_f32];
+        apply_studio_audio_fx("Soft Clipper", &mut clip, 48_000, 2, 1.0);
+        assert!(clip[0] > 0.0 && clip[0] <= 1.0);
+
+        let mut wide = vec![0.5_f32, -0.5_f32];
+        apply_studio_audio_fx("Stereo Width", &mut wide, 48_000, 2, 0.0);
+        assert!(wide[0].abs() < 1e-5 && wide[1].abs() < 1e-5);
+
+        let mut impulse = vec![0.0_f32; 48_000 * 2];
+        impulse[0] = 1.0;
+        impulse[1] = 1.0;
+        apply_studio_audio_fx("Echo", &mut impulse, 48_000, 2, 1.0);
+        let delay_idx = ((48_000.0_f32 * 0.22) as usize) * 2;
+        assert!(impulse[delay_idx] > 0.2);
+    }
 
     #[test]
     fn scrub_grain_reverses_when_rate_negative_and_silences_at_zero() {
