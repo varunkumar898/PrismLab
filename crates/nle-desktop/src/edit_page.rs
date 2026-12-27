@@ -61,7 +61,12 @@ impl EditPageState {
     }
 }
 
-pub fn draw_edit_toolbar(ui: &mut egui::Ui, state: &mut EditPageState, snap: &EditorSnapshot) {
+pub fn draw_edit_toolbar(
+    ui: &mut egui::Ui,
+    state: &mut EditPageState,
+    snap: &EditorSnapshot,
+    engine: &mut EditorEngine,
+) {
     ui.horizontal_centered(|ui| {
         for (i, label) in [
             "Media Pool",

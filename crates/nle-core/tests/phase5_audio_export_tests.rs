@@ -327,6 +327,7 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
         color_hex: "#3b82f6".to_owned(),
         grade: ColorGrade::default(),
         transform: nle_core::model::ClipTransform::default(),
+        keyframes: Vec::new(),
     };
     let make_project = |clips: Vec<Clip>, muted: bool| Project {
         name: "Mix Test".to_owned(),
@@ -965,6 +966,7 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
         color_hex: "#ffffff".to_owned(),
         grade: ColorGrade::default(),
         transform: nle_core::model::ClipTransform::default(),
+        keyframes: Vec::new(),
     };
     let make_project = |muted: bool| Project {
         name: "Render Test".to_owned(),
