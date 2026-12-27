@@ -45,6 +45,8 @@ pub struct EditorSnapshot {
     #[serde(default)]
     pub meter_levels: (f32, f32),
     #[serde(default)]
+    pub loudness: crate::audio::LoudnessReading,
+    #[serde(default)]
     pub dirty: bool,
 }
 
@@ -127,6 +129,7 @@ pub struct EditorEngine {
     snapping: bool,
     clipboard_clip: Option<Clip>,
     meter_levels: (f32, f32),
+    loudness_meter: crate::audio::LoudnessMeter,
     import_rx: Option<Receiver<ImportProgress>>,
     import_append_to_timeline: bool,
     import_names: Vec<String>,
@@ -189,6 +192,7 @@ impl EditorEngine {
             snapping: true,
             clipboard_clip: None,
             meter_levels: (0.0, 0.0),
+            loudness_meter: crate::audio::LoudnessMeter::new(),
             import_rx: None,
             import_append_to_timeline: false,
             import_names: Vec::new(),
@@ -317,6 +321,7 @@ impl EditorEngine {
             snapping: true,
             clipboard_clip: None,
             meter_levels: (0.0, 0.0),
+            loudness_meter: crate::audio::LoudnessMeter::new(),
             import_rx: None,
             import_append_to_timeline: false,
             import_names: Vec::new(),
@@ -1137,6 +1142,7 @@ impl EditorEngine {
             last_status: self.last_status.clone(),
             waveform_samples: self.waveform_samples.clone(),
             meter_levels: self.meter_levels,
+            loudness: self.loudness_meter.reading(),
             dirty: self.dirty,
         }
     }
@@ -1155,6 +1161,61 @@ impl EditorEngine {
             }
             self.mark_view_changed();
         }
+    }
+
+    /// Scrubs the playhead to `frame` with bidirectional velocity `rate` (`[-8.0, +8.0]`),
+    /// reading a Hann-windowed PCM grain from `audio_cache`, feeding `loudness_meter`,
+    /// and updating live stereo `meter_levels` even when paused.
+    pub fn scrub_playhead(&mut self, frame: i64, velocity_rate: f32) -> (f32, f32) {
+        let prev = self.project.timeline.playhead_frame;
+        self.set_playhead(frame);
+        let rate = if velocity_rate.abs() > 1e-3 {
+            velocity_rate
+        } else {
+            (self.project.timeline.playhead_frame - prev) as f32
+        };
+        let fps = f64::from(self.project.timeline.fps.max(1));
+        let tl_frame = self.project.timeline.playhead_frame;
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+
+        for track in &self.project.timeline.tracks {
+            if track.kind != TrackKind::Audio || track.muted {
+                continue;
+            }
+            for clip in &track.clips {
+                if tl_frame < clip.start_frame || tl_frame >= clip.end_frame() {
+                    continue;
+                }
+                let Some(aid) = clip.asset_id else {
+                    continue;
+                };
+                let Some(buf) = self.audio_cache.get(&aid) else {
+                    continue;
+                };
+                let local_secs =
+                    (tl_frame - clip.start_frame + clip.source_in_frame).max(0) as f64 / fps;
+                let center = (local_secs * f64::from(buf.sample_rate)) as usize;
+                let grain_frames = ((buf.sample_rate as usize) / 40).max(64);
+                let (grain, (gl, gr)) =
+                    crate::audio::read_scrub_grain(buf, center, rate, grain_frames);
+                self.loudness_meter.push_interleaved(&grain, 2);
+                peak_l = peak_l.max(gl);
+                peak_r = peak_r.max(gr);
+            }
+        }
+        self.meter_levels = (peak_l.clamp(0.0, 1.0), peak_r.clamp(0.0, 1.0));
+        self.meter_levels
+    }
+
+    /// Resets the integrated BS.1770-1 loudness meter accumulators and true peak hold.
+    pub fn reset_loudness_meter(&mut self) {
+        self.loudness_meter.reset();
+    }
+
+    /// Pauses or resumes BS.1770-1 loudness accumulation.
+    pub fn set_loudness_paused(&mut self, paused: bool) {
+        self.loudness_meter.set_paused(paused);
     }
 
     /// Returns `(hits, misses)` from the active decoded-frame LRU cache, if initialized.

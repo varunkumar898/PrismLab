@@ -1252,7 +1252,7 @@ pub fn draw_edit_page(
                 );
 
                 if let Some(frame) = scrub_frame {
-                    engine.set_playhead(frame);
+                    engine.scrub_playhead(frame, 0.0);
                 }
                 if let Some(cid) = clicked_clip {
                     engine.select_clip(Some(cid));

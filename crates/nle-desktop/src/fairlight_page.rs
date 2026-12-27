@@ -120,27 +120,37 @@ pub fn draw_fairlight_page(
     }
     let gain = 10.0_f32.powf(state.master_db / 20.0_f32);
     let peak = (snap.meter_levels.0.max(snap.meter_levels.1) * gain).clamp(0.0_f32, 1.0_f32);
-    let loudness_text = if snap.playing && peak > 0.0001_f32 {
+    let lufs = snap.loudness;
+    let loudness_text = if lufs.integrated_lufs > -69.5_f32 || (snap.playing && peak > 0.0001_f32) {
+        format!(
+            "S:{:.1}  I:{:.1} LUFS  LRA:{:.1}  TP:{:.1}",
+            lufs.short_term_lufs, lufs.integrated_lufs, lufs.range_lu, lufs.true_peak_dbfs
+        )
+    } else if snap.playing && peak > 0.0001_f32 {
         format!("{:.1} dBFS", 20.0_f32 * peak.log10())
     } else {
-        "— dBFS".to_owned()
+        "S:—  I:— LUFS  LRA:0.0  TP:-100".to_owned()
     };
     p.text(
-        Pos2::new(m_rect.right() - 255.0_f32, m_rect.top() + 8.0_f32),
+        Pos2::new(m_rect.right() - 290.0_f32, m_rect.top() + 8.0_f32),
         Align2::LEFT_TOP,
-        "Bus 1    Control Room    Loudness BS.1770-1 (dBFS)",
+        "Bus 1    Control Room    Loudness BS.1770-1",
         FontId::proportional(10.0_f32),
         theme::TEXT_SECONDARY,
     );
     p.text(
-        Pos2::new(m_rect.right() - 135.0_f32, m_rect.center().y),
+        Pos2::new(m_rect.right() - 150.0_f32, m_rect.center().y),
         Align2::CENTER_CENTER,
         loudness_text,
-        FontId::monospace(12.0_f32),
-        if snap.playing && peak > 0.0001_f32 { theme::ACCENT_GREEN } else { theme::TEXT_MUTED },
+        FontId::monospace(10.5_f32),
+        if lufs.integrated_lufs > -69.5_f32 || (snap.playing && peak > 0.0001_f32) {
+            theme::ACCENT_GREEN
+        } else {
+            theme::TEXT_MUTED
+        },
     );
     p.text(
-        Pos2::new(m_rect.right() - 255.0_f32, m_rect.bottom() - 18.0_f32),
+        Pos2::new(m_rect.right() - 290.0_f32, m_rect.bottom() - 18.0_f32),
         Align2::LEFT_BOTTOM,
         format!("FX Rack: {} processors  ·  Chain: FX -> DY -> EQ", nle_core::FAIRLIGHT_FX_CATALOG.len()),
         FontId::proportional(9.5_f32),

@@ -901,7 +901,7 @@ pub fn read_scrub_grain(
 }
 
 /// Real-time ITU-R BS.1770-1 loudness readout snapshot.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LoudnessReading {
     pub momentary_lufs: f32,
     pub short_term_lufs: f32,
