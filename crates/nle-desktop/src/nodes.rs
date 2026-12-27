@@ -1,5 +1,5 @@
 use crate::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BG_PANEL_RAISED, BG_VIEWER, BORDER,
+    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BORDER,
     BORDER_STRONG, TEXT_MUTED, TEXT_PRIMARY,
 };
 use eframe::egui::{
@@ -204,45 +204,67 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(rect, CornerRadius::same(2), BG_VIEWER);
+    painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(20, 21, 24));
     painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
 
-    // Subtle studio dot grid
-    let step = 28.0_f32;
+    // Subtle blueprint line grid (minor 24px, major 120px)
+    let step = 24.0_f32;
+    let minor = Stroke::new(1.0_f32, Color32::from_rgb(26, 27, 31));
+    let major = Stroke::new(1.0_f32, Color32::from_rgb(34, 36, 42));
     let mut gx = rect.left() + step;
+    let mut idx = 1_usize;
     while gx < rect.right() {
-        let mut gy = rect.top() + step;
-        while gy < rect.bottom() {
-            painter.circle_filled(Pos2::new(gx, gy), 0.9_f32, Color32::from_rgb(34, 34, 40));
-            gy += step;
-        }
+        let s = if idx % 5 == 0 { major } else { minor };
+        painter.line_segment([Pos2::new(gx, rect.top()), Pos2::new(gx, rect.bottom())], s);
         gx += step;
+        idx += 1;
+    }
+    let mut gy = rect.top() + step;
+    let mut idy = 1_usize;
+    while gy < rect.bottom() {
+        let s = if idy % 5 == 0 { major } else { minor };
+        painter.line_segment([Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)], s);
+        gy += step;
+        idy += 1;
     }
 
-    let node_w = 104.0_f32;
-    let node_h = 38.0_f32;
+    let node_w = 108.0_f32;
+    let node_h = 26.0_f32;
+    let wire_yellow = Color32::from_rgb(232, 206, 54);
 
-    // Draw Bezier links first
+    // Draw Bezier links first with subtle shadow
     for link in &graph.links {
         let from = graph.nodes.iter().find(|n| n.id == link.from);
         let to = graph.nodes.iter().find(|n| n.id == link.to);
         if let (Some(a), Some(b)) = (from, to) {
             let p0 = Pos2::new(rect.left() + a.pos.x + node_w, rect.top() + a.pos.y + node_h * 0.5_f32);
             let p3 = Pos2::new(rect.left() + b.pos.x, rect.top() + b.pos.y + node_h * 0.5_f32);
-            let dx = ((p3.x - p0.x).abs() * 0.45_f32).max(24.0_f32);
+            let dx = ((p3.x - p0.x).abs() * 0.42_f32).max(20.0_f32);
             let p1 = Pos2::new(p0.x + dx, p0.y);
             let p2 = Pos2::new(p3.x - dx, p3.y);
+            let shadow = egui::epaint::CubicBezierShape::from_points_stroke(
+                [
+                    Pos2::new(p0.x, p0.y + 1.5_f32),
+                    Pos2::new(p1.x, p1.y + 1.5_f32),
+                    Pos2::new(p2.x, p2.y + 1.5_f32),
+                    Pos2::new(p3.x, p3.y + 1.5_f32),
+                ],
+                false,
+                Color32::TRANSPARENT,
+                Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
+            );
+            painter.add(shadow);
             let curve = egui::epaint::CubicBezierShape::from_points_stroke(
                 [p0, p1, p2, p3],
                 false,
                 Color32::TRANSPARENT,
-                Stroke::new(1.8_f32, if a.bypassed { BORDER_STRONG } else { ACCENT_BLUE }),
+                Stroke::new(1.8_f32, if a.bypassed { BORDER_STRONG } else { wire_yellow }),
             );
             painter.add(curve);
         }
     }
 
-    // Draw draggable nodes
+    // Draw compact rounded draggable node pills
     let mut clicked_id: Option<u64> = None;
     let mut dragged_delta: Option<(u64, Vec2)> = None;
 
@@ -251,35 +273,55 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
             Pos2::new(rect.left() + node.pos.x, rect.top() + node.pos.y),
             Vec2::new(node_w, node_h),
         );
+        // Drop shadow for crisp panel depth
+        let sh_rect = n_rect.translate(Vec2::new(0.0_f32, 2.0_f32));
+        painter.rect_filled(sh_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+
         let fill = if node.bypassed {
-            Color32::from_rgb(26, 26, 30)
+            Color32::from_rgb(24, 24, 28)
         } else {
-            BG_PANEL_RAISED
+            Color32::from_rgb(38, 40, 46)
         };
         painter.rect_filled(n_rect, CornerRadius::same(3), fill);
 
-        // Top accent bar per node kind
-        let bar_rect = Rect::from_min_size(n_rect.left_top(), Vec2::new(node_w, 4.0_f32));
+        // Subtle left kind accent bar
+        let bar_rect = Rect::from_min_size(
+            Pos2::new(n_rect.left() + 1.0_f32, n_rect.top() + 3.0_f32),
+            Vec2::new(3.0_f32, node_h - 6.0_f32),
+        );
         let bar_col = if node.bypassed { BORDER_STRONG } else { node.kind.accent() };
-        painter.rect_filled(bar_rect, CornerRadius::same(2), bar_col);
+        painter.rect_filled(bar_rect, CornerRadius::same(1), bar_col);
 
         let selected = graph.selected == Some(node.id);
         let border = if selected {
-            Stroke::new(1.6_f32, ACCENT_AMBER)
+            Stroke::new(1.5_f32, ACCENT_RED)
         } else {
-            Stroke::new(1.0_f32, BORDER_STRONG)
+            Stroke::new(1.0_f32, Color32::from_rgb(66, 68, 76))
         };
         painter.rect_stroke(n_rect, CornerRadius::same(3), border, StrokeKind::Inside);
 
-        // Input/Output port dots
-        painter.circle_filled(Pos2::new(n_rect.left(), n_rect.center().y), 3.0_f32, ACCENT_BLUE);
-        painter.circle_filled(Pos2::new(n_rect.right(), n_rect.center().y), 3.0_f32, ACCENT_GREEN);
+        // Input triangle (cyan) & Output square (light slate)
+        let in_pt = Pos2::new(n_rect.left() - 1.0_f32, n_rect.center().y);
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(in_pt.x - 4.0_f32, in_pt.y - 3.5_f32),
+                Pos2::new(in_pt.x + 2.5_f32, in_pt.y),
+                Pos2::new(in_pt.x - 4.0_f32, in_pt.y + 3.5_f32),
+            ],
+            Color32::from_rgb(76, 178, 224),
+            Stroke::NONE,
+        ));
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(n_rect.right() + 1.0_f32, n_rect.center().y), Vec2::splat(6.0_f32)),
+            CornerRadius::same(1),
+            Color32::from_rgb(176, 180, 190),
+        );
 
         painter.text(
-            Pos2::new(n_rect.center().x, n_rect.center().y + 2.0_f32),
+            Pos2::new(n_rect.center().x + 2.0_f32, n_rect.center().y),
             Align2::CENTER_CENTER,
             if node.bypassed { format!("{} (OFF)", node.name) } else { node.name.clone() },
-            FontId::proportional(10.5_f32),
+            FontId::proportional(10.0_f32),
             if node.bypassed { TEXT_MUTED } else { TEXT_PRIMARY },
         );
 
