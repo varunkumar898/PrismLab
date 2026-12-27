@@ -164,6 +164,24 @@ impl Default for ClipTransform {
     }
 }
 
+/// Reads a keyframe-able parameter (`KEYFRAME_PARAMS` key) from a transform.
+#[must_use]
+pub fn transform_param(tr: &ClipTransform, key: &str) -> Option<f32> {
+    match key {
+        "pos_x" => Some(tr.pos_x),
+        "pos_y" => Some(tr.pos_y),
+        "scale_x" => Some(tr.scale_x),
+        "scale_y" => Some(tr.scale_y),
+        "rotation" => Some(tr.rotation_deg),
+        "opacity" => Some(tr.opacity),
+        "crop_left" => Some(tr.crop_left),
+        "crop_right" => Some(tr.crop_right),
+        "crop_top" => Some(tr.crop_top),
+        "crop_bottom" => Some(tr.crop_bottom),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transition {
     pub id: u64,
@@ -196,13 +214,42 @@ pub struct Clip {
     pub keyframes: Vec<(String, i64, f32)>,
 }
 
+/// Animatable clip parameters stored in [`Clip::keyframes`] as `(param_key, clip_local_frame, value)`.
+pub const KEYFRAME_PARAMS: [(&str, &str); 10] = [
+    ("pos_x", "Pos X"),
+    ("pos_y", "Pos Y"),
+    ("scale_x", "Scale X"),
+    ("scale_y", "Scale Y"),
+    ("rotation", "Rotate"),
+    ("opacity", "Opacity"),
+    ("crop_left", "Crop L"),
+    ("crop_right", "Crop R"),
+    ("crop_top", "Crop T"),
+    ("crop_bottom", "Crop B"),
+];
+
 impl Clip {
     #[must_use]
     pub const fn end_frame(&self) -> i64 {
         self.start_frame.saturating_add(self.duration_frames)
     }
 
-    /// Evaluates keyframes at the given frame for a specific parameter.
+    /// Returns true when at least one keyframe exists for `param`.
+    #[must_use]
+    pub fn has_keyframes(&self, param: &str) -> bool {
+        self.keyframes.iter().any(|(p, _, _)| p == param)
+    }
+
+    /// Returns the value of a keyframe exactly at `frame` (clip-local) for `param`, if present.
+    #[must_use]
+    pub fn keyframe_at(&self, param: &str, frame: i64) -> Option<f32> {
+        self.keyframes
+            .iter()
+            .find(|(p, f, _)| p == param && *f == frame)
+            .map(|(_, _, v)| *v)
+    }
+
+    /// Evaluates keyframes at the given clip-local frame for a specific parameter.
     /// Returns the keyframe value at `frame`, clamped to first/last keyframe values.
     /// If no keyframes exist for this parameter, returns 0.0.
     #[must_use]
@@ -241,6 +288,45 @@ impl Clip {
             }
         }
         0.0
+    }
+
+    /// Evaluates the clip's effective transform at `local_frame` (frames since clip start).
+    /// Static transform values are used for any parameter without keyframes; animated
+    /// parameters are linearly interpolated between their surrounding keyframes.
+    #[must_use]
+    pub fn eval_transform(&self, local_frame: i64) -> ClipTransform {
+        let mut tr = self.transform.clone();
+        if self.has_keyframes("pos_x") {
+            tr.pos_x = self.eval_parameter("pos_x", local_frame);
+        }
+        if self.has_keyframes("pos_y") {
+            tr.pos_y = self.eval_parameter("pos_y", local_frame);
+        }
+        if self.has_keyframes("scale_x") {
+            tr.scale_x = self.eval_parameter("scale_x", local_frame);
+        }
+        if self.has_keyframes("scale_y") {
+            tr.scale_y = self.eval_parameter("scale_y", local_frame);
+        }
+        if self.has_keyframes("rotation") {
+            tr.rotation_deg = self.eval_parameter("rotation", local_frame);
+        }
+        if self.has_keyframes("opacity") {
+            tr.opacity = self.eval_parameter("opacity", local_frame);
+        }
+        if self.has_keyframes("crop_left") {
+            tr.crop_left = self.eval_parameter("crop_left", local_frame);
+        }
+        if self.has_keyframes("crop_right") {
+            tr.crop_right = self.eval_parameter("crop_right", local_frame);
+        }
+        if self.has_keyframes("crop_top") {
+            tr.crop_top = self.eval_parameter("crop_top", local_frame);
+        }
+        if self.has_keyframes("crop_bottom") {
+            tr.crop_bottom = self.eval_parameter("crop_bottom", local_frame);
+        }
+        tr
     }
 }
 
