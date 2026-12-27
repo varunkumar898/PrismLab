@@ -83,3 +83,115 @@ pub fn draw_page_icon(painter: &Painter, page: Page, center: Pos2, size: f32, co
         }
     }
 }
+
+/// Embedded-audio music-note badge for Media Pool clip thumbnails.
+#[allow(dead_code)]
+pub fn draw_badge_audio_note(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    let r = size * 0.4_f32;
+    let stem_x = center.x + r * 0.35_f32;
+    painter.circle_filled(Pos2::new(center.x - r * 0.15_f32, center.y + r * 0.55_f32), r * 0.36_f32, color);
+    painter.line_segment(
+        [Pos2::new(stem_x, center.y + r * 0.5_f32), Pos2::new(stem_x, center.y - r * 0.85_f32)],
+        Stroke::new(1.3_f32, color),
+    );
+    painter.line_segment(
+        [Pos2::new(stem_x, center.y - r * 0.85_f32), Pos2::new(stem_x + r * 0.65_f32, center.y - r * 0.45_f32)],
+        Stroke::new(1.3_f32, color),
+    );
+}
+
+/// Linked A/V chain-link badge rendered on synchronized video/audio clips.
+#[allow(dead_code)]
+pub fn draw_badge_link(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    let s = Stroke::new(1.1_f32, color);
+    let r = size * 0.28_f32;
+    let left = Rect::from_center_size(Pos2::new(center.x - r * 0.65_f32, center.y), Vec2::new(r * 1.9_f32, r * 1.15_f32));
+    let right = Rect::from_center_size(Pos2::new(center.x + r * 0.65_f32, center.y), Vec2::new(r * 1.9_f32, r * 1.15_f32));
+    painter.rect_stroke(left, CornerRadius::same(2), s, StrokeKind::Inside);
+    painter.rect_stroke(right, CornerRadius::same(2), s, StrokeKind::Inside);
+}
+
+/// FX sparkle diamond badge indicating an attached node graph.
+#[allow(dead_code)]
+pub fn draw_badge_fx(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    let r = size * 0.46_f32;
+    let pts = vec![
+        Pos2::new(center.x, center.y - r),
+        Pos2::new(center.x + r * 0.3_f32, center.y - r * 0.3_f32),
+        Pos2::new(center.x + r, center.y),
+        Pos2::new(center.x + r * 0.3_f32, center.y + r * 0.3_f32),
+        Pos2::new(center.x, center.y + r),
+        Pos2::new(center.x - r * 0.3_f32, center.y + r * 0.3_f32),
+        Pos2::new(center.x - r, center.y),
+        Pos2::new(center.x - r * 0.3_f32, center.y - r * 0.3_f32),
+    ];
+    painter.add(eframe::egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
+/// Active-timeline top-left red check-mark corner badge.
+#[allow(dead_code)]
+pub fn draw_badge_active_check(painter: &Painter, rect: Rect, color: Color32) {
+    let s = 14.0_f32;
+    let tri = vec![
+        rect.left_top(),
+        Pos2::new(rect.left() + s, rect.top()),
+        Pos2::new(rect.left(), rect.top() + s),
+    ];
+    painter.add(eframe::egui::Shape::convex_polygon(tri, color, Stroke::NONE));
+    let ck = Stroke::new(1.2_f32, Color32::WHITE);
+    painter.line_segment([Pos2::new(rect.left() + 2.2_f32, rect.top() + 5.0_f32), Pos2::new(rect.left() + 4.2_f32, rect.top() + 7.2_f32)], ck);
+    painter.line_segment([Pos2::new(rect.left() + 4.2_f32, rect.top() + 7.2_f32), Pos2::new(rect.left() + 7.8_f32, rect.top() + 2.8_f32)], ck);
+}
+
+/// Studio transport glyph types shared across all 8 page viewers.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportIcon {
+    Play,
+    Pause,
+    Stop,
+    JumpStart,
+    JumpEnd,
+}
+
+/// Draws a crisp monochrome transport control icon centered at `center`.
+#[allow(dead_code)]
+pub fn draw_transport_icon(painter: &Painter, icon: TransportIcon, center: Pos2, size: f32, color: Color32) {
+    let r = size * 0.38_f32;
+    match icon {
+        TransportIcon::Play => {
+            let pts = vec![
+                Pos2::new(center.x - r * 0.65_f32, center.y - r),
+                Pos2::new(center.x + r, center.y),
+                Pos2::new(center.x - r * 0.65_f32, center.y + r),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        TransportIcon::Pause => {
+            let bar = Vec2::new(r * 0.45_f32, r * 1.9_f32);
+            painter.rect_filled(Rect::from_center_size(Pos2::new(center.x - r * 0.45_f32, center.y), bar), CornerRadius::ZERO, color);
+            painter.rect_filled(Rect::from_center_size(Pos2::new(center.x + r * 0.45_f32, center.y), bar), CornerRadius::ZERO, color);
+        }
+        TransportIcon::Stop => {
+            painter.rect_filled(Rect::from_center_size(center, Vec2::splat(r * 1.7_f32)), CornerRadius::ZERO, color);
+        }
+        TransportIcon::JumpStart => {
+            painter.rect_filled(Rect::from_center_size(Pos2::new(center.x - r * 0.75_f32, center.y), Vec2::new(1.8_f32, r * 1.9_f32)), CornerRadius::ZERO, color);
+            let pts = vec![
+                Pos2::new(center.x + r * 0.85_f32, center.y - r * 0.9_f32),
+                Pos2::new(center.x - r * 0.45_f32, center.y),
+                Pos2::new(center.x + r * 0.85_f32, center.y + r * 0.9_f32),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        TransportIcon::JumpEnd => {
+            painter.rect_filled(Rect::from_center_size(Pos2::new(center.x + r * 0.75_f32, center.y), Vec2::new(1.8_f32, r * 1.9_f32)), CornerRadius::ZERO, color);
+            let pts = vec![
+                Pos2::new(center.x - r * 0.85_f32, center.y - r * 0.9_f32),
+                Pos2::new(center.x + r * 0.45_f32, center.y),
+                Pos2::new(center.x - r * 0.85_f32, center.y + r * 0.9_f32),
+            ];
+            painter.add(eframe::egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+    }
+}

@@ -4,26 +4,34 @@ use eframe::egui::{
 };
 use std::sync::Arc;
 
-// Clean neutral dark slate studio palette
-pub const BG_BAR: Color32 = Color32::from_rgb(31, 32, 36);
-pub const BG_CANVAS: Color32 = Color32::from_rgb(24, 24, 28);
-pub const BG_PANEL: Color32 = Color32::from_rgb(40, 40, 46);
-pub const BG_PANEL_RAISED: Color32 = Color32::from_rgb(46, 46, 53);
-pub const BG_HEADER: Color32 = Color32::from_rgb(31, 32, 36);
-pub const BG_LANE: Color32 = Color32::from_rgb(30, 30, 34);
-pub const BG_VIEWER: Color32 = Color32::from_rgb(20, 20, 22);
-pub const BG_TAB_ACTIVE: Color32 = Color32::from_rgb(18, 18, 21);
-pub const BORDER: Color32 = Color32::from_rgb(22, 22, 25);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(56, 56, 64);
+// PrismLab neutral deep-charcoal studio palette
+pub const BG_BAR: Color32 = Color32::from_rgb(27, 28, 32);
+pub const BG_CANVAS: Color32 = Color32::from_rgb(22, 22, 25);
+pub const BG_PANEL: Color32 = Color32::from_rgb(33, 34, 38);
+pub const BG_PANEL_RAISED: Color32 = Color32::from_rgb(42, 43, 49);
+pub const BG_HEADER: Color32 = Color32::from_rgb(27, 28, 32);
+pub const BG_LANE: Color32 = Color32::from_rgb(26, 26, 30);
+pub const BG_VIEWER: Color32 = Color32::from_rgb(17, 17, 19);
+pub const BG_TAB_ACTIVE: Color32 = Color32::from_rgb(15, 15, 18);
+pub const BORDER: Color32 = Color32::from_rgb(18, 18, 21);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(58, 60, 68);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(218, 218, 222);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 156, 164);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(106, 106, 114);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(222, 222, 226);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(160, 162, 170);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(108, 110, 118);
 
 pub const ACCENT_RED: Color32 = Color32::from_rgb(214, 75, 60);
+#[allow(dead_code)]
+pub const ACCENT_ORANGE: Color32 = Color32::from_rgb(232, 118, 54);
 pub const ACCENT_BLUE: Color32 = Color32::from_rgb(122, 134, 150);
+#[allow(dead_code)]
+pub const ACCENT_CYAN: Color32 = Color32::from_rgb(86, 174, 212);
 pub const ACCENT_AMBER: Color32 = Color32::from_rgb(216, 138, 52);
 pub const ACCENT_GREEN: Color32 = Color32::from_rgb(76, 168, 122);
+#[allow(dead_code)]
+pub const CLIP_VIDEO_BLUE: Color32 = Color32::from_rgb(64, 112, 152);
+#[allow(dead_code)]
+pub const CLIP_AUDIO_GREEN: Color32 = Color32::from_rgb(62, 128, 92);
 
 /// Loads Windows native crisp UI fonts (`Segoe UI` + `Consolas`) with safe fallback.
 pub fn install_studio_fonts(ctx: &egui::Context) {

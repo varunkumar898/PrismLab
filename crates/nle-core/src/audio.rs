@@ -819,7 +819,7 @@ pub const DEFAULT_AUDIO_CHAIN_ORDER: [AudioChainStage; 3] = [
     AudioChainStage::Eq,
 ];
 
-/// Complete catalog of Fairlight Audio FX slots observed in DaVinci Resolve 21.
+/// Complete catalog of studio audio FX slots.
 pub const FAIRLIGHT_FX_CATALOG: [&str; 22] = [
     "Echo",
     "Fairlight EQ",

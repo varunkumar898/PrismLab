@@ -596,7 +596,7 @@ pub fn draw_cut_page(
         && let Some(pos) = m_resp.interact_pointer_pos()
     {
         let ratio = ((pos.x - m_lane.left()) / lane_w).clamp(0.0_f32, 1.0_f32);
-        engine.set_playhead((ratio * total_frames).round() as i64);
+        engine.scrub_playhead((ratio * total_frames).round() as i64, 0.0);
     }
 
     for (ti, track) in tl.tracks.iter().enumerate() {
