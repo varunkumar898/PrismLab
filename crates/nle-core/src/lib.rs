@@ -58,8 +58,9 @@ pub use mesh::{
     UserPermission, discover_lan_ipv4, generate_lan_token, mesh_fetch_state, mesh_ping_ms,
 };
 pub use model::{
-    Clip, ClipTransform, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool,
-    Track, TrackKind, Transition, ValidationError, ViewerFocus, next_available_id, validate_project,
+    Clip, ClipTransform, ColorGrade, KEYFRAME_PARAMS, Marker, MediaAsset, Page, Project, Timecode,
+    Timeline, Tool, Track, TrackKind, Transition, ValidationError, ViewerFocus, next_available_id,
+    transform_param, validate_project,
 };
 pub use playback::{
     AudioClock, AvSync, BoundedQueue, DisplayFrame, PlaybackConfig, PlaybackSession, PlaybackStats,

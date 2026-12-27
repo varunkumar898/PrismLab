@@ -6,8 +6,9 @@ use crate::export::{ExportJob, RenderQueue, RenderSource};
 use crate::ffi::{ColorInfo, FfmpegSubprocessAdapter, RationalFps};
 use crate::images::ImageFormat;
 use crate::model::{
-    Clip, ClipTransform, ColorGrade, Marker, MediaAsset, Page, Project, Timecode, Timeline, Tool,
-    Track, TrackKind, Transition, ViewerFocus, next_available_id, validate_project,
+    Clip, ClipTransform, ColorGrade, KEYFRAME_PARAMS, Marker, MediaAsset, Page, Project, Timecode,
+    Timeline, Tool, Track, TrackKind, Transition, ViewerFocus, next_available_id, transform_param,
+    validate_project,
 };
 use crate::plugins::{PluginRegistry, PluginRequest, PluginResponse};
 use crate::shortcuts::Action;
@@ -1044,6 +1045,22 @@ impl EditorEngine {
                     },
                 );
             }
+            // Cross-platform fallback: decode through the ffmpeg subprocess adapter when the
+            // native Media Foundation path is unavailable (non-Windows) or produced nothing.
+            if !self.audio_cache.contains_key(&asset_id)
+                && let Ok(mut dec) = FfmpegSubprocessAdapter::open(&path)
+                && let Ok(samples) = dec.decode_all_audio()
+                && !samples.samples.is_empty()
+            {
+                self.audio_cache.insert(
+                    asset_id,
+                    crate::audio::PcmBuffer {
+                        sample_rate: samples.sample_rate_hz.max(1),
+                        channels: samples.channels.max(1),
+                        samples: samples.samples,
+                    },
+                );
+            }
         }
     }
 
@@ -1407,6 +1424,8 @@ impl EditorEngine {
 
         let prev = self.project.timeline.clone();
         let mut changed = false;
+        let linked_enabled = self.linked_selection;
+        let mut linked_target: Option<(u64, i64, i64, i64)> = None;
 
         for track in &mut self.project.timeline.tracks {
             if track.locked {
@@ -1427,6 +1446,11 @@ impl EditorEngine {
                             clip.start_frame = clip.start_frame.saturating_add(applied);
                             clip.duration_frames = clip.duration_frames.saturating_sub(applied);
                             clip.source_in_frame = clip.source_in_frame.saturating_add(applied);
+                            clip.keyframes = clip
+                                .keyframes
+                                .drain(..)
+                                .filter_map(|(p, f, v)| f.checked_sub(applied).filter(|nf| *nf >= 0).map(|nf| (p, nf, v)))
+                                .collect();
                             changed = true;
                         }
                     }
@@ -1437,12 +1461,46 @@ impl EditorEngine {
                         let new_dur = clip.duration_frames.saturating_add(delta).clamp(1, max_dur);
                         if new_dur != clip.duration_frames {
                             clip.duration_frames = new_dur;
+                            clip.keyframes.retain(|(_, f, _)| *f < new_dur);
                             changed = true;
                         }
                     }
                     _ => {}
                 }
+                if changed && linked_enabled {
+                    if let Some(lid) = clip.linked_clip_id {
+                        linked_target = Some((lid, clip.start_frame, clip.duration_frames, clip.source_in_frame));
+                    }
+                }
                 break;
+            }
+        }
+
+        // Linked audio/video edits stay frame-synchronised with the trimmed clip.
+        if let Some((lid, start, dur, src_in)) = linked_target {
+            for track in &mut self.project.timeline.tracks {
+                if track.locked {
+                    continue;
+                }
+                if let Some(linked) = track.clips.iter_mut().find(|c| c.id == lid) {
+                    let start_shift = start - linked.start_frame;
+                    if start_shift != 0 {
+                        linked.keyframes = linked
+                            .keyframes
+                            .drain(..)
+                            .filter_map(|(p, f, v)| {
+                                f.checked_sub(start_shift)
+                                    .filter(|nf| *nf >= 0)
+                                    .map(|nf| (p, nf, v))
+                            })
+                            .collect();
+                    }
+                    linked.keyframes.retain(|(_, f, _)| *f < dur);
+                    linked.start_frame = start;
+                    linked.duration_frames = dur;
+                    linked.source_in_frame = src_in;
+                    break;
+                }
             }
         }
 
@@ -1678,6 +1736,206 @@ impl EditorEngine {
             self.mark_mutated();
             self.last_status = format!("Updated transform on clip #{target_id}");
         }
+    }
+
+    /// Updates the selected clip's static transform and, for every parameter that already has
+    /// keyframes, upserts a keyframe at the playhead's clip-local frame so inspector edits are
+    /// reflected in the animated result. Undoable.
+    pub fn update_selected_transform_at_playhead(&mut self, transform: ClipTransform) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let playhead = self.project.timeline.playhead_frame;
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.transform = transform.clone();
+                let last = clip.duration_frames.saturating_sub(1).max(0);
+                let local = (playhead - clip.start_frame).clamp(0, last);
+                for (key, _) in KEYFRAME_PARAMS {
+                    if clip.has_keyframes(key)
+                        && let Some(value) = transform_param(&transform, key)
+                    {
+                        if let Some(entry) = clip
+                            .keyframes
+                            .iter_mut()
+                            .find(|(p, f, _)| p == key && *f == local)
+                        {
+                            entry.2 = value;
+                        } else {
+                            clip.keyframes.push((key.to_owned(), local, value));
+                        }
+                    }
+                }
+                clip.keyframes
+                    .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated transform on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Adds or updates a keyframe for `param` at `frame` (clip-local frames) on `clip_id`.
+    /// The mutation is undoable and sorted by parameter then frame.
+    pub fn set_clip_keyframe(&mut self, clip_id: u64, param: &str, frame: i64, value: f32) -> bool {
+        let value = if value.is_finite() { value } else { 0.0 };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                if frame < 0 || frame >= clip.duration_frames {
+                    self.last_status = format!(
+                        "Keyframe frame {frame} outside clip #{clip_id} (0..{})",
+                        clip.duration_frames.max(1)
+                    );
+                    return false;
+                }
+                if let Some(entry) = clip
+                    .keyframes
+                    .iter_mut()
+                    .find(|(p, f, _)| p == param && *f == frame)
+                {
+                    entry.2 = value;
+                } else {
+                    clip.keyframes.push((param.to_owned(), frame, value));
+                }
+                clip.keyframes.sort_by(|a, b| {
+                    a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+                });
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Keyframe '{param}' at {frame}f = {value:.2} on clip #{clip_id}");
+        } else {
+            self.last_status = format!("Keyframe '{param}' not set: clip #{clip_id} not found or locked");
+        }
+        updated
+    }
+
+    /// Removes the keyframe at `frame` (clip-local) for `param` on `clip_id` (undoable).
+    pub fn remove_clip_keyframe(&mut self, clip_id: u64, param: &str, frame: i64) -> bool {
+        let prev = self.project.timeline.clone();
+        let mut removed = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                let before = clip.keyframes.len();
+                clip.keyframes.retain(|(p, f, _)| !(p == param && *f == frame));
+                removed = clip.keyframes.len() != before;
+                break;
+            }
+        }
+        if removed {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Removed keyframe '{param}' at {frame}f on clip #{clip_id}");
+        }
+        removed
+    }
+
+    /// Adds or updates a keyframe for `param` at the playhead on the selected clip.
+    /// Returns `false` when no clip is selected, its track is locked, or the playhead is
+    /// outside the clip; the local frame is clamped to the clip range otherwise.
+    pub fn set_selected_keyframe(&mut self, param: &str, value: f32) -> bool {
+        let Some((clip_id, local)) = self.selected_keyframe_target() else {
+            self.last_status = "Select a clip and place the playhead inside it to add a keyframe".to_owned();
+            return false;
+        };
+        self.set_clip_keyframe(clip_id, param, local, value)
+    }
+
+    /// Toggles a keyframe for `param` at the playhead on the selected clip: removes an
+    /// existing keyframe at that frame, otherwise adds one with `value`.
+    /// Returns the new state (`true` = keyframe present after the call).
+    pub fn toggle_selected_keyframe(&mut self, param: &str, value: f32) -> bool {
+        let Some((clip_id, local)) = self.selected_keyframe_target() else {
+            self.last_status = "Select a clip and place the playhead inside it to add a keyframe".to_owned();
+            return false;
+        };
+        let exists = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .find(|c| c.id == clip_id)
+            .is_some_and(|c| c.keyframe_at(param, local).is_some());
+        if exists {
+            self.remove_clip_keyframe(clip_id, param, local);
+            false
+        } else {
+            self.set_clip_keyframe(clip_id, param, local, value);
+            true
+        }
+    }
+
+    /// Removes every keyframe for `param` on `clip_id` (or all keyframes when `param` is
+    /// `None`). Undoable.
+    pub fn clear_clip_keyframes(&mut self, clip_id: u64, param: Option<&str>) -> bool {
+        let prev = self.project.timeline.clone();
+        let mut removed = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                let before = clip.keyframes.len();
+                if let Some(p) = param {
+                    clip.keyframes.retain(|(key, _, _)| key != p);
+                } else {
+                    clip.keyframes.clear();
+                }
+                removed = clip.keyframes.len() != before;
+                break;
+            }
+        }
+        if removed {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = match param {
+                Some(p) => format!("Cleared keyframes for '{p}' on clip #{clip_id}"),
+                None => format!("Cleared all keyframes on clip #{clip_id}"),
+            };
+        }
+        removed
+    }
+
+    /// Returns `(clip_id, local_frame)` for the selected clip at the playhead, clamping the
+    /// local frame to the clip's valid range. `None` when no clip is selected or it is locked.
+    #[must_use]
+    pub fn selected_keyframe_target(&self) -> Option<(u64, i64)> {
+        let clip_id = self.selected_clip_id?;
+        let playhead = self.project.timeline.playhead_frame;
+        for track in &self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter().find(|c| c.id == clip_id) {
+                let last = clip.duration_frames.saturating_sub(1).max(0);
+                let local = (playhead - clip.start_frame).clamp(0, last);
+                return Some((clip_id, local));
+            }
+        }
+        None
     }
 
     pub fn set_linked_selection(&mut self, enabled: bool) {
@@ -2642,6 +2900,9 @@ impl EditorEngine {
         let ph = self.project.timeline.playhead_frame;
         let prev = self.project.timeline.clone();
         let mut splits = 0_usize;
+        // Original clip id -> id of its right-hand piece, and right piece id -> original id.
+        let mut right_by_original: HashMap<u64, u64> = HashMap::new();
+        let mut original_by_right: HashMap<u64, u64> = HashMap::new();
 
         for track in &mut self.project.timeline.tracks {
             if track.locked {
@@ -2652,11 +2913,15 @@ impl EditorEngine {
                 if ph > clip.start_frame && ph < clip.end_frame() {
                     let left_dur = ph - clip.start_frame;
                     let right_dur = clip.duration_frames - left_dur;
+                    let original_id = clip.id;
                     let new_id = self.next_id;
                     self.next_id += 1;
+                    right_by_original.insert(original_id, new_id);
+                    original_by_right.insert(new_id, original_id);
 
                     let mut left = clip.clone();
                     left.duration_frames = left_dur;
+                    left.keyframes.retain(|(_, f, _)| *f < left_dur);
 
                     let mut right = clip;
                     right.id = new_id;
@@ -2664,6 +2929,12 @@ impl EditorEngine {
                     right.duration_frames = right_dur;
                     right.source_in_frame += left_dur;
                     right.name = format!("{}_B", right.name);
+                    right.keyframes = right
+                        .keyframes
+                        .into_iter()
+                        .filter(|(_, f, _)| *f >= left_dur)
+                        .map(|(p, f, v)| (p, f - left_dur, v))
+                        .collect();
 
                     updated.push(left);
                     updated.push(right);
@@ -2675,7 +2946,20 @@ impl EditorEngine {
             track.clips = updated;
         }
 
+        // A split right-hand piece must point at the matching right-hand piece of its linked
+        // clip (if that companion was split too); left-hand pieces keep pointing at the
+        // companion's original (left) id.
         if splits > 0 {
+            for track in &mut self.project.timeline.tracks {
+                for clip in &mut track.clips {
+                    if original_by_right.contains_key(&clip.id)
+                        && let Some(lid) = clip.linked_clip_id
+                        && let Some(&new_lid) = right_by_original.get(&lid)
+                    {
+                        clip.linked_clip_id = Some(new_lid);
+                    }
+                }
+            }
             self.history.push(prev);
             self.mark_mutated();
             self.last_status = format!("Split {splits} clip(s) at frame {ph}");
