@@ -43,8 +43,13 @@ impl MediaPageState {
         #[cfg(windows)]
         for letter in b'C'..=b'Z' {
             let root = format!("{}:\\", letter as char);
-            if Path::new(&root).is_dir() {
-                folders.push((root.clone(), format!("Drive ({}:)", letter as char)));
+            let root_path = Path::new(&root);
+            if root_path.is_dir() {
+                let label = match nle_core::paths::disk_usage_percent(root_path) {
+                    Some(pct) => format!("Drive ({}:) (Usage: {pct}%)", letter as char),
+                    None => format!("Drive ({}:)", letter as char),
+                };
+                folders.push((root, label));
             }
         }
         if let Ok(entries) = std::fs::read_dir(&default_dir) {

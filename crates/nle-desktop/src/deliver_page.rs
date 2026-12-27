@@ -20,6 +20,7 @@ pub struct DeliverPageState {
     pub bit_depth: BitDepth,
     pub resolution: &'static str,
     pub entire_timeline: bool,
+    pub render_mode: nle_core::RenderMode,
     pub status_msg: String,
     pub left_ratio: f32,
     pub right_ratio: f32,
@@ -45,6 +46,7 @@ impl DeliverPageState {
             bit_depth: BitDepth::Bit8,
             resolution: "1920 x 1080",
             entire_timeline: true,
+            render_mode: nle_core::RenderMode::SingleClip,
             status_msg: String::new(),
             left_ratio: 0.28_f32,
             right_ratio: 0.24_f32,
@@ -175,21 +177,17 @@ pub fn draw_deliver_page(
                                         }
                                     });
                                 ui.label(egui::RichText::new(format!("Frame rate: {} fps", snap.project.timeline.fps)).monospace().size(10.5_f32).color(theme::TEXT_MUTED));
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("Mode:").size(10.5_f32).color(theme::TEXT_SECONDARY));
+                                    ui.radio_value(&mut state.render_mode, nle_core::RenderMode::SingleClip, "Single clip");
+                                    ui.radio_value(&mut state.render_mode, nle_core::RenderMode::IndividualClips, "Individual clips");
+                                });
                                 egui::ComboBox::from_label("Render")
                                     .selected_text(if state.entire_timeline { "Entire Timeline" } else { "In/Out Range" })
                                     .show_ui(ui, |ui| {
                                         ui.selectable_value(&mut state.entire_timeline, true, "Entire Timeline");
                                         ui.selectable_value(&mut state.entire_timeline, false, "In/Out Range");
                                     });
-                                let total_f = snap.project.timeline.total_duration_frames().max(1);
-                                let dur_secs = total_f as f64 / f64::from(snap.project.timeline.fps.max(1));
-                                let est_mb = (24_000.0_f64 * dur_secs) / 8.0 / 1024.0;
-                                ui.label(
-                                    egui::RichText::new(format!("Estimated Size: ~{est_mb:.1} MB"))
-                                        .monospace()
-                                        .size(10.0_f32)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
                                 if state.container == ContainerFormat::PngSequence {
                                     ui.label(egui::RichText::new("PNG sequence: output is a folder of frame_000000.png files").size(9.5_f32).color(theme::TEXT_MUTED));
                                 }

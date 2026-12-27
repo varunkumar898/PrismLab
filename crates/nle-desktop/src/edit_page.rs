@@ -800,13 +800,12 @@ pub fn draw_edit_page(
     } else {
         0.0_f32
     };
+    let mixer_w = if state.show_mixer { 168.0_f32 } else { 0.0_f32 };
     let tl_w = (avail.x
         - param_w
-        - if state.show_parameters {
-            6.0_f32
-        } else {
-            0.0_f32
-        })
+        - mixer_w
+        - if state.show_parameters { 6.0_f32 } else { 0.0_f32 }
+        - if state.show_mixer { 6.0_f32 } else { 0.0_f32 })
     .max(240.0_f32);
 
     ui.horizontal(|ui| {
@@ -1270,6 +1269,62 @@ pub fn draw_edit_page(
                 }
             },
         );
+
+        if state.show_mixer {
+            ui.add_space(6.0_f32);
+            ui.allocate_ui_with_layout(
+                Vec2::new(mixer_w, lower_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(theme::BG_PANEL)
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(mixer_w - 12.0_f32, lower_h - 12.0_f32));
+                            ui.label(
+                                egui::RichText::new("Mixer  ·  FX → DY → EQ")
+                                    .strong()
+                                    .size(10.0_f32)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.separator();
+                            let audio_tracks: Vec<(u64, String, bool)> = snap
+                                .project
+                                .timeline
+                                .tracks
+                                .iter()
+                                .filter(|t| t.kind == TrackKind::Audio)
+                                .map(|t| (t.id, t.name.clone(), t.muted))
+                                .collect();
+                            for (tid, tname, muted) in audio_tracks {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&tname).size(9.5_f32).color(theme::TEXT_PRIMARY));
+                                    if ui
+                                        .selectable_label(muted, egui::RichText::new("M").size(9.0_f32))
+                                        .on_hover_text("Mute track")
+                                        .clicked()
+                                    {
+                                        engine.toggle_track_mute(tid);
+                                    }
+                                });
+                            }
+                            ui.separator();
+                            let (ml, mr) = snap.meter_levels;
+                            ui.label(
+                                egui::RichText::new(format!("L {:.2}   R {:.2}", ml, mr))
+                                    .monospace()
+                                    .size(9.5_f32)
+                                    .color(if ml > 0.01 || mr > 0.01 {
+                                        theme::ACCENT_GREEN
+                                    } else {
+                                        theme::TEXT_MUTED
+                                    }),
+                            );
+                        });
+                },
+            );
+        }
     });
 }
 

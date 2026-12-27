@@ -65,6 +65,20 @@ pub fn default_export_dir() -> PathBuf {
     default_media_dir()
 }
 
+/// Returns live volume usage percentage (`0..=100`) for `path` without hardcoded drive stats.
+#[must_use]
+pub fn disk_usage_percent(path: &std::path::Path) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        crate::native::win_sys::disk_usage_percent(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Sanitizes a project name into a safe single-segment filename stem.
 #[must_use]
 pub fn sanitize_filename_stem(name: &str) -> String {
