@@ -13,6 +13,8 @@
 pub mod win_audio;
 #[cfg(windows)]
 pub mod win_media;
+#[cfg(windows)]
+pub mod win_sys;
 
 /// Returns a human-readable description of the native video backend compiled into this build.
 #[must_use]
