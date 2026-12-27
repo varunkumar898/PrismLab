@@ -265,19 +265,13 @@ pub fn draw_color_page(
                     });
                     ui.add_space(6.0_f32);
                     if state.show_bars {
+                        let group_w = ((left_w - 44.0_f32) / 4.0_f32).max(86.0_f32);
+                        let bars_h = (bot_h - 108.0_f32).max(88.0_f32);
                         ui.horizontal(|ui| {
-                            for (title, val, range, accent) in [
-                                ("LIFT", &mut grade.lift, -1.0_f32..=1.0_f32, Color32::from_rgb(180, 185, 200)),
-                                ("GAMMA", &mut grade.gamma, -1.0_f32..=1.0_f32, theme::ACCENT_CYAN),
-                                ("GAIN", &mut grade.gain, 0.0_f32..=2.0_f32, theme::ACCENT_AMBER),
-                                ("OFFSET", &mut grade.offset, -1.0_f32..=1.0_f32, theme::ACCENT_GREEN),
-                            ] {
-                                ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(title).strong().size(9.5_f32).color(accent));
-                                    ui.label(egui::RichText::new(format!("{:.3}", *val)).monospace().size(9.5_f32).color(theme::TEXT_PRIMARY));
-                                    changed |= ui.add(egui::Slider::new(val, range).vertical().show_value(false)).changed();
-                                });
-                            }
+                            changed |= draw_primary_bar_group(ui, "Lift", &mut grade.lift, -1.0_f32, 1.0_f32, 0.0_f32, group_w, bars_h);
+                            changed |= draw_primary_bar_group(ui, "Gamma", &mut grade.gamma, -1.0_f32, 1.0_f32, 0.0_f32, group_w, bars_h);
+                            changed |= draw_primary_bar_group(ui, "Gain", &mut grade.gain, 0.0_f32, 2.0_f32, 1.0_f32, group_w, bars_h);
+                            changed |= draw_primary_bar_group(ui, "Offset", &mut grade.offset, -1.0_f32, 1.0_f32, 0.0_f32, group_w, bars_h);
                         });
                     } else {
                         let wheel_w = ((left_w - 36.0_f32) / 3.0_f32).max(70.0_f32);
@@ -384,6 +378,149 @@ pub fn draw_color_page(
                 });
         });
     });
+}
+
+/// Renders a studio-style Primaries Color Bars group (`Y`/`R`/`G`/`B` recessed tracks,
+/// colored underline numeric boxes, center zero-tick, and ribbed horizontal jog wheel).
+#[allow(clippy::too_many_arguments)]
+fn draw_primary_bar_group(
+    ui: &mut egui::Ui,
+    title: &str,
+    value: &mut f32,
+    min_v: f32,
+    max_v: f32,
+    default_v: f32,
+    width: f32,
+    bars_height: f32,
+) -> bool {
+    let mut changed = false;
+    let total_h = bars_height + 46.0_f32;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, total_h), Sense::hover());
+    let p = ui.painter_at(rect);
+
+    // Group label + subtle top bevel divider
+    p.text(
+        Pos2::new(rect.center().x, rect.top() + 8.0_f32),
+        Align2::CENTER_CENTER,
+        title,
+        FontId::proportional(11.0_f32),
+        theme::TEXT_PRIMARY,
+    );
+
+    let reset_rect = eframe::egui::Rect::from_center_size(
+        Pos2::new(rect.right() - 10.0_f32, rect.top() + 8.0_f32),
+        Vec2::splat(14.0_f32),
+    );
+    let reset_resp = ui.interact(reset_rect, ui.id().with((title, "reset")), Sense::click());
+    p.text(
+        reset_rect.center(),
+        Align2::CENTER_CENTER,
+        "↺",
+        FontId::proportional(10.5_f32),
+        if reset_resp.hovered() { Color32::WHITE } else { theme::TEXT_MUTED },
+    );
+    if reset_resp.clicked() {
+        *value = default_v;
+        changed = true;
+    }
+
+    let channels = [
+        (Color32::from_rgb(228, 230, 235), Color32::from_rgb(130, 132, 140)), // Y (luma)
+        (Color32::from_rgb(214, 62, 62), Color32::from_rgb(110, 32, 32)),    // R
+        (Color32::from_rgb(66, 196, 98), Color32::from_rgb(32, 96, 48)),     // G
+        (Color32::from_rgb(68, 126, 232), Color32::from_rgb(34, 64, 120)),   // B
+    ];
+
+    let track_top = rect.top() + 20.0_f32;
+    let track_h = (bars_height - 24.0_f32).max(48.0_f32);
+    let col_w = (width - 10.0_f32) / 4.0_f32;
+    let span = (max_v - min_v).max(1e-4);
+    let norm = ((*value - min_v) / span).clamp(0.0_f32, 1.0_f32);
+    let mid_y = track_top + track_h * 0.5_f32;
+
+    for (ci, (bright, dark)) in channels.iter().enumerate() {
+        let cx = rect.left() + 5.0_f32 + col_w * (ci as f32 + 0.5_f32);
+        let slot = eframe::egui::Rect::from_min_max(
+            Pos2::new(cx - 5.0_f32, track_top),
+            Pos2::new(cx + 5.0_f32, track_top + track_h),
+        );
+        // Recessed vertical well + inner border depth
+        p.rect_filled(slot, CornerRadius::same(2), Color32::from_rgb(14, 14, 17));
+        p.rect_stroke(slot, CornerRadius::same(2), Stroke::new(1.0_f32, Color32::from_rgb(52, 54, 60)), StrokeKind::Inside);
+
+        // Center zero-reference line
+        p.line_segment(
+            [Pos2::new(slot.left() - 2.0_f32, mid_y), Pos2::new(slot.right() + 2.0_f32, mid_y)],
+            Stroke::new(1.0_f32, Color32::from_rgb(76, 78, 86)),
+        );
+
+        // Active colored bar fill from center to value
+        let val_y = track_top + track_h * (1.0_f32 - norm);
+        let fill_top = val_y.min(mid_y);
+        let fill_bot = val_y.max(mid_y);
+        if fill_bot - fill_top > 1.0_f32 {
+            let fill = eframe::egui::Rect::from_min_max(
+                Pos2::new(slot.left() + 2.0_f32, fill_top),
+                Pos2::new(slot.right() - 2.0_f32, fill_bot),
+            );
+            p.rect_filled(fill, CornerRadius::same(1), *dark);
+        }
+
+        // Tactile thumb cap with bright bevel
+        let thumb = eframe::egui::Rect::from_center_size(Pos2::new(cx, val_y), Vec2::new(12.0_f32, 5.0_f32));
+        p.rect_filled(thumb, CornerRadius::same(1), *bright);
+
+        // Recessed numeric readout box + colored underline
+        let box_rect = eframe::egui::Rect::from_min_size(
+            Pos2::new(cx - (col_w * 0.44_f32).max(16.0_f32), track_top + track_h + 6.0_f32),
+            Vec2::new((col_w * 0.88_f32).max(32.0_f32), 16.0_f32),
+        );
+        p.rect_filled(box_rect, CornerRadius::same(2), Color32::from_rgb(16, 16, 19));
+        p.line_segment(
+            [Pos2::new(box_rect.left() + 1.0_f32, box_rect.bottom()), Pos2::new(box_rect.right() - 1.0_f32, box_rect.bottom())],
+            Stroke::new(2.0_f32, *bright),
+        );
+        p.text(
+            box_rect.center(),
+            Align2::CENTER_CENTER,
+            format!("{:.2}", *value),
+            FontId::monospace(8.5_f32),
+            theme::TEXT_PRIMARY,
+        );
+
+        let resp = ui.interact(slot.expand(3.0_f32), ui.id().with((title, "ch", ci)), Sense::drag());
+        if resp.dragged() {
+            let delta_v = -(resp.drag_delta().y / track_h.max(1.0_f32)) * span;
+            *value = (*value + delta_v).clamp(min_v, max_v);
+            changed = true;
+        }
+    }
+
+    // Ribbed horizontal jog wheel beneath the readout row
+    let jog_rect = eframe::egui::Rect::from_min_size(
+        Pos2::new(rect.left() + 8.0_f32, track_top + track_h + 27.0_f32),
+        Vec2::new((width - 16.0_f32).max(36.0_f32), 11.0_f32),
+    );
+    p.rect_filled(jog_rect, CornerRadius::same(5), Color32::from_rgb(16, 16, 20));
+    p.rect_stroke(jog_rect, CornerRadius::same(5), Stroke::new(1.0_f32, Color32::from_rgb(56, 58, 66)), StrokeKind::Inside);
+    let ribs = ((jog_rect.width() / 4.5_f32) as usize).max(4);
+    for r in 1..ribs {
+        let rx = jog_rect.left() + (r as f32 / ribs as f32) * jog_rect.width();
+        p.line_segment(
+            [Pos2::new(rx, jog_rect.top() + 2.0_f32), Pos2::new(rx, jog_rect.bottom() - 2.0_f32)],
+            Stroke::new(1.0_f32, Color32::from_rgb(66, 68, 76)),
+        );
+    }
+    let jog_resp = ui.interact(jog_rect, ui.id().with((title, "jog")), Sense::drag());
+    if jog_resp.hovered() || jog_resp.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    }
+    if jog_resp.dragged() {
+        *value = (*value + jog_resp.drag_delta().x * 0.004_f32 * span).clamp(min_v, max_v);
+        changed = true;
+    }
+
+    changed
 }
 
 fn draw_color_wheel(ui: &mut egui::Ui, label: &str, value: &mut f32, width: f32, height: f32) -> bool {
