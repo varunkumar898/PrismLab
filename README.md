@@ -69,6 +69,19 @@ cargo run -p nle-desktop --bin PrismLab
 powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1 -Version 0.1.0
 ```
 
+### Multi-OS & Multi-Arch Releases (`.github/workflows/release.yml`)
+
+Tagging a release (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or running **Actions → Multi-OS Release** builds and publishes SHA-256-verified archives for all 6 targets:
+
+| OS | Architecture | Rust Target | Package |
+|---|---|---|---|
+| Windows | `x86_64` | `x86_64-pc-windows-msvc` | `PrismLab-windows-x86_64.zip` |
+| Windows | `ARM64` | `aarch64-pc-windows-msvc` | `PrismLab-windows-aarch64.zip` |
+| macOS | `x86_64` | `x86_64-apple-darwin` | `PrismLab-macos-x86_64.tar.gz` |
+| macOS | `ARM64` | `aarch64-apple-darwin` | `PrismLab-macos-aarch64.tar.gz` |
+| Linux | `x86_64` | `x86_64-unknown-linux-gnu` | `PrismLab-linux-x86_64.tar.gz` |
+| Linux | `ARM64` | `aarch64-unknown-linux-gnu` | `PrismLab-linux-aarch64.tar.gz` |
+
 ---
 
 ## Development Status
