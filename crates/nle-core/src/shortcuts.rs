@@ -49,29 +49,121 @@ pub struct ShortcutDoc {
 #[must_use]
 pub fn shortcut_catalog() -> Vec<ShortcutDoc> {
     vec![
-        ShortcutDoc { binding: "Shift+2", action: "Media Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+3", action: "Cut Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+4", action: "Edit Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+5", action: "Fusion Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+6", action: "Color Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+7", action: "Fairlight Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+8", action: "Deliver Page", category: "Pages" },
-        ShortcutDoc { binding: "Shift+9", action: "Plugins Page", category: "Pages" },
-        ShortcutDoc { binding: "Space", action: "Play / Pause", category: "Transport" },
-        ShortcutDoc { binding: "J / K / L", action: "Reverse / Stop / Forward Shuttle", category: "Transport" },
-        ShortcutDoc { binding: "Left / Right", action: "Step Frame -1 / +1", category: "Transport" },
-        ShortcutDoc { binding: "Up / Down", action: "Prev / Next Edit Point", category: "Transport" },
-        ShortcutDoc { binding: "Home / End", action: "Timeline Start / End", category: "Transport" },
-        ShortcutDoc { binding: "A", action: "Selection Tool", category: "Edit" },
-        ShortcutDoc { binding: "B", action: "Blade Tool", category: "Edit" },
-        ShortcutDoc { binding: "Ctrl+B", action: "Split Clip at Playhead", category: "Edit" },
-        ShortcutDoc { binding: "I / O", action: "Mark In / Out", category: "Edit" },
-        ShortcutDoc { binding: "Alt+X", action: "Clear In / Out Marks", category: "Edit" },
-        ShortcutDoc { binding: "M", action: "Add Marker", category: "Edit" },
-        ShortcutDoc { binding: "Delete / Backspace", action: "Lift / Ripple Delete", category: "Edit" },
-        ShortcutDoc { binding: "Ctrl+Z / Ctrl+Shift+Z", action: "Undo / Redo", category: "History" },
-        ShortcutDoc { binding: "Shift+Z", action: "Zoom to Fit", category: "View" },
-        ShortcutDoc { binding: "Q", action: "Toggle Source / Timeline Viewer", category: "View" },
+        ShortcutDoc {
+            binding: "Shift+2",
+            action: "Media Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+3",
+            action: "Cut Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+4",
+            action: "Edit Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+5",
+            action: "Fusion Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+6",
+            action: "Color Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+7",
+            action: "Fairlight Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+8",
+            action: "Deliver Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Shift+9",
+            action: "Plugins Page",
+            category: "Pages",
+        },
+        ShortcutDoc {
+            binding: "Space",
+            action: "Play / Pause",
+            category: "Transport",
+        },
+        ShortcutDoc {
+            binding: "J / K / L",
+            action: "Reverse / Stop / Forward Shuttle",
+            category: "Transport",
+        },
+        ShortcutDoc {
+            binding: "Left / Right",
+            action: "Step Frame -1 / +1",
+            category: "Transport",
+        },
+        ShortcutDoc {
+            binding: "Up / Down",
+            action: "Prev / Next Edit Point",
+            category: "Transport",
+        },
+        ShortcutDoc {
+            binding: "Home / End",
+            action: "Timeline Start / End",
+            category: "Transport",
+        },
+        ShortcutDoc {
+            binding: "A",
+            action: "Selection Tool",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "B",
+            action: "Blade Tool",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "Ctrl+B",
+            action: "Split Clip at Playhead",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "I / O",
+            action: "Mark In / Out",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "Alt+X",
+            action: "Clear In / Out Marks",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "M",
+            action: "Add Marker",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "Delete / Backspace",
+            action: "Lift / Ripple Delete",
+            category: "Edit",
+        },
+        ShortcutDoc {
+            binding: "Ctrl+Z / Ctrl+Shift+Z",
+            action: "Undo / Redo",
+            category: "History",
+        },
+        ShortcutDoc {
+            binding: "Shift+Z",
+            action: "Zoom to Fit",
+            category: "View",
+        },
+        ShortcutDoc {
+            binding: "Q",
+            action: "Toggle Source / Timeline Viewer",
+            category: "View",
+        },
     ]
 }
 
@@ -106,9 +198,21 @@ pub fn resolve_shortcut(event: &KeyEvent) -> Option<Action> {
             "4" | "$" => return Some(Action::SwitchPage { page: Page::Edit }),
             "5" | "%" => return Some(Action::SwitchPage { page: Page::Fusion }),
             "6" | "^" => return Some(Action::SwitchPage { page: Page::Color }),
-            "7" | "&" => return Some(Action::SwitchPage { page: Page::Fairlight }),
-            "8" | "*" => return Some(Action::SwitchPage { page: Page::Deliver }),
-            "9" | "(" => return Some(Action::SwitchPage { page: Page::Plugins }),
+            "7" | "&" => {
+                return Some(Action::SwitchPage {
+                    page: Page::Fairlight,
+                });
+            }
+            "8" | "*" => {
+                return Some(Action::SwitchPage {
+                    page: Page::Deliver,
+                });
+            }
+            "9" | "(" => {
+                return Some(Action::SwitchPage {
+                    page: Page::Plugins,
+                });
+            }
             "z" => return Some(Action::ZoomToFit),
             _ => {}
         }
