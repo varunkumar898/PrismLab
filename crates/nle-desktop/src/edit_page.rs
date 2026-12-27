@@ -776,10 +776,12 @@ pub fn draw_edit_page(
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(tc.format_frames(tl.playhead_frame))
-                            .monospace()
-                            .size(11.0_f32)
-                            .color(theme::TEXT_PRIMARY),
+                        egui::RichText::new(
+                            tc.format_timeline_frames(tl.playhead_frame, nle_core::DEFAULT_TIMELINE_START_HOUR),
+                        )
+                        .monospace()
+                        .size(11.0_f32)
+                        .color(theme::TEXT_PRIMARY),
                     );
                     ui.add(
                         egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32)

@@ -42,7 +42,12 @@ impl CutPageState {
     }
 }
 
-pub fn draw_cut_toolbar(ui: &mut egui::Ui, state: &mut CutPageState, snap: &EditorSnapshot) {
+pub fn draw_cut_toolbar(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    state: &mut CutPageState,
+    snap: &EditorSnapshot,
+) {
     ui.horizontal_centered(|ui| {
         let tabs = [
             "Media Pool",
@@ -89,12 +94,17 @@ pub fn draw_cut_toolbar(ui: &mut egui::Ui, state: &mut CutPageState, snap: &Edit
                 state.show_mixer = !state.show_mixer;
             }
             let _ = ui.selectable_label(false, "Full Screen");
-            if ui.small_button("Quick Export").clicked() {
-                // Handled from top menu; keeps toolbar parity
+            if ui.small_button("Quick Export").on_hover_text("Open Deliver page to export").clicked() {
+                engine.apply_action(Action::SwitchPage { page: nle_core::Page::Deliver });
             }
             ui.separator();
+            let title_text = if snap.dirty {
+                format!("{}  |  Edited", snap.project.name)
+            } else {
+                snap.project.name.clone()
+            };
             ui.label(
-                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
+                egui::RichText::new(title_text)
                     .size(11.0_f32)
                     .color(theme::TEXT_SECONDARY),
             );
