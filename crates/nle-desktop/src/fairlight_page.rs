@@ -8,6 +8,12 @@ use nle_core::{Action, EditorEngine, EditorSnapshot, TrackKind};
 #[derive(Debug)]
 pub struct FairlightPageState {
     pub show_mixer: bool,
+    pub show_effects: bool,
+    pub show_adr: bool,
+    pub fx_search: String,
+    pub selected_fx: Option<usize>,
+    pub adr_tab: usize, // 0=List, 1=Record, 2=Setup
+    pub adr_cues: Vec<(String, String, String)>, // (cue_id, character, dialog)
     pub master_db: f32,
     pub meter_ratio: f32,
     pub mixer_width: f32,
@@ -23,6 +29,12 @@ impl FairlightPageState {
     pub const fn new() -> Self {
         Self {
             show_mixer: true,
+            show_effects: false,
+            show_adr: false,
+            fx_search: String::new(),
+            selected_fx: None,
+            adr_tab: 0,
+            adr_cues: Vec::new(),
             master_db: 0.0_f32,
             meter_ratio: 0.28_f32,
             mixer_width: 150.0_f32,
@@ -32,13 +44,25 @@ impl FairlightPageState {
 
 pub fn draw_fairlight_toolbar(ui: &mut egui::Ui, state: &mut FairlightPageState, snap: &EditorSnapshot) {
     ui.horizontal_centered(|ui| {
+        if ui
+            .selectable_label(state.show_effects, egui::RichText::new("Effects").size(11.0_f32))
+            .on_hover_text("Toggle 22-processor Audio FX rack")
+            .clicked()
+        {
+            state.show_effects = !state.show_effects;
+        }
+        if ui
+            .selectable_label(state.show_adr, egui::RichText::new("ADR").size(11.0_f32))
+            .on_hover_text("Toggle Automated Dialogue Replacement cue drawer")
+            .clicked()
+        {
+            state.show_adr = !state.show_adr;
+        }
         for (lbl, tip) in [
             ("Media Pool", "Toggle Media Pool bin"),
-            ("Effects", "Audio effects & DSP plugins"),
             ("Index", "Track & marker index"),
             ("Groups", "Track link groups"),
             ("Sound Library", "Browse local SFX library"),
-            ("ADR", "Automated dialogue replacement controls"),
         ] {
             let _ = ui
                 .selectable_label(false, egui::RichText::new(lbl).size(11.0_f32).color(theme::TEXT_SECONDARY))
@@ -173,6 +197,64 @@ pub fn draw_fairlight_page(
             engine.reset_loudness_meter();
         }
         ui.separator();
+    });
+
+    if state.show_effects {
+        egui::Frame::NONE
+            .fill(theme::BG_PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Audio FX Rack (22)").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                    ui.add(egui::TextEdit::singleline(&mut state.fx_search).hint_text("Search FX...").desired_width(140.0_f32));
+                });
+                let query = state.fx_search.trim().to_ascii_lowercase();
+                egui::ScrollArea::horizontal().id_salt("fairlight_fx_strip").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (idx, fx) in nle_core::FAIRLIGHT_FX_CATALOG.iter().enumerate() {
+                            if !query.is_empty() && !fx.to_ascii_lowercase().contains(&query) {
+                                continue;
+                            }
+                            let selected = state.selected_fx == Some(idx);
+                            if ui.selectable_label(selected, egui::RichText::new(*fx).size(10.0_f32)).clicked() {
+                                state.selected_fx = Some(idx);
+                            }
+                        }
+                    });
+                });
+            });
+    }
+
+    if state.show_adr {
+        egui::Frame::NONE
+            .fill(theme::BG_PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("ADR").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                    for (idx, tab) in ["List", "Record", "Setup"].iter().enumerate() {
+                        if ui.selectable_label(state.adr_tab == idx, *tab).clicked() {
+                            state.adr_tab = idx;
+                        }
+                    }
+                    if ui.small_button("New Cue").clicked() {
+                        let id = format!("CUE-{:03}", state.adr_cues.len() + 1);
+                        state.adr_cues.push((id, "Character".to_owned(), String::new()));
+                    }
+                });
+                if state.adr_cues.is_empty() {
+                    ui.label(egui::RichText::new("No ADR cues yet — click New Cue to add one.").size(10.0_f32).color(theme::TEXT_MUTED));
+                } else {
+                    for (cid, ch, _) in &state.adr_cues {
+                        ui.label(egui::RichText::new(format!("{cid}  ·  {ch}")).monospace().size(10.0_f32).color(theme::TEXT_PRIMARY));
+                    }
+                }
+            });
+    }
+
+    ui.horizontal(|ui| {
         let tl_names = engine.timeline_names();
         let active_idx = engine.active_timeline_index();
         let active_name = tl_names
