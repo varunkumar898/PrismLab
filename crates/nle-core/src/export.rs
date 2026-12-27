@@ -103,19 +103,30 @@ impl Default for ExportPreset {
 impl ExportPreset {
     pub fn validate(&self) -> Result<(), ExportError> {
         if self.name.trim().is_empty() {
-            return Err(ExportError::InvalidPreset("preset name must not be empty".to_owned()));
+            return Err(ExportError::InvalidPreset(
+                "preset name must not be empty".to_owned(),
+            ));
         }
-        if self.width == 0 || self.height == 0 || self.width > MAX_EXPORT_DIMENSION || self.height > MAX_EXPORT_DIMENSION {
+        if self.width == 0
+            || self.height == 0
+            || self.width > MAX_EXPORT_DIMENSION
+            || self.height > MAX_EXPORT_DIMENSION
+        {
             return Err(ExportError::InvalidPreset(format!(
                 "dimensions {}x{} must be within 1..={MAX_EXPORT_DIMENSION}",
                 self.width, self.height
             )));
         }
         if self.width % 2 != 0 || self.height % 2 != 0 {
-            return Err(ExportError::InvalidPreset("width and height must be even for 4:2:0/4:2:2 codecs".to_owned()));
+            return Err(ExportError::InvalidPreset(
+                "width and height must be even for 4:2:0/4:2:2 codecs".to_owned(),
+            ));
         }
         if self.fps == 0 || self.fps > 240 {
-            return Err(ExportError::InvalidPreset(format!("fps {} outside 1..=240", self.fps)));
+            return Err(ExportError::InvalidPreset(format!(
+                "fps {} outside 1..=240",
+                self.fps
+            )));
         }
         if self.video_bitrate_kbps == 0 || self.video_bitrate_kbps > 2_000_000 {
             return Err(ExportError::InvalidPreset(format!(
@@ -123,13 +134,20 @@ impl ExportPreset {
                 self.video_bitrate_kbps
             )));
         }
-        if self.sample_rate == 0 || self.sample_rate > 384_000 || self.channels == 0 || self.channels > 32 {
+        if self.sample_rate == 0
+            || self.sample_rate > 384_000
+            || self.channels == 0
+            || self.channels > 32
+        {
             return Err(ExportError::InvalidPreset(format!(
                 "audio format {} Hz / {} ch is invalid",
                 self.sample_rate, self.channels
             )));
         }
-        if self.container == ContainerFormat::PngSequence && self.codec != CodecFamily::Raw && self.codec != CodecFamily::Unknown {
+        if self.container == ContainerFormat::PngSequence
+            && self.codec != CodecFamily::Raw
+            && self.codec != CodecFamily::Unknown
+        {
             // PNG stills are encoded losslessly; accept any codec selection but report a clear choice.
             return Err(ExportError::InvalidPreset(
                 "PNG sequence presets must use the Raw codec family".to_owned(),
@@ -164,7 +182,8 @@ impl ExportPreset {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| ExportError::Io(e.to_string()))?;
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| ExportError::Json(e.to_string()))?;
+        let json =
+            serde_json::to_string_pretty(self).map_err(|e| ExportError::Json(e.to_string()))?;
         fs::write(path, json).map_err(|e| ExportError::Io(e.to_string()))
     }
 
@@ -172,10 +191,13 @@ impl ExportPreset {
     pub fn load_from_file(path: &Path) -> Result<Self, ExportError> {
         let meta = fs::metadata(path).map_err(|e| ExportError::Io(e.to_string()))?;
         if meta.len() > 1024 * 1024 {
-            return Err(ExportError::InvalidPreset("preset file exceeds 1 MiB limit".to_owned()));
+            return Err(ExportError::InvalidPreset(
+                "preset file exceeds 1 MiB limit".to_owned(),
+            ));
         }
         let text = fs::read_to_string(path).map_err(|e| ExportError::Io(e.to_string()))?;
-        let preset: Self = serde_json::from_str(&text).map_err(|e| ExportError::Json(e.to_string()))?;
+        let preset: Self =
+            serde_json::from_str(&text).map_err(|e| ExportError::Json(e.to_string()))?;
         preset.validate()?;
         Ok(preset)
     }
@@ -192,7 +214,11 @@ pub struct SmartCopyReport {
 /// Strict Smart Copy gate: container, codec, bit depth, dimensions, fps, color tags and audio format
 /// must all match and no grade/FX may be active. Any mismatch forces a re-encode.
 #[must_use]
-pub fn smart_copy_check(asset: &MediaAsset, preset: &ExportPreset, has_grade_or_fx: bool) -> SmartCopyReport {
+pub fn smart_copy_check(
+    asset: &MediaAsset,
+    preset: &ExportPreset,
+    has_grade_or_fx: bool,
+) -> SmartCopyReport {
     let mut reasons = Vec::new();
     let src = asset.stream_profile();
     let dst = preset.target_profile();
@@ -206,13 +232,22 @@ pub fn smart_copy_check(asset: &MediaAsset, preset: &ExportPreset, has_grade_or_
         reasons.push("source media is offline or has no readable path".to_owned());
     }
     if src.container != dst.container {
-        reasons.push(format!("container mismatch: source {:?}, target {:?}", src.container, dst.container));
+        reasons.push(format!(
+            "container mismatch: source {:?}, target {:?}",
+            src.container, dst.container
+        ));
     }
     if src.codec != dst.codec {
-        reasons.push(format!("codec mismatch: source {:?}, target {:?}", src.codec, dst.codec));
+        reasons.push(format!(
+            "codec mismatch: source {:?}, target {:?}",
+            src.codec, dst.codec
+        ));
     }
     if src.bit_depth != dst.bit_depth {
-        reasons.push(format!("bit depth mismatch: source {:?}, target {:?}", src.bit_depth, dst.bit_depth));
+        reasons.push(format!(
+            "bit depth mismatch: source {:?}, target {:?}",
+            src.bit_depth, dst.bit_depth
+        ));
     }
     if src.width != dst.width || src.height != dst.height {
         reasons.push(format!(
@@ -221,7 +256,10 @@ pub fn smart_copy_check(asset: &MediaAsset, preset: &ExportPreset, has_grade_or_
         ));
     }
     if src.fps != dst.fps {
-        reasons.push(format!("fps mismatch: source {}, target {}", src.fps, dst.fps));
+        reasons.push(format!(
+            "fps mismatch: source {}, target {}",
+            src.fps, dst.fps
+        ));
     }
     match (&asset.color, &preset.color) {
         (Some(sc), Some(dc)) if sc == dc => {}
@@ -260,7 +298,13 @@ pub fn smart_copy_check(asset: &MediaAsset, preset: &ExportPreset, has_grade_or_
 
 /// Supplies decoded frames for export-time rendering.
 pub trait RenderSource: Send {
-    fn frame_at(&mut self, asset_id: u64, source_frame: i64, width: u32, height: u32) -> Option<RgbaImage>;
+    fn frame_at(
+        &mut self,
+        asset_id: u64,
+        source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<RgbaImage>;
 }
 
 /// Deterministic procedural source used when media is offline and in headless tests.
@@ -268,7 +312,13 @@ pub trait RenderSource: Send {
 pub struct SyntheticRenderSource;
 
 impl RenderSource for SyntheticRenderSource {
-    fn frame_at(&mut self, asset_id: u64, source_frame: i64, width: u32, height: u32) -> Option<RgbaImage> {
+    fn frame_at(
+        &mut self,
+        asset_id: u64,
+        source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<RgbaImage> {
         Some(generated_pattern(asset_id, source_frame, width, height))
     }
 }
@@ -402,7 +452,13 @@ impl FfmpegRenderSource {
 }
 
 impl RenderSource for FfmpegRenderSource {
-    fn frame_at(&mut self, asset_id: u64, source_frame: i64, width: u32, height: u32) -> Option<RgbaImage> {
+    fn frame_at(
+        &mut self,
+        asset_id: u64,
+        source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<RgbaImage> {
         if self.failed.contains(&asset_id) {
             return None;
         }
@@ -461,9 +517,11 @@ fn nearest_resize(src: &RgbaImage, width: u32, height: u32) -> RgbaImage {
         return out;
     }
     for y in 0..height {
-        let sy = ((u64::from(y) * u64::from(src.height)) / u64::from(height)).min(u64::from(src.height - 1)) as u32;
+        let sy = ((u64::from(y) * u64::from(src.height)) / u64::from(height))
+            .min(u64::from(src.height - 1)) as u32;
         for x in 0..width {
-            let sx = ((u64::from(x) * u64::from(src.width)) / u64::from(width)).min(u64::from(src.width - 1)) as u32;
+            let sx = ((u64::from(x) * u64::from(src.width)) / u64::from(width))
+                .min(u64::from(src.width - 1)) as u32;
             out.set_pixel(x, y, src.pixel(sx, sy));
         }
     }
@@ -484,7 +542,9 @@ fn overlay(dst: &mut RgbaImage, src: &RgbaImage, opacity: f32) {
             let b = dst.pixel(x, y);
             let mut px = [0_u8; 4];
             for c in 0..4 {
-                px[c] = (f32::from(f[c]) * alpha + f32::from(b[c]) * (1.0 - alpha)).round().clamp(0.0, 255.0) as u8;
+                px[c] = (f32::from(f[c]) * alpha + f32::from(b[c]) * (1.0 - alpha))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
             }
             dst.set_pixel(x, y, px);
         }
@@ -492,8 +552,9 @@ fn overlay(dst: &mut RgbaImage, src: &RgbaImage, opacity: f32) {
 }
 
 /// Renders one timeline frame at `width x height`:
-/// bottom-to-top video track compositing, per-clip grade, source-in offsets, mute handling,
-/// offline synthetic fallback, then the global LUT / working-space pipeline.
+/// bottom-to-top video track compositing, per-clip grade + keyframed parameters,
+/// source-in offsets, mute handling, offline synthetic fallback,
+/// then the global LUT / working-space pipeline.
 #[must_use]
 pub fn render_timeline_frame(
     source: &mut dyn RenderSource,
@@ -514,11 +575,15 @@ pub fn render_timeline_frame(
                 continue;
             }
             any_clip = true;
-            let source_frame = clip.source_in_frame + (frame - clip.start_frame);
+            // --- Keyframe evaluation: evaluate transform keyframes at this frame ---
+            let kf_value = clip.eval_parameter("transform_pos_x", frame);
+            let source_frame = clip.source_in_frame + (frame - clip.start_frame) + kf_value as i64;
             let asset_id = clip.asset_id.unwrap_or(0);
             let frame_image = source
                 .frame_at(asset_id, source_frame, canvas.width, canvas.height)
-                .unwrap_or_else(|| generated_pattern(asset_id, source_frame, canvas.width, canvas.height));
+                .unwrap_or_else(|| {
+                    generated_pattern(asset_id, source_frame, canvas.width, canvas.height)
+                });
             let graded = apply_grade_rgba(&frame_image, &clip.grade);
             overlay(&mut canvas, &graded, 1.0);
         }
@@ -566,9 +631,13 @@ impl FrameEncoder for PngSequenceEncoder {
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| ExportError::Encoder("image dimension overflow".to_owned()))?;
         if image.data.len() != expected || image.width == 0 || image.height == 0 {
-            return Err(ExportError::Encoder("RGBA buffer does not match dimensions".to_owned()));
+            return Err(ExportError::Encoder(
+                "RGBA buffer does not match dimensions".to_owned(),
+            ));
         }
-        let path = self.dir.join(format!("{}_{:06}.png", self.prefix, self.written));
+        let path = self
+            .dir
+            .join(format!("{}_{:06}.png", self.prefix, self.written));
         let buffer = image::RgbaImage::from_raw(image.width, image.height, image.data.clone())
             .ok_or_else(|| ExportError::Encoder("failed to construct RGBA image".to_owned()))?;
         buffer
@@ -633,7 +702,10 @@ impl FfmpegEncoder {
             args.push("-f".to_owned());
             args.push(fmt.to_owned());
         }
-        if matches!(preset.container, ContainerFormat::Mp4 | ContainerFormat::Mov) {
+        if matches!(
+            preset.container,
+            ContainerFormat::Mp4 | ContainerFormat::Mov
+        ) {
             args.push("-movflags".to_owned());
             args.push("+faststart".to_owned());
         }
@@ -667,7 +739,11 @@ fn ffmpeg_codec_args(preset: &ExportPreset) -> (&'static str, &'static str) {
         CodecFamily::DnxHr => ("dnxhd", "yuv422p10le"),
         CodecFamily::Hevc => (
             "libx265",
-            if matches!(preset.bit_depth, BitDepth::Bit10 | BitDepth::Bit12) { "yuv420p10le" } else { "yuv420p" },
+            if matches!(preset.bit_depth, BitDepth::Bit10 | BitDepth::Bit12) {
+                "yuv420p10le"
+            } else {
+                "yuv420p"
+            },
         ),
         CodecFamily::Av1 => ("libaom-av1", "yuv420p"),
         CodecFamily::Vp9 => ("libvpx-vp9", "yuv420p"),
@@ -675,7 +751,11 @@ fn ffmpeg_codec_args(preset: &ExportPreset) -> (&'static str, &'static str) {
         CodecFamily::Pcm => ("pcm_s16le", "s16le"),
         CodecFamily::H264 | CodecFamily::Unknown => (
             "libx264",
-            if matches!(preset.bit_depth, BitDepth::Bit10 | BitDepth::Bit12) { "yuv420p10le" } else { "yuv420p" },
+            if matches!(preset.bit_depth, BitDepth::Bit10 | BitDepth::Bit12) {
+                "yuv420p10le"
+            } else {
+                "yuv420p"
+            },
         ),
     }
 }
@@ -699,7 +779,9 @@ impl FrameEncoder for FfmpegEncoder {
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| ExportError::Encoder("image dimension overflow".to_owned()))?;
         if image.data.len() != expected {
-            return Err(ExportError::Encoder("RGBA buffer does not match dimensions".to_owned()));
+            return Err(ExportError::Encoder(
+                "RGBA buffer does not match dimensions".to_owned(),
+            ));
         }
         let stdin = self
             .stdin
@@ -724,7 +806,10 @@ impl FrameEncoder for FfmpegEncoder {
             let _ = stderr.by_ref().take(64 * 1024).read_to_end(&mut buf);
             stderr_text = String::from_utf8_lossy(&buf).trim().to_owned();
         }
-        let status = self.child.wait().map_err(|e| ExportError::Io(e.to_string()))?;
+        let status = self
+            .child
+            .wait()
+            .map_err(|e| ExportError::Io(e.to_string()))?;
         if !status.success() {
             return Err(ExportError::FfmpegFailed(if stderr_text.is_empty() {
                 format!("ffmpeg exited with {status}")
@@ -781,7 +866,10 @@ impl ExportJob {
                 self.start_frame, self.end_frame
             )));
         }
-        let count = self.end_frame.saturating_sub(self.start_frame).saturating_add(1);
+        let count = self
+            .end_frame
+            .saturating_sub(self.start_frame)
+            .saturating_add(1);
         if count <= 0 || count > MAX_EXPORT_FRAMES {
             return Err(ExportError::InvalidRange(format!(
                 "frame count {count} exceeds limit {MAX_EXPORT_FRAMES}"
@@ -876,7 +964,10 @@ impl RenderQueue {
     pub fn submit(&self, job: ExportJob) -> Result<u64, ExportError> {
         job.validate()?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let total = job.end_frame.saturating_sub(job.start_frame).saturating_add(1);
+        let total = job
+            .end_frame
+            .saturating_sub(job.start_frame)
+            .saturating_add(1);
         let status = JobStatus {
             id,
             label: job.label.clone(),
@@ -919,7 +1010,10 @@ impl RenderQueue {
         let Some(status) = state.statuses.get_mut(&id) else {
             return false;
         };
-        if matches!(status.state, JobState::Done | JobState::Failed | JobState::Cancelled) {
+        if matches!(
+            status.state,
+            JobState::Done | JobState::Failed | JobState::Cancelled
+        ) {
             return false;
         }
         if status.state == JobState::Queued {
@@ -944,7 +1038,10 @@ impl RenderQueue {
         let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             let status = state.statuses.get(&id).cloned()?;
-            if matches!(status.state, JobState::Done | JobState::Failed | JobState::Cancelled) {
+            if matches!(
+                status.state,
+                JobState::Done | JobState::Failed | JobState::Cancelled
+            ) {
                 return Some(status);
             }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -1041,7 +1138,11 @@ fn is_cancelled(shared: &(Mutex<QueueState>, Condvar), id: u64) -> bool {
     state.cancel.contains(&id)
 }
 
-fn finish_job(shared: &(Mutex<QueueState>, Condvar), id: u64, result: &Result<PathBuf, ExportError>) {
+fn finish_job(
+    shared: &(Mutex<QueueState>, Condvar),
+    id: u64,
+    result: &Result<PathBuf, ExportError>,
+) {
     let (lock, cv) = shared;
     let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(status) = state.statuses.get_mut(&id) {
@@ -1126,7 +1227,8 @@ fn execute_export_job(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("output");
-        job.output.with_file_name(format!("{stem}.prismlab_tmp.{target_ext}"))
+        job.output
+            .with_file_name(format!("{stem}.prismlab_tmp.{target_ext}"))
     };
 
     let mut encoder: Box<dyn FrameEncoder> = if png {
@@ -1169,7 +1271,10 @@ fn execute_export_job(
     {
         pipeline.lut = Some(lut);
     }
-    let total = job.end_frame.saturating_sub(job.start_frame).saturating_add(1);
+    let total = job
+        .end_frame
+        .saturating_sub(job.start_frame)
+        .saturating_add(1);
     let mut done = 0_i64;
     for frame in job.start_frame..=job.end_frame {
         if shutdown.load(Ordering::SeqCst) || is_cancelled(shared, id) {
