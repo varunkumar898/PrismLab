@@ -128,7 +128,7 @@ pub fn draw_fairlight_page(
     p.text(
         Pos2::new(m_rect.right() - 255.0_f32, m_rect.top() + 8.0_f32),
         Align2::LEFT_TOP,
-        "Bus 1    Control Room    Peak Meter (dBFS)",
+        "Bus 1    Control Room    Loudness BS.1770-1 (dBFS)",
         FontId::proportional(10.0_f32),
         theme::TEXT_SECONDARY,
     );
@@ -138,6 +138,13 @@ pub fn draw_fairlight_page(
         loudness_text,
         FontId::monospace(12.0_f32),
         if snap.playing && peak > 0.0001_f32 { theme::ACCENT_GREEN } else { theme::TEXT_MUTED },
+    );
+    p.text(
+        Pos2::new(m_rect.right() - 255.0_f32, m_rect.bottom() - 18.0_f32),
+        Align2::LEFT_BOTTOM,
+        format!("FX Rack: {} processors  ·  Chain: FX -> DY -> EQ", nle_core::FAIRLIGHT_FX_CATALOG.len()),
+        FontId::proportional(9.5_f32),
+        theme::TEXT_MUTED,
     );
 
     draw_h_splitter(ui, avail.x, |dy| {

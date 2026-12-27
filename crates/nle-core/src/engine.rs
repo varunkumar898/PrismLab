@@ -6,9 +6,9 @@ use crate::export::{ExportJob, RenderQueue, RenderSource};
 use crate::ffi::{ColorInfo, FfmpegSubprocessAdapter, RationalFps};
 use crate::images::ImageFormat;
 use crate::model::{
-    Clip, ClipTransform, ColorGrade, KEYFRAME_PARAMS, Marker, MediaAsset, Page, Project, Timecode,
-    Timeline, Tool, Track, TrackKind, Transition, ViewerFocus, next_available_id, transform_param,
-    validate_project,
+    Clip, ClipTransform, ColorGrade, DEFAULT_TIMELINE_START_HOUR, KEYFRAME_PARAMS, Marker,
+    MediaAsset, Page, Project, Timecode, Timeline, Tool, Track, TrackKind, Transition,
+    ViewerFocus, next_available_id, transform_param, validate_project,
 };
 use crate::plugins::{PluginRegistry, PluginRequest, PluginResponse};
 use crate::shortcuts::Action;
@@ -34,6 +34,10 @@ pub struct EditorSnapshot {
     pub zoom_to_fit: bool,
     pub timecode: String,
     pub total_timecode: String,
+    #[serde(default)]
+    pub timeline_timecode: String,
+    #[serde(default)]
+    pub drop_frame_timecode: String,
     pub undo_depth: usize,
     pub redo_depth: usize,
     pub last_status: String,
@@ -1102,6 +1106,14 @@ impl EditorEngine {
         let tc = Timecode {
             fps: self.project.timeline.fps,
         };
+        let is_2997 = self
+            .project
+            .media_pool
+            .iter()
+            .filter_map(|a| a.fps_rational)
+            .any(|r| r.num == 30_000 && r.den == 1_001)
+            || tc.fps == 29;
+        let playhead = self.project.timeline.playhead_frame;
         EditorSnapshot {
             revision: self.revision,
             project: self.project_snapshot_arc(),
@@ -1112,8 +1124,14 @@ impl EditorEngine {
             playing: self.playing,
             shuttle_speed: self.shuttle_speed,
             zoom_to_fit: self.zoom_to_fit,
-            timecode: tc.format_frames(self.project.timeline.playhead_frame),
+            timecode: tc.format_frames(playhead),
             total_timecode: tc.format_frames(self.project.timeline.total_duration_frames()),
+            timeline_timecode: tc.format_timeline_frames(playhead, DEFAULT_TIMELINE_START_HOUR),
+            drop_frame_timecode: if is_2997 {
+                Timecode::format_drop_frame_2997(playhead, DEFAULT_TIMELINE_START_HOUR)
+            } else {
+                tc.format_timeline_frames(playhead, DEFAULT_TIMELINE_START_HOUR)
+            },
             undo_depth: self.history.undo_len(),
             redo_depth: self.history.redo_len(),
             last_status: self.last_status.clone(),

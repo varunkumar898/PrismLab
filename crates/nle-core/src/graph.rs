@@ -18,6 +18,58 @@ pub enum GraphNodeKind {
     MediaOut,
 }
 
+/// Complete catalog of Resolve FX filter families (from DaVinci Resolve 21.1 manual).
+pub const RESOLVE_FX_FAMILIES: [&str; 19] = [
+    "Blur",
+    "Color",
+    "False Color (Camera)",
+    "False Color (Thermal)",
+    "Film Emulation",
+    "Generate",
+    "Key",
+    "Light",
+    "OpenColorIO",
+    "Overview",
+    "Refine",
+    "Revival",
+    "Sharpen",
+    "Stylize",
+    "Temporal",
+    "Texture",
+    "Transform",
+    "Transform (Interactive Canvas)",
+    "Warp",
+];
+
+/// Complete catalog of Fusion Page node categories (from DaVinci Resolve 21.1 manual).
+pub const FUSION_NODE_CATEGORIES: [&str; 25] = [
+    "Blur Nodes",
+    "Color Nodes",
+    "Common Settings (Deep Pixel)",
+    "Composite Nodes",
+    "Deep Image Nodes",
+    "Deep Pixel Nodes",
+    "Effect Nodes",
+    "Film Nodes",
+    "Filter Nodes",
+    "Flow Nodes",
+    "Generator Nodes",
+    "Krokodove Nodes",
+    "LUT Nodes",
+    "Layer Nodes",
+    "Mask Nodes",
+    "Matte Nodes",
+    "Metadata Nodes",
+    "Particle Nodes",
+    "Position Nodes",
+    "Shape Nodes",
+    "Stereo Nodes",
+    "Tracking Nodes",
+    "Transform Nodes",
+    "USD Nodes",
+    "Warp Nodes",
+];
+
 /// Animated scalar parameter: a static value or piecewise-linear keyframes `(frame, value)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Param {

@@ -546,13 +546,9 @@ pub fn draw_media_page(
                             for asset in &snap.project.media_pool {
                                 let is_sel = state.selected_asset_id == Some(asset.id);
                                 let is_offline = asset.path.as_deref().is_some_and(|p| !p.is_file());
-                                let is_used = snap
-                                    .project
-                                    .timeline
-                                    .tracks
-                                    .iter()
-                                    .flat_map(|t| t.clips.iter())
-                                    .any(|c| c.asset_id == Some(asset.id));
+                                let usage_count = snap.project.usage_count_for_asset(asset.id);
+                                let is_used = usage_count > 0;
+                                let audio_badge = if asset.has_audio { "♪ " } else { "" };
                                 let kind_badge = if asset.width == 0 && asset.height == 0 && asset.has_audio {
                                     "[A]"
                                 } else if asset.codec.to_ascii_lowercase().contains("still") {
@@ -561,9 +557,9 @@ pub fn draw_media_page(
                                     "[V]"
                                 };
                                 let display_name = if is_offline {
-                                    format!("[OFFLINE] {kind_badge} {}", asset.name)
+                                    format!("[OFFLINE] {audio_badge}{kind_badge} {}", asset.name)
                                 } else {
-                                    format!("{kind_badge} {}", asset.name)
+                                    format!("{audio_badge}{kind_badge} {}", asset.name)
                                 };
                                 let label = if is_offline {
                                     egui::RichText::new(display_name).color(theme::ACCENT_RED)
