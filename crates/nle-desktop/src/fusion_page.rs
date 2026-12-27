@@ -205,6 +205,53 @@ pub fn draw_fusion_page(
                                             graph.add_node(kind);
                                         }
                                     }
+                                    ui.add_space(6.0_f32);
+                                    ui.collapsing(
+                                        egui::RichText::new(format!("Node Categories ({})", nle_core::FUSION_NODE_CATEGORIES.len())).size(10.0_f32),
+                                        |ui| {
+                                            for cat in nle_core::FUSION_NODE_CATEGORIES {
+                                                let mapped = if cat.contains("Blur") {
+                                                    NodeKind::Blur
+                                                } else if cat.contains("Color") || cat.contains("LUT") || cat.contains("Film") {
+                                                    NodeKind::ColorCorrect
+                                                } else if cat.contains("Composite") || cat.contains("Layer") || cat.contains("Mask") || cat.contains("Matte") {
+                                                    NodeKind::Merge
+                                                } else {
+                                                    NodeKind::Transform
+                                                };
+                                                if ui
+                                                    .selectable_label(false, egui::RichText::new(cat).size(9.5_f32))
+                                                    .on_hover_text(format!("Insert node from {cat}"))
+                                                    .clicked()
+                                                {
+                                                    graph.add_node(mapped);
+                                                }
+                                            }
+                                        },
+                                    );
+                                    ui.collapsing(
+                                        egui::RichText::new(format!("FX Filter Families ({})", nle_core::RESOLVE_FX_FAMILIES.len())).size(10.0_f32),
+                                        |ui| {
+                                            for fam in nle_core::RESOLVE_FX_FAMILIES {
+                                                let mapped = if fam.contains("Blur") || fam.contains("Sharpen") || fam.contains("Texture") {
+                                                    NodeKind::Blur
+                                                } else if fam.contains("Color") || fam.contains("Film") || fam.contains("Light") || fam.contains("OpenColorIO") || fam.contains("Stylize") {
+                                                    NodeKind::ColorCorrect
+                                                } else if fam.contains("Key") || fam.contains("Refine") || fam.contains("Revival") {
+                                                    NodeKind::Merge
+                                                } else {
+                                                    NodeKind::Transform
+                                                };
+                                                if ui
+                                                    .selectable_label(false, egui::RichText::new(fam).size(9.5_f32))
+                                                    .on_hover_text(format!("Insert {fam} filter node"))
+                                                    .clicked()
+                                                {
+                                                    graph.add_node(mapped);
+                                                }
+                                            }
+                                        },
+                                    );
                                 }
                                 1 => {
                                     for tpl in ["Lower Third", "Title Reveal", "Logo Stinger", "Split Screen"] {
