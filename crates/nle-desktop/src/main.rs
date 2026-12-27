@@ -291,7 +291,7 @@ impl StudioApp {
             )
             .show(ctx, |ui| match snap.active_page {
                 Page::Media => media_page::draw_media_toolbar(ui, &mut self.media_state, snap),
-                Page::Cut => cut_page::draw_cut_toolbar(ui, &mut self.cut_state, snap),
+                Page::Cut => cut_page::draw_cut_toolbar(ui, &mut self.engine, &mut self.cut_state, snap),
                 Page::Edit => {
                     edit_page::draw_edit_toolbar(ui, &mut self.edit_state, snap, &mut self.engine)
                 }
