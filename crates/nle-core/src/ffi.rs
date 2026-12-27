@@ -12,6 +12,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 pub const MAX_PLANES: usize = 4;
 pub const MAX_DECODE_FRAME_BYTES: usize = 512 * 1024 * 1024;
+/// Upper bound for a single whole-file audio decode (`ffmpeg -f f32le` stdout), in bytes.
+pub const MAX_DECODE_AUDIO_BYTES: usize = 512 * 1024 * 1024;
 
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -897,6 +899,85 @@ impl FfmpegSubprocessAdapter {
             return None;
         }
         Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Decodes the entire first audio stream of `self.path` to interleaved `f32` PCM through
+    /// the `ffmpeg` subprocess (`-f f32le pipe:1`). Used for timeline audio mixing, metering
+    /// and export muxing on every platform (no native codec bindings required).
+    pub fn decode_all_audio(&mut self) -> Result<AudioSamples, MediaError> {
+        if !self.has_audio {
+            return Err(MediaError::DecodeFailed("source has no audio stream".to_owned()));
+        }
+        if self.ffmpeg.as_os_str().is_empty() {
+            return Err(MediaError::ToolUnavailable("ffmpeg"));
+        }
+        let rate = self.info.sample_rate_hz.max(1);
+        let channels = self.info.channels.max(1);
+        let mut child = Command::new(&self.ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&self.path)
+            .args([
+                "-map",
+                "0:a:0",
+                "-f",
+                "f32le",
+                "-ac",
+                &channels.to_string(),
+                "-ar",
+                &rate.to_string(),
+                "pipe:1",
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(MediaError::Io)?;
+        let stderr_handle = child.stderr.take().map(|mut stderr| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stderr.read_to_end(&mut buf);
+                String::from_utf8_lossy(&buf).trim().to_owned()
+            })
+        });
+        let mut pcm_bytes = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            match read_bounded(stdout, MAX_DECODE_AUDIO_BYTES) {
+                Ok(bytes) => pcm_bytes = bytes,
+                Err(err) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(MediaError::Io(err));
+                }
+            }
+        }
+        if pcm_bytes.len() > MAX_DECODE_AUDIO_BYTES {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(MediaError::LimitExceeded(format!(
+                "decoded audio exceeds {MAX_DECODE_AUDIO_BYTES} byte limit"
+            )));
+        }
+        let status = child.wait().map_err(MediaError::Io)?;
+        let stderr_text = stderr_handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        if !status.success() {
+            return Err(MediaError::DecodeFailed(if stderr_text.is_empty() {
+                format!("ffmpeg exited with {status}")
+            } else {
+                stderr_text
+            }));
+        }
+        let samples: Vec<f32> = pcm_bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .map(|s| if s.is_finite() { s } else { 0.0 })
+            .collect();
+        Ok(AudioSamples {
+            sample_rate_hz: rate,
+            channels,
+            samples,
+        })
     }
 }
 

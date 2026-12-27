@@ -612,14 +612,13 @@ pub fn render_timeline_frame(
                 continue;
             }
             any_clip = true;
-            let rel = (frame - clip.start_frame).max(0) as f64;
-            let speed = f64::from(clip.transform.speed.clamp(0.05, 16.0));
-            // Keyframed parameter offset: evaluates to 0.0 when no keyframes are present.
-            let kf_offset = clip.eval_parameter("transform_pos_x", frame).round() as i64;
+            let local_frame = (frame - clip.start_frame).max(0);
+            let effective = clip.eval_transform(local_frame);
+            let rel = local_frame as f64;
+            let speed = f64::from(effective.speed.clamp(0.05, 16.0));
             let source_frame = clip
                 .source_in_frame
-                .saturating_add((rel * speed).round() as i64)
-                .saturating_add(kf_offset);
+                .saturating_add((rel * speed).round() as i64);
             let asset_id = clip.asset_id.unwrap_or(0);
             let frame_image = source
                 .frame_at(asset_id, source_frame, canvas.width, canvas.height)
@@ -631,8 +630,8 @@ pub fn render_timeline_frame(
                 clip.start_frame,
                 frame,
             );
-            let final_opacity = clip.transform.opacity.clamp(0.0, 1.0) * trans_alpha;
-            overlay_transformed(&mut canvas, &graded, &clip.transform, final_opacity);
+            let final_opacity = effective.opacity.clamp(0.0, 1.0) * trans_alpha;
+            overlay_transformed(&mut canvas, &graded, &effective, final_opacity);
         }
     }
     if !any_clip {
@@ -706,10 +705,39 @@ pub struct FfmpegEncoder {
     output: PathBuf,
     frames_written: usize,
     finished: bool,
+    /// Temporary WAV holding the mixed timeline audio for the export range (removed on finish/drop).
+    audio_input: Option<PathBuf>,
 }
 
 impl FfmpegEncoder {
     pub fn spawn(output: &Path, preset: &ExportPreset) -> Result<Self, ExportError> {
+        Self::spawn_with_audio(output, preset, None)
+    }
+
+    /// Spawns ffmpeg like [`Self::spawn`], additionally muxing `audio_input` (a PCM WAV file
+    /// holding the mixed timeline audio for the export range) as an AAC stream. The encoder
+    /// takes ownership of the audio file and removes it on finish, drop or spawn failure.
+    pub fn spawn_with_audio(
+        output: &Path,
+        preset: &ExportPreset,
+        audio_input: Option<PathBuf>,
+    ) -> Result<Self, ExportError> {
+        match Self::spawn_inner(output, preset, audio_input.as_deref()) {
+            Ok(encoder) => Ok(encoder),
+            Err(err) => {
+                if let Some(path) = audio_input {
+                    let _ = fs::remove_file(path);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn spawn_inner(
+        output: &Path,
+        preset: &ExportPreset,
+        audio_input: Option<&Path>,
+    ) -> Result<Self, ExportError> {
         preset.validate()?;
         let ffmpeg = resolve_tool("ffmpeg").ok_or(ExportError::ToolUnavailable("ffmpeg"))?;
         if let Some(parent) = output.parent()
@@ -732,8 +760,17 @@ impl FfmpegEncoder {
             preset.fps.to_string(),
             "-i".to_owned(),
             "pipe:0".to_owned(),
-            "-an".to_owned(),
         ];
+        if let Some(wav) = audio_input {
+            args.push("-i".to_owned());
+            args.push(wav.to_string_lossy().into_owned());
+            args.push("-map".to_owned());
+            args.push("0:v:0".to_owned());
+            args.push("-map".to_owned());
+            args.push("1:a:0".to_owned());
+        } else {
+            args.push("-an".to_owned());
+        }
         let (codec, pix_fmt) = ffmpeg_codec_args(preset);
         args.push("-c:v".to_owned());
         args.push(codec.to_owned());
@@ -741,6 +778,16 @@ impl FfmpegEncoder {
         args.push(pix_fmt.to_owned());
         args.push("-b:v".to_owned());
         args.push(format!("{}k", preset.video_bitrate_kbps));
+        if audio_input.is_some() {
+            args.push("-c:a".to_owned());
+            args.push("aac".to_owned());
+            args.push("-b:a".to_owned());
+            args.push("192k".to_owned());
+            args.push("-ar".to_owned());
+            args.push(preset.sample_rate.max(1).to_string());
+            args.push("-ac".to_owned());
+            args.push(preset.channels.max(1).to_string());
+        }
         if let Some(fmt) = container_muxer(preset.container) {
             args.push("-f".to_owned());
             args.push(fmt.to_owned());
@@ -764,6 +811,7 @@ impl FfmpegEncoder {
             output: output.to_path_buf(),
             frames_written: 0,
             finished: false,
+            audio_input: audio_input.map(Path::to_path_buf),
         })
     }
 
@@ -837,6 +885,9 @@ impl FrameEncoder for FfmpegEncoder {
             stderr_text = String::from_utf8_lossy(&buf).trim().to_owned();
         }
         let status = self.child.wait().map_err(|e| ExportError::Io(e.to_string()))?;
+        if let Some(path) = self.audio_input.take() {
+            let _ = fs::remove_file(path);
+        }
         if !status.success() {
             return Err(ExportError::FfmpegFailed(if stderr_text.is_empty() {
                 format!("ffmpeg exited with {status}")
@@ -862,6 +913,9 @@ impl Drop for FfmpegEncoder {
         drop(self.stdin.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(path) = self.audio_input.take() {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -1241,10 +1295,32 @@ fn execute_export_job(
         job.output.with_file_name(format!("{stem}.prismlab_tmp.{target_ext}"))
     };
 
+    // Mixed timeline audio for this export range, written to a temporary WAV that the ffmpeg
+    // encoder muxes as AAC. Missing audio (no audio-bearing clips / decode failure) simply
+    // produces a video-only file as before.
+    let audio_wav = if png {
+        None
+    } else {
+        build_export_audio(&job.project, &job.preset, job.start_frame, job.end_frame).and_then(
+            |pcm| {
+                let bytes = crate::audio::encode_wav_pcm16(&pcm).ok()?;
+                let path = tmp_output.with_file_name(format!(
+                    "{}.audio.wav",
+                    tmp_output
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("prismlab_tmp")
+                ));
+                fs::write(&path, bytes).ok()?;
+                Some(path)
+            },
+        )
+    };
+
     let mut encoder: Box<dyn FrameEncoder> = if png {
         Box::new(PngSequenceEncoder::new(&job.output, "frame")?)
     } else {
-        match FfmpegEncoder::spawn(&tmp_output, &job.preset) {
+        match FfmpegEncoder::spawn_with_audio(&tmp_output, &job.preset, audio_wav) {
             Ok(enc) => Box::new(enc),
             Err(ff_err) => {
                 #[cfg(windows)]
@@ -1328,12 +1404,10 @@ fn execute_export_job(
     Ok(job.output.clone())
 }
 
-#[cfg(windows)]
-fn build_windows_export_audio(
-    project: &Project,
-    preset: &ExportPreset,
-    start_frame: i64,
-) -> Option<(crate::audio::PcmBuffer, usize)> {
+/// Loads PCM audio for every audio-bearing asset in the project. WAV files are parsed directly;
+/// other containers are decoded through ffmpeg (falling back to Media Foundation on Windows
+/// when ffmpeg is unavailable).
+fn load_project_audio(project: &Project) -> HashMap<u64, crate::audio::PcmBuffer> {
     let mut media_audio: HashMap<u64, crate::audio::PcmBuffer> = HashMap::new();
     for asset in &project.media_pool {
         if !asset.has_audio {
@@ -1350,11 +1424,28 @@ fn build_windows_export_audio(
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        if ext == "wav" {
-            if let Ok(pcm) = crate::audio::load_wav_file(path) {
-                media_audio.insert(asset.id, pcm);
-            }
-        } else if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(path)
+        if ext == "wav"
+            && let Ok(pcm) = crate::audio::load_wav_file(path)
+        {
+            media_audio.insert(asset.id, pcm);
+            continue;
+        }
+        if let Ok(mut dec) = FfmpegSubprocessAdapter::open(path)
+            && let Ok(decoded) = dec.decode_all_audio()
+            && !decoded.samples.is_empty()
+        {
+            media_audio.insert(
+                asset.id,
+                crate::audio::PcmBuffer {
+                    sample_rate: decoded.sample_rate_hz.max(1),
+                    channels: decoded.channels.max(1),
+                    samples: decoded.samples,
+                },
+            );
+            continue;
+        }
+        #[cfg(windows)]
+        if let Ok(mut dec) = crate::native::win_media::WmfDecoder::open(path)
             && let Ok(decoded) = dec.decode_all_audio()
             && !decoded.samples.is_empty()
         {
@@ -1368,6 +1459,59 @@ fn build_windows_export_audio(
             );
         }
     }
+    media_audio
+}
+
+/// Mixes the project's audio tracks and slices the result to the export range
+/// (`start_frame..=end_frame`), ready to be encoded as a WAV and muxed into the output file.
+fn build_export_audio(
+    project: &Project,
+    preset: &ExportPreset,
+    start_frame: i64,
+    end_frame: i64,
+) -> Option<crate::audio::PcmBuffer> {
+    let media_audio = load_project_audio(project);
+    if media_audio.is_empty() {
+        return None;
+    }
+    let sample_rate = preset.sample_rate.max(1);
+    let channels = preset.channels.max(1);
+    let mixed = crate::audio::mix_timeline_audio(project, &media_audio, sample_rate, channels);
+    let total_frames = mixed.frames();
+    if total_frames == 0 {
+        return None;
+    }
+    let fps = f64::from(project.timeline.fps.max(1));
+    let start_idx = (((start_frame.max(0) as f64 / fps) * f64::from(sample_rate)).round() as usize)
+        .min(total_frames);
+    let export_frames = end_frame
+        .saturating_sub(start_frame)
+        .saturating_add(1)
+        .max(0) as f64;
+    let wanted = (((export_frames / fps) * f64::from(sample_rate)).round() as usize)
+        .min(total_frames.saturating_sub(start_idx));
+    if wanted == 0 {
+        return None;
+    }
+    let ch = usize::from(channels);
+    let samples = mixed
+        .samples
+        .get(start_idx * ch..(start_idx + wanted) * ch)?
+        .to_vec();
+    Some(crate::audio::PcmBuffer {
+        sample_rate,
+        channels,
+        samples,
+    })
+}
+
+#[cfg(windows)]
+fn build_windows_export_audio(
+    project: &Project,
+    preset: &ExportPreset,
+    start_frame: i64,
+) -> Option<(crate::audio::PcmBuffer, usize)> {
+    let media_audio = load_project_audio(project);
     if media_audio.is_empty() {
         return None;
     }

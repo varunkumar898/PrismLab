@@ -4,7 +4,10 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
-use nle_core::{Action, EditorEngine, EditorSnapshot, Timecode, Tool, TrackKind};
+use nle_core::{
+    Action, Clip, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS, Timecode, Tool, TrackKind,
+    transform_param,
+};
 use std::collections::HashMap;
 
 pub struct EditPageState {
@@ -291,6 +294,8 @@ pub fn draw_edit_page(
                                             }
                                         });
                                     }
+                                } else if state.left_tab == 4 {
+                                    draw_keyframes_panel(ui, snap, engine);
                                 } else {
                                     let items: &[&str] = match state.left_tab {
                                         1 => &[
@@ -311,13 +316,6 @@ pub fn draw_edit_page(
                                             "Audio Transitions",
                                             "Fairlight FX",
                                             "Favorites",
-                                        ],
-                                        4 => &[
-                                            "Transform",
-                                            "Opacity",
-                                            "Crop",
-                                            "Speed",
-                                            "Volume",
                                         ],
                                         _ => &["Add KF", "Rem KF", "Param"],
                                     };
@@ -532,7 +530,7 @@ pub fn draw_edit_page(
                                     }
                                 });
                                 ui.separator();
-                                let mut g = clip.grade;
+                                let mut g = clip.grade.clone();
                                 let mut changed = false;
                                 changed |= ui
                                     .add(
@@ -556,47 +554,72 @@ pub fn draw_edit_page(
                                     engine.update_selected_grade(g);
                                 }
                                 ui.separator();
-                                let mut tr = clip.transform;
+                                let local_frame = (tl.playhead_frame - clip.start_frame).clamp(
+                                    0,
+                                    clip.duration_frames.saturating_sub(1).max(0),
+                                );
+                                let mut tr = clip.eval_transform(local_frame);
                                 let mut tr_changed = false;
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut tr.pos_x, -1920.0_f32..=1920.0_f32)
-                                            .text("Pos X"),
-                                    )
-                                    .changed();
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut tr.pos_y, -1080.0_f32..=1080.0_f32)
-                                            .text("Pos Y"),
-                                    )
-                                    .changed();
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut tr.scale_x, 0.1_f32..=4.0_f32)
-                                            .text("Scale X"),
-                                    )
-                                    .changed();
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut tr.scale_y, 0.1_f32..=4.0_f32)
-                                            .text("Scale Y"),
-                                    )
-                                    .changed();
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut tr.rotation_deg,
-                                            -180.0_f32..=180.0_f32,
-                                        )
-                                        .text("Rotate"),
-                                    )
-                                    .changed();
-                                tr_changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut tr.opacity, 0.0_f32..=1.0_f32)
-                                            .text("Opacity"),
-                                    )
-                                    .changed();
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Pos X",
+                                    "pos_x",
+                                    &mut tr.pos_x,
+                                    -1920.0_f32..=1920.0_f32,
+                                );
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Pos Y",
+                                    "pos_y",
+                                    &mut tr.pos_y,
+                                    -1080.0_f32..=1080.0_f32,
+                                );
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Scale X",
+                                    "scale_x",
+                                    &mut tr.scale_x,
+                                    0.1_f32..=4.0_f32,
+                                );
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Scale Y",
+                                    "scale_y",
+                                    &mut tr.scale_y,
+                                    0.1_f32..=4.0_f32,
+                                );
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Rotate",
+                                    "rotation",
+                                    &mut tr.rotation_deg,
+                                    -180.0_f32..=180.0_f32,
+                                );
+                                tr_changed |= draw_kf_slider(
+                                    ui,
+                                    engine,
+                                    &clip,
+                                    local_frame,
+                                    "Opacity",
+                                    "opacity",
+                                    &mut tr.opacity,
+                                    0.0_f32..=1.0_f32,
+                                );
                                 tr_changed |= ui
                                     .add(
                                         egui::Slider::new(&mut tr.speed, 0.1_f32..=4.0_f32)
@@ -610,7 +633,7 @@ pub fn draw_edit_page(
                                     )
                                     .changed();
                                 if tr_changed {
-                                    engine.update_selected_transform(tr);
+                                    engine.update_selected_transform_at_playhead(tr);
                                 }
                             } else {
                                 ui.add_space(40.0_f32);
@@ -1246,6 +1269,211 @@ pub fn draw_edit_page(
             },
         );
     });
+}
+
+/// Diamond keyframe indicator colors: filled amber when a keyframe sits on the playhead
+/// frame, outlined amber when the parameter is animated elsewhere, muted when static.
+fn kf_marker(animated: bool, at_key: bool) -> (&'static str, Color32) {
+    if at_key {
+        ("◆", theme::ACCENT_AMBER)
+    } else if animated {
+        ("◇", theme::ACCENT_AMBER)
+    } else {
+        ("◇", theme::TEXT_MUTED)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_kf_slider(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    clip: &Clip,
+    local_frame: i64,
+    label: &str,
+    param: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> bool {
+    let animated = clip.has_keyframes(param);
+    let at_key = clip.keyframe_at(param, local_frame).is_some();
+    let (glyph, color) = kf_marker(animated, at_key);
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 96.0_f32).clamp(60.0_f32, 170.0_f32);
+        let tip = if at_key {
+            format!("Remove {label} keyframe at {local_frame}f")
+        } else {
+            format!("Add {label} keyframe at {local_frame}f")
+        };
+        if ui
+            .small_button(egui::RichText::new(glyph).color(color))
+            .on_hover_text(tip)
+            .clicked()
+        {
+            engine.toggle_selected_keyframe(param, *value);
+        }
+        changed |= ui
+            .add(egui::Slider::new(value, range).text(label))
+            .changed();
+    });
+    changed
+}
+
+/// Left-panel "Keyframes" tab: per-parameter animation toggles at the playhead and the
+/// selected clip's keyframe list with Go / Del / Clear All actions.
+fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut EditorEngine) {
+    let tl = &snap.project.timeline;
+    let Some(clip) = snap
+        .selected_clip_id
+        .and_then(|id| {
+            tl.tracks
+                .iter()
+                .flat_map(|t| t.clips.iter())
+                .find(|c| c.id == id)
+        })
+        .cloned()
+    else {
+        ui.label(
+            egui::RichText::new("Select a clip to edit keyframes")
+                .size(9.5_f32)
+                .color(theme::TEXT_MUTED),
+        );
+        return;
+    };
+    let local = (tl.playhead_frame - clip.start_frame)
+        .clamp(0, clip.duration_frames.saturating_sub(1).max(0));
+    let eval = clip.eval_transform(local);
+    ui.label(
+        egui::RichText::new(&clip.name)
+            .size(10.0_f32)
+            .color(theme::TEXT_PRIMARY),
+    );
+    ui.label(
+        egui::RichText::new(format!(
+            "Playhead {}f · Clip local {local}f / {}f",
+            tl.playhead_frame, clip.duration_frames
+        ))
+        .monospace()
+        .size(9.0_f32)
+        .color(theme::TEXT_MUTED),
+    );
+    ui.add_space(2.0_f32);
+    ui.label(
+        egui::RichText::new("Animate at playhead (◆ on / ◇ off)")
+            .strong()
+            .size(9.5_f32)
+            .color(theme::TEXT_SECONDARY),
+    );
+    for (key, label) in KEYFRAME_PARAMS {
+        let animated = clip.has_keyframes(key);
+        let at_key = clip.keyframe_at(key, local).is_some();
+        let value = transform_param(&eval, key).unwrap_or(0.0_f32);
+        let (glyph, color) = kf_marker(animated, at_key);
+        ui.horizontal(|ui| {
+            let tip = if at_key {
+                format!("Remove {label} keyframe at {local}f")
+            } else {
+                format!("Add {label} keyframe at {local}f")
+            };
+            if ui
+                .small_button(egui::RichText::new(glyph).color(color))
+                .on_hover_text(tip)
+                .clicked()
+            {
+                engine.toggle_selected_keyframe(key, value);
+            }
+            ui.label(
+                egui::RichText::new(label)
+                    .size(9.5_f32)
+                    .color(if animated {
+                        theme::TEXT_PRIMARY
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{value:.2}"))
+                        .monospace()
+                        .size(9.0_f32)
+                        .color(theme::TEXT_MUTED),
+                );
+            });
+        });
+    }
+    ui.add_space(4.0_f32);
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("Keyframes ({})", clip.keyframes.len()))
+                .strong()
+                .size(9.5_f32)
+                .color(theme::TEXT_SECONDARY),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add_enabled(
+                    !clip.keyframes.is_empty(),
+                    egui::Button::new(egui::RichText::new("Clear All").size(9.0_f32)),
+                )
+                .on_hover_text("Delete every keyframe on the selected clip")
+                .clicked()
+            {
+                engine.clear_clip_keyframes(clip.id, None);
+            }
+        });
+    });
+    if clip.keyframes.is_empty() {
+        ui.label(
+            egui::RichText::new("No keyframes — click ◇ next to a parameter to add one")
+                .size(9.0_f32)
+                .color(theme::TEXT_MUTED),
+        );
+        return;
+    }
+    let mut go_to: Option<i64> = None;
+    let mut remove: Option<(String, i64)> = None;
+    for (param, frame, value) in clip.keyframes.clone() {
+        let label = KEYFRAME_PARAMS
+            .iter()
+            .find(|(k, _)| *k == param)
+            .map_or(param.as_str(), |(_, l)| *l);
+        ui.horizontal(|ui| {
+            let on_playhead = frame == local;
+            ui.label(
+                egui::RichText::new(format!("{label} @ {frame}f = {value:.2}"))
+                    .monospace()
+                    .size(9.0_f32)
+                    .color(if on_playhead {
+                        theme::ACCENT_AMBER
+                    } else {
+                        theme::TEXT_PRIMARY
+                    }),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Del")
+                    .on_hover_text("Delete keyframe")
+                    .clicked()
+                {
+                    remove = Some((param.clone(), frame));
+                }
+                if ui
+                    .small_button("Go")
+                    .on_hover_text("Move playhead to keyframe")
+                    .clicked()
+                {
+                    go_to = Some(frame);
+                }
+            });
+        });
+    }
+    if let Some((param, frame)) = remove {
+        engine.remove_clip_keyframe(clip.id, &param, frame);
+    }
+    if let Some(frame) = go_to {
+        engine.set_playhead(clip.start_frame + frame);
+    }
 }
 
 fn draw_v_splitter(ui: &mut egui::Ui, height: f32, mut on_drag: impl FnMut(f32)) {

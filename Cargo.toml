@@ -41,6 +41,14 @@ windows = { version = "0.62.2", default-features = false, features = [
 ] }
 nle-core = { path = "crates/nle-core" }
 
+# Keep debug builds fast for CPU-bound timeline rendering/export: optimize the core crate while
+# retaining debug assertions and full debuginfo for the app and its dependencies.
+[profile.dev.package.nle-core]
+opt-level = 3
+
+[profile.dev.package.nle-desktop]
+opt-level = 2
+
 [workspace.lints.rust]
 # FFI to OS and vendor SDKs lives only in isolated `native::*` modules that opt in with
 # `#![allow(unsafe_code)]`; every other crate/module remains free of `unsafe`.
