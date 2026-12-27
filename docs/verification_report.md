@@ -213,8 +213,12 @@ These are pre-existing PR #3 / Task 3 merge losses or limitations. Fixing them i
 
 ## 7. Pull request & CI
 
-- Branch pushed: `fix/core-clean-build` → PR against `main` (see PR link in the task hand-off).
-- CI workflow on `main` (`a5a558a`) is malformed (see G7): it will be repaired on the next branch `ci/rust-build-test-pipeline`. Any GitHub Actions result (or absence of checks) on this PR is recorded in the PR conversation.
+- **PR #6:** https://github.com/varunkumar898/PrismLab/pull/6 — `fix/core-clean-build` → `main`, state `OPEN`, `MERGEABLE` / `CLEAN`, head `0b874c3`.
+- Commits on the branch:
+  - `c0a7a0b` `fix(core): restore model and engine lost in Task 3 merge`
+  - `6cfdff2` `docs(verification): record clean build and manual app run results`
+  - `0b874c3` `docs(verification): note missing sources doc on main`
+- **CI result on this PR: no checks reported** (`gh pr checks 6` → "no checks reported on the 'fix/core-clean-build' branch"; `statusCheckRollup: []`). Every push to the branch triggered an Actions run for `.github/workflows/ci.yml` (runs `52106598534`, `52106682484`, `52106752841`) that concluded **failure in 0s with zero jobs** — the same failure as on `main` (`52058324878`, `51992727379`). Cause: the workflow file on `main` is malformed (UTF-16 LE encoding, duplicate toolchain step, invalid `runs-on: !matrix.os!` placeholder; see G7). This is pre-existing and is the first item of the next branch (`ci/rust-build-test-pipeline`).
 - Not merged: per section 13 the agent stops here and waits for approval.
 
 ---
