@@ -12,6 +12,7 @@ use std::path::Path;
 pub struct ColorPageState {
     pub show_bars: bool,
     pub show_effects: bool,
+    pub fx_search: String,
     pub scope_tab: usize, // 0=RGB Parade, 1=Keyframes
     pub top_ratio: f32,
     pub node_ratio: f32,
@@ -33,6 +34,7 @@ impl ColorPageState {
         Self {
             show_bars: true,
             show_effects: true,
+            fx_search: String::new(),
             scope_tab: 0,
             top_ratio: 0.50_f32,
             node_ratio: 0.24_f32,
@@ -124,7 +126,12 @@ pub fn draw_color_page(
             ),
         );
         vp.text(Pos2::new(v_rect.left() + 8.0_f32, v_rect.top() + 6.0_f32), Align2::LEFT_TOP, "FIT", FontId::monospace(9.5_f32), theme::TEXT_MUTED);
-        vp.text(Pos2::new(v_rect.right() - 8.0_f32, v_rect.top() + 6.0_f32), Align2::RIGHT_TOP, &snap.timecode, FontId::monospace(10.0_f32), Color32::WHITE);
+        let tc_display = if snap.timeline_timecode.is_empty() {
+            &snap.timecode
+        } else {
+            &snap.timeline_timecode
+        };
+        vp.text(Pos2::new(v_rect.right() - 8.0_f32, v_rect.top() + 6.0_f32), Align2::RIGHT_TOP, tc_display, FontId::monospace(10.0_f32), Color32::WHITE);
         vp.text(
             Pos2::new(v_rect.left() + 8.0_f32, v_rect.bottom() - 8.0_f32),
             Align2::LEFT_BOTTOM,
@@ -175,21 +182,31 @@ pub fn draw_color_page(
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(fx_w - 12.0_f32, top_h - 12.0_f32));
-                        ui.label(egui::RichText::new("Library  |  Settings").strong().size(10.5_f32).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            egui::RichText::new(format!("FX Library ({})  |  Settings", nle_core::RESOLVE_FX_FAMILIES.len()))
+                                .strong()
+                                .size(10.5_f32)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.fx_search)
+                                .hint_text("Filter FX...")
+                                .desired_width((fx_w - 20.0_f32).max(80.0_f32)),
+                        );
                         ui.separator();
+                        let q = state.fx_search.trim().to_ascii_lowercase();
                         egui::ScrollArea::vertical().id_salt("color_fx_scroll").show(ui, |ui| {
-                            for (fx, kind) in [
-                                ("Box Blur", NodeKind::Blur),
-                                ("CineFocus", NodeKind::Blur),
-                                ("Directional Blur", NodeKind::Blur),
-                                ("Gaussian Blur", NodeKind::Blur),
-                                ("Lens Blur", NodeKind::Blur),
-                                ("Mosaic Blur", NodeKind::Blur),
-                                ("Radial Blur", NodeKind::Blur),
-                                ("Zoom Blur", NodeKind::Blur),
-                                ("Color Corrector", NodeKind::ColorCorrect),
-                                ("Transform", NodeKind::Transform),
-                            ] {
+                            for fx in nle_core::RESOLVE_FX_FAMILIES {
+                                if !q.is_empty() && !fx.to_ascii_lowercase().contains(&q) {
+                                    continue;
+                                }
+                                let kind = if fx.contains("Blur") || fx.contains("Sharpen") || fx.contains("Texture") {
+                                    NodeKind::Blur
+                                } else if fx.contains("Transform") || fx.contains("Warp") || fx.contains("Generate") || fx.contains("Temporal") {
+                                    NodeKind::Transform
+                                } else {
+                                    NodeKind::ColorCorrect
+                                };
                                 if ui
                                     .selectable_label(false, egui::RichText::new(fx).size(10.5_f32).color(theme::TEXT_SECONDARY))
                                     .on_hover_text(format!("Add {fx} node to the active Color graph"))
@@ -249,9 +266,18 @@ pub fn draw_color_page(
                     ui.add_space(6.0_f32);
                     if state.show_bars {
                         ui.horizontal(|ui| {
-                            changed |= ui.add(egui::Slider::new(&mut grade.lift, -1.0_f32..=1.0_f32).vertical().text("Lift")).changed();
-                            changed |= ui.add(egui::Slider::new(&mut grade.gamma, -1.0_f32..=1.0_f32).vertical().text("Gamma")).changed();
-                            changed |= ui.add(egui::Slider::new(&mut grade.gain, 0.0_f32..=2.0_f32).vertical().text("Gain")).changed();
+                            for (title, val, range, accent) in [
+                                ("LIFT", &mut grade.lift, -1.0_f32..=1.0_f32, Color32::from_rgb(180, 185, 200)),
+                                ("GAMMA", &mut grade.gamma, -1.0_f32..=1.0_f32, theme::ACCENT_CYAN),
+                                ("GAIN", &mut grade.gain, 0.0_f32..=2.0_f32, theme::ACCENT_AMBER),
+                                ("OFFSET", &mut grade.offset, -1.0_f32..=1.0_f32, theme::ACCENT_GREEN),
+                            ] {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(title).strong().size(9.5_f32).color(accent));
+                                    ui.label(egui::RichText::new(format!("{:.3}", *val)).monospace().size(9.5_f32).color(theme::TEXT_PRIMARY));
+                                    changed |= ui.add(egui::Slider::new(val, range).vertical().show_value(false)).changed();
+                                });
+                            }
                         });
                     } else {
                         let wheel_w = ((left_w - 36.0_f32) / 3.0_f32).max(70.0_f32);
