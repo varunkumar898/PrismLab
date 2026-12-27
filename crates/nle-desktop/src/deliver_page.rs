@@ -275,6 +275,32 @@ pub fn draw_deliver_page(
                         }
                     }
                     ui.add_space(6.0_f32);
+                    let est_dur_secs = {
+                        let fps = f64::from(snap.project.timeline.fps.max(1));
+                        let (s, e) = if state.entire_timeline {
+                            (0, snap.project.timeline.total_duration_frames())
+                        } else {
+                            let mi = snap.project.timeline.mark_in.unwrap_or(0);
+                            let mo = snap
+                                .project
+                                .timeline
+                                .mark_out
+                                .unwrap_or(snap.project.timeline.total_duration_frames());
+                            (mi, mo)
+                        };
+                        (e.saturating_sub(s).max(0) as f64) / fps
+                    };
+                    let est_bytes = nle_core::estimate_export_bytes(est_dur_secs, 24_000, 192);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Estimated File Size: {}",
+                            nle_core::format_bytes_human(est_bytes)
+                        ))
+                        .monospace()
+                        .size(10.5_f32)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.add_space(4.0_f32);
                     let ff_label = state
                         .ffmpeg_version
                         .as_deref()

@@ -24,8 +24,9 @@ use std::fmt;
 
 pub use assets::{AssetKind, AssetLibrary, AssetRecord, AssetVersion};
 pub use audio::{
-    AudioOutput, AudioPlaybackHandle, DevicePlaybackHandle, FilterKind, PcmBuffer,
-    open_default_audio_output, parse_wav, spawn_device_playback,
+    AudioChainStage, AudioOutput, AudioPlaybackHandle, DEFAULT_AUDIO_CHAIN_ORDER,
+    DevicePlaybackHandle, FAIRLIGHT_FX_CATALOG, FilterKind, LoudnessMeter, LoudnessReading,
+    PcmBuffer, open_default_audio_output, parse_wav, read_scrub_grain, spawn_device_playback,
 };
 pub use captions::{CaptionCue, CaptionFormat, CaptionTrack};
 pub use color::{
@@ -35,7 +36,8 @@ pub use commands::UndoStack;
 pub use engine::{EditorEngine, EditorSnapshot};
 pub use export::{
     ExportJob, ExportPreset, ExportSourceMode, FrameEncoder, JobState, JobStatus, PngSequenceEncoder,
-    RenderQueue, RenderSource, SmartCopyReport, render_timeline_frame, smart_copy_check,
+    RenderMode, RenderQueue, RenderSource, SmartCopyReport, estimate_export_bytes,
+    format_bytes_human, render_timeline_frame, smart_copy_check,
 };
 pub use ffi::{
     AudioChunkDesc, AudioSamples, ColorInfo, ColorPrimaries, ColorRange, DecodedFrame,
@@ -43,7 +45,10 @@ pub use ffi::{
     MediaProbe, MediaStreamInfo, PixelFormat, PlaneDesc, RationalFps, SyntheticFrameDecoder,
     TransferCharacteristics, VideoFrameDesc, parse_ffprobe_json, resolve_tool, resolve_tool_in,
 };
-pub use graph::{ExecGraph, ExecLink, ExecNode, GraphError, GraphNodeKind, NodeParams, Param};
+pub use graph::{
+    ExecGraph, ExecLink, ExecNode, FUSION_NODE_CATEGORIES, GraphError, GraphNodeKind, NodeParams,
+    Param, RESOLVE_FX_FAMILIES,
+};
 pub use gpu::{GradeBackend, GradeResult, GpuGrader, grade_with_fallback};
 pub use images::{ExrImage, ImageError, ImageFormat, decode_image_bytes, decode_exr, encode_exr_rgba};
 pub use interchange::{Edl, EdlEvent, InterchangeError, export_fcpxml, export_otio, parse_edl, write_edl};
@@ -58,9 +63,9 @@ pub use mesh::{
     UserPermission, discover_lan_ipv4, generate_lan_token, mesh_fetch_state, mesh_ping_ms,
 };
 pub use model::{
-    Clip, ClipTransform, ColorGrade, KEYFRAME_PARAMS, Marker, MediaAsset, Page, Project, Timecode,
-    Timeline, Tool, Track, TrackKind, Transition, ValidationError, ViewerFocus, next_available_id,
-    transform_param, validate_project,
+    Clip, ClipTransform, ColorGrade, DEFAULT_TIMELINE_START_HOUR, KEYFRAME_PARAMS, Marker,
+    MediaAsset, Page, Project, Timecode, Timeline, Tool, Track, TrackKind, Transition,
+    ValidationError, ViewerFocus, next_available_id, transform_param, validate_project,
 };
 pub use playback::{
     AudioClock, AvSync, BoundedQueue, DisplayFrame, PlaybackConfig, PlaybackSession, PlaybackStats,

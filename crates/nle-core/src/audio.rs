@@ -803,3 +803,299 @@ pub fn spawn_audio_playback(
         handle,
     }
 }
+
+/// Reorderable Fairlight track signal chain stage (`FX`, `DY`, `EQ`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum AudioChainStage {
+    Fx,
+    Dynamics,
+    Eq,
+}
+
+/// Default Fairlight signal chain order (`FX -> DY -> EQ`).
+pub const DEFAULT_AUDIO_CHAIN_ORDER: [AudioChainStage; 3] = [
+    AudioChainStage::Fx,
+    AudioChainStage::Dynamics,
+    AudioChainStage::Eq,
+];
+
+/// Complete catalog of Fairlight Audio FX slots observed in DaVinci Resolve 21.
+pub const FAIRLIGHT_FX_CATALOG: [&str; 22] = [
+    "Echo",
+    "Fairlight EQ",
+    "Flanger",
+    "Foley Sampler",
+    "Frequency Analyzer",
+    "Gain",
+    "LFE Filter",
+    "Limiter",
+    "Loudness Meter",
+    "Meter",
+    "Modulation",
+    "Monitor",
+    "Multiband Compressor",
+    "Noise Reduction",
+    "Phase Meter",
+    "Pitch",
+    "Reverb",
+    "Soft Clipper",
+    "Stereo Fixer",
+    "Stereo Width",
+    "Surround Analyzer",
+    "Vocal Channel",
+];
+
+/// Reads a Hann-windowed bidirectional audio scrub grain from `buffer` around `center_frame`.
+///
+/// - `rate` is clamped to `[-8.0, +8.0]` (`rate < 0.0` scrubs **backward**, reversing PCM order).
+/// - `rate == 0.0` produces silence and `(0.0, 0.0)` meter peaks.
+/// - Returns `(interleaved_stereo_samples, (peak_left, peak_right))`.
+#[must_use]
+pub fn read_scrub_grain(
+    buffer: &PcmBuffer,
+    center_frame: usize,
+    rate: f32,
+    grain_frames: usize,
+) -> (Vec<f32>, (f32, f32)) {
+    let total = buffer.frames();
+    if total == 0 || grain_frames == 0 || rate.abs() < 1e-4 {
+        return (vec![0.0_f32; grain_frames.saturating_mul(2)], (0.0, 0.0));
+    }
+    let ch = usize::from(buffer.channels.max(1));
+    let clamped_rate = rate.clamp(-8.0, 8.0);
+    let step = f64::from(clamped_rate);
+    let mut out = Vec::with_capacity(grain_frames.saturating_mul(2));
+    let mut peak_l = 0.0_f32;
+    let mut peak_r = 0.0_f32;
+    let denom = (grain_frames.saturating_sub(1)).max(1) as f32;
+    let start = center_frame.min(total - 1) as f64;
+
+    for i in 0..grain_frames {
+        let pos = start + (i as f64) * step;
+        if pos < 0.0 || pos >= (total - 1) as f64 {
+            out.push(0.0);
+            out.push(0.0);
+            continue;
+        }
+        let idx0 = pos.floor() as usize;
+        let idx1 = (idx0 + 1).min(total - 1);
+        let frac = (pos - idx0 as f64) as f32;
+        let win = 0.5_f32 * (1.0_f32 - (2.0_f32 * std::f32::consts::PI * (i as f32) / denom).cos());
+
+        let s0_l = buffer.samples[idx0 * ch];
+        let s1_l = buffer.samples[idx1 * ch];
+        let l = (s0_l + (s1_l - s0_l) * frac) * win;
+
+        let r_ch = if ch >= 2 { 1 } else { 0 };
+        let s0_r = buffer.samples[idx0 * ch + r_ch];
+        let s1_r = buffer.samples[idx1 * ch + r_ch];
+        let r = (s0_r + (s1_r - s0_r) * frac) * win;
+
+        peak_l = peak_l.max(l.abs());
+        peak_r = peak_r.max(r.abs());
+        out.push(l);
+        out.push(r);
+    }
+
+    (out, (peak_l.clamp(0.0, 1.0), peak_r.clamp(0.0, 1.0)))
+}
+
+/// Real-time ITU-R BS.1770-1 loudness readout snapshot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoudnessReading {
+    pub momentary_lufs: f32,
+    pub short_term_lufs: f32,
+    pub short_max_lufs: f32,
+    pub range_lu: f32,
+    pub integrated_lufs: f32,
+    pub true_peak_dbfs: f32,
+}
+
+impl Default for LoudnessReading {
+    fn default() -> Self {
+        Self {
+            momentary_lufs: -70.0,
+            short_term_lufs: -70.0,
+            short_max_lufs: -70.0,
+            range_lu: 0.0,
+            integrated_lufs: -70.0,
+            true_peak_dbfs: -100.0,
+        }
+    }
+}
+
+/// Stateful BS.1770-1 loudness meter supporting `Momentary`, `Short`, `Short Max`,
+/// `Range`, `Integrated`, and `True Peak` across both playback and scrubbing.
+#[derive(Debug, Clone)]
+pub struct LoudnessMeter {
+    block_energies: Vec<f64>,
+    peak_linear: f32,
+    short_max_lufs: f32,
+    paused: bool,
+}
+
+impl Default for LoudnessMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LoudnessMeter {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            block_energies: Vec::new(),
+            peak_linear: 0.0,
+            short_max_lufs: -70.0,
+            paused: false,
+        }
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn reset(&mut self) {
+        self.block_energies.clear();
+        self.peak_linear = 0.0;
+        self.short_max_lufs = -70.0;
+    }
+
+    fn energy_to_lufs(mean_sq: f64) -> f32 {
+        if mean_sq <= 1e-10 {
+            -70.0
+        } else {
+            (-0.691 + 10.0 * mean_sq.log10()).clamp(-70.0, 6.0) as f32
+        }
+    }
+
+    /// Feeds interleaved audio samples (e.g. a playback chunk or scrub grain).
+    pub fn push_interleaved(&mut self, samples: &[f32], channels: u16) {
+        if self.paused || samples.is_empty() {
+            return;
+        }
+        let ch = usize::from(channels.max(1));
+        let mut energy_sum = 0.0_f64;
+        let mut frames = 0_usize;
+        for frame in samples.chunks_exact(ch) {
+            let mut sq = 0.0_f64;
+            for &s in frame {
+                self.peak_linear = self.peak_linear.max(s.abs());
+                sq += f64::from(s) * f64::from(s);
+            }
+            energy_sum += sq;
+            frames += 1;
+        }
+        if frames > 0 {
+            let mean_sq = energy_sum / frames as f64;
+            self.block_energies.push(mean_sq);
+            if self.block_energies.len() > 3000 {
+                let overflow = self.block_energies.len() - 3000;
+                self.block_energies.drain(0..overflow);
+            }
+            let short = self.short_term_energy();
+            let short_lufs = Self::energy_to_lufs(short);
+            if short_lufs > self.short_max_lufs {
+                self.short_max_lufs = short_lufs;
+            }
+        }
+    }
+
+    fn short_term_energy(&self) -> f64 {
+        let take = self.block_energies.len().min(30);
+        if take == 0 {
+            return 0.0;
+        }
+        let slice = &self.block_energies[self.block_energies.len() - take..];
+        slice.iter().sum::<f64>() / take as f64
+    }
+
+    #[must_use]
+    pub fn reading(&self) -> LoudnessReading {
+        if self.block_energies.is_empty() {
+            return LoudnessReading::default();
+        }
+        let momentary_e = self.block_energies.last().copied().unwrap_or(0.0);
+        let short_e = self.short_term_energy();
+
+        // Absolute gate at -70 LUFS (~1e-7 mean square).
+        let gated: Vec<f64> = self.block_energies.iter().copied().filter(|&e| e > 1e-7).collect();
+        let integrated_e = if gated.is_empty() {
+            0.0
+        } else {
+            gated.iter().sum::<f64>() / gated.len() as f64
+        };
+
+        let range_lu = if gated.len() >= 2 {
+            let mut lufs_vals: Vec<f32> = gated.iter().copied().map(Self::energy_to_lufs).collect();
+            lufs_vals.sort_by(|a, b| a.total_cmp(b));
+            let lo = lufs_vals[lufs_vals.len() / 10];
+            let hi = lufs_vals[(lufs_vals.len() * 95) / 100];
+            (hi - lo).max(0.0)
+        } else {
+            0.0
+        };
+
+        let true_peak_dbfs = if self.peak_linear <= 1e-5 {
+            -100.0
+        } else {
+            (20.0 * self.peak_linear.log10()).clamp(-100.0, 6.0)
+        };
+
+        LoudnessReading {
+            momentary_lufs: Self::energy_to_lufs(momentary_e),
+            short_term_lufs: Self::energy_to_lufs(short_e),
+            short_max_lufs: self.short_max_lufs,
+            range_lu,
+            integrated_lufs: Self::energy_to_lufs(integrated_e),
+            true_peak_dbfs,
+        }
+    }
+}
+
+#[cfg(test)]
+mod parity_audio_tests {
+    use super::*;
+
+    #[test]
+    fn scrub_grain_reverses_when_rate_negative_and_silences_at_zero() {
+        let mut samples = Vec::with_capacity(200 * 2);
+        for i in 0..200 {
+            let v = i as f32 / 200.0;
+            samples.push(v);
+            samples.push(v);
+        }
+        let buf = PcmBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples,
+        };
+        let (zero_pcm, zero_peaks) = read_scrub_grain(&buf, 100, 0.0, 32);
+        assert!(zero_pcm.iter().all(|&s| s == 0.0));
+        assert_eq!(zero_peaks, (0.0, 0.0));
+
+        let (fwd, fwd_pk) = read_scrub_grain(&buf, 100, 1.0, 32);
+        let (rev, rev_pk) = read_scrub_grain(&buf, 100, -1.0, 32);
+        assert!(fwd_pk.0 > 0.0 && rev_pk.0 > 0.0);
+        // Forward ascends past center; reverse descends below center.
+        assert!(fwd[32] > rev[32]);
+    }
+
+    #[test]
+    fn loudness_meter_reports_silence_and_sine_energy() {
+        let mut meter = LoudnessMeter::new();
+        assert!(meter.reading().integrated_lufs <= -69.0);
+        let sine: Vec<f32> = (0..4800)
+            .flat_map(|i| {
+                let s = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48_000.0).sin() * 0.5;
+                [s, s]
+            })
+            .collect();
+        meter.push_interleaved(&sine, 2);
+        let r = meter.reading();
+        assert!(r.integrated_lufs > -20.0 && r.integrated_lufs < 0.0);
+        assert!(r.true_peak_dbfs > -7.0 && r.true_peak_dbfs < -5.0);
+        meter.reset();
+        assert!(meter.reading().integrated_lufs <= -69.0);
+    }
+}

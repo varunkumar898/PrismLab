@@ -85,6 +85,9 @@ pub enum TrackKind {
     Audio,
 }
 
+/// Default SMPTE timeline start hour (`01:00:00:00`), matching DaVinci Resolve.
+pub const DEFAULT_TIMELINE_START_HOUR: i64 = 1;
+
 /// Rational frame-based timecode helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Timecode {
@@ -103,6 +106,36 @@ impl Timecode {
         let mins = total_mins % 60;
         let hours = total_mins / 60;
         format!("{hours:02}:{mins:02}:{secs:02}:{frames:02}")
+    }
+
+    /// Formats a zero-based timeline frame with an SMPTE hour offset (e.g. `01:00:00:00`).
+    #[must_use]
+    pub fn format_timeline_frames(self, frame: i64, start_hour: i64) -> String {
+        let fps = i64::from(self.fps.max(1));
+        let offset = start_hour.max(0).saturating_mul(3600).saturating_mul(fps);
+        self.format_frames(frame.max(0).saturating_add(offset))
+    }
+
+    /// Formats a frame index as SMPTE 29.97 drop-frame timecode (`HH:MM:SS;FF`).
+    #[must_use]
+    pub fn format_drop_frame_2997(frame: i64, start_hour: i64) -> String {
+        const DROP_FRAMES: i64 = 2;
+        const FRAMES_PER_10_MIN: i64 = 17_982;
+        const FRAMES_PER_MIN: i64 = 1_798;
+        let offset = start_hour.max(0).saturating_mul(107_892);
+        let mut f = frame.max(0).saturating_add(offset);
+        let d = f / FRAMES_PER_10_MIN;
+        let m = f % FRAMES_PER_10_MIN;
+        if m > DROP_FRAMES {
+            f += DROP_FRAMES * 9 * d + DROP_FRAMES * ((m - DROP_FRAMES) / FRAMES_PER_MIN);
+        } else {
+            f += DROP_FRAMES * 9 * d;
+        }
+        let frames = f % 30;
+        let secs = (f / 30) % 60;
+        let mins = (f / 1_800) % 60;
+        let hours = f / 108_000;
+        format!("{hours:02}:{mins:02}:{secs:02};{frames:02}")
     }
 }
 
@@ -494,6 +527,23 @@ pub struct Project {
     pub extra_timelines: Vec<Timeline>,
     #[serde(default)]
     pub active_timeline_idx: usize,
+}
+
+impl Project {
+    /// Counts how many clips across all timelines (active + extra) reference `asset_id`.
+    /// Drives the Media Pool "used" indicator badge shown in DaVinci Resolve.
+    #[must_use]
+    pub fn usage_count_for_asset(&self, asset_id: u64) -> usize {
+        let count_in = |tl: &Timeline| -> usize {
+            tl.tracks
+                .iter()
+                .flat_map(|t| t.clips.iter())
+                .filter(|c| c.asset_id == Some(asset_id))
+                .count()
+        };
+        count_in(&self.timeline)
+            + self.extra_timelines.iter().map(count_in).sum::<usize>()
+    }
 }
 
 /// Validation failure returned when loading or importing a malformed project.
@@ -899,6 +949,11 @@ mod tests {
         let tc = Timecode { fps: 24 };
         assert_eq!(tc.format_frames(0), "00:00:00:00");
         assert_eq!(tc.format_frames(25), "00:00:01:01");
+        assert_eq!(tc.format_timeline_frames(0, DEFAULT_TIMELINE_START_HOUR), "01:00:00:00");
+        assert_eq!(tc.format_timeline_frames(25, DEFAULT_TIMELINE_START_HOUR), "01:00:01:01");
+        assert_eq!(Timecode::format_drop_frame_2997(0, DEFAULT_TIMELINE_START_HOUR), "01:00:00;00");
+        // At 29.97 DF, frame 1800 skips 00:01:00;00 and 00:01:00;01 -> lands on 00:01:00;02.
+        assert_eq!(Timecode::format_drop_frame_2997(1800, 0), "00:01:00;02");
     }
 
     #[test]

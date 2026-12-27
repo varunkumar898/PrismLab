@@ -23,6 +23,47 @@ pub const MAX_EXPORT_DIMENSION: u32 = 16_384;
 pub const MAX_EXPORT_FRAMES: i64 = 10_000_000;
 pub const MAX_RENDER_WORKERS: usize = 4;
 
+/// Deliver render mode: combined timeline range or one output file per timeline clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderMode {
+    #[default]
+    SingleClip,
+    IndividualClips,
+}
+
+/// Estimates encoded output file size in bytes from duration and video/audio bitrates.
+#[must_use]
+pub fn estimate_export_bytes(
+    duration_secs: f64,
+    video_bitrate_kbps: u32,
+    audio_bitrate_kbps: u32,
+) -> u64 {
+    if duration_secs <= 0.0 {
+        return 0;
+    }
+    let total_bps = (f64::from(video_bitrate_kbps) + f64::from(audio_bitrate_kbps)) * 1_000.0;
+    ((total_bps * duration_secs) / 8.0).round().max(0.0) as u64
+}
+
+/// Formats a byte count cleanly for live Deliver UI display (`KB`, `MB`, `GB`).
+#[must_use]
+pub fn format_bytes_human(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportError {
     Io(String),
