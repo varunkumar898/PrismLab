@@ -109,7 +109,7 @@ pub fn draw_color_page(
         let vp = ui.painter_at(v_rect);
         vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
         vp.rect_stroke(v_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-        let (pw, ph) = engine.preview_dimensions(1920, 1080);
+        let (pw, ph) = engine.preview_dimensions(960, 540);
         let frame_img = engine.preview_frame(pw, ph);
         let lut_salt = engine.lut_name().map_or(0_u64, |n| n.len() as u64);
         state.preview.paint_with_source(
@@ -178,9 +178,25 @@ pub fn draw_color_page(
                         ui.label(egui::RichText::new("Library  |  Settings").strong().size(10.5_f32).color(theme::TEXT_SECONDARY));
                         ui.separator();
                         egui::ScrollArea::vertical().id_salt("color_fx_scroll").show(ui, |ui| {
-                            for fx in ["Box Blur", "CineFocus", "Directional Blur", "Gaussian Blur", "Lens Blur", "Mosaic Blur", "Radial Blur", "Zoom Blur", "Vignette", "Film Grain"] {
-                                ui.label(egui::RichText::new(fx).size(10.5_f32).color(theme::TEXT_SECONDARY))
-                                    .on_hover_text(format!("Apply {fx} effect to selected node"));
+                            for (fx, kind) in [
+                                ("Box Blur", NodeKind::Blur),
+                                ("CineFocus", NodeKind::Blur),
+                                ("Directional Blur", NodeKind::Blur),
+                                ("Gaussian Blur", NodeKind::Blur),
+                                ("Lens Blur", NodeKind::Blur),
+                                ("Mosaic Blur", NodeKind::Blur),
+                                ("Radial Blur", NodeKind::Blur),
+                                ("Zoom Blur", NodeKind::Blur),
+                                ("Color Corrector", NodeKind::ColorCorrect),
+                                ("Transform", NodeKind::Transform),
+                            ] {
+                                if ui
+                                    .selectable_label(false, egui::RichText::new(fx).size(10.5_f32).color(theme::TEXT_SECONDARY))
+                                    .on_hover_text(format!("Add {fx} node to the active Color graph"))
+                                    .clicked()
+                                {
+                                    graph.add_node(kind);
+                                }
                             }
                         });
                     });

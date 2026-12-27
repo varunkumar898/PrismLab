@@ -10,6 +10,7 @@ pub struct MenuCtx<'a> {
     pub show_media_pool: &'a mut bool,
     pub show_inspector: &'a mut bool,
     pub show_project_manager: &'a mut bool,
+    pub show_settings: &'a mut bool,
     pub fusion_graph: &'a mut NodeGraph,
     pub color_graph: &'a mut NodeGraph,
 }
@@ -86,37 +87,77 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         *mc.show_project_manager = true;
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Open Recent Project", ">", false);
-                    let _ = menu_row(ui, "New Bin", "Ctrl+Shift+N", false);
-                    let _ = menu_row(ui, "New Smart Bin...", "", false);
-                    let _ = menu_row(ui, "New Timeline...", "Ctrl+N", false);
-                    let _ = menu_row(ui, "Close Timeline", "", false);
+                    if menu_row(ui, "Open Recent Project", ">", true) {
+                        *mc.show_project_manager = true;
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "New Bin", "Ctrl+Shift+N", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "New Smart Bin...", "", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "New Timeline...", "Ctrl+N", true) {
+                        mc.engine.create_timeline(None);
+                        ui.close_menu();
+                    }
+                    let can_close_tl = mc.engine.timeline_names().len() > 1;
+                    if menu_row(ui, "Close Timeline", "", can_close_tl) {
+                        mc.engine.close_active_timeline();
+                        ui.close_menu();
+                    }
                     if menu_row(ui, "Close Project", "", true) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         ui.close_menu();
                     }
                     ui.separator();
                     if menu_row(ui, "Save Project", "Ctrl+S", true) {
-                        if let Ok(json) = mc.engine.export_project_json() {
-                            let _ = std::fs::write("project_export.json", json);
-                        }
+                        let target = mc
+                            .engine
+                            .current_project_path()
+                            .map(std::path::Path::to_path_buf)
+                            .unwrap_or_else(|| {
+                                let stem = nle_core::paths::sanitize_filename_stem(&mc.snap.project.name);
+                                nle_core::paths::projects_dir().join(format!("{stem}.plp.json"))
+                            });
+                        let _ = mc.engine.save_project_atomic(&target);
                         ui.close_menu();
                     }
                     if menu_row(ui, "Save Project As...", "Ctrl+Shift+S", true) {
-                        if let Ok(json) = mc.engine.export_project_json() {
-                            let _ = std::fs::write("project_export_copy.json", json);
+                        let stem = nle_core::paths::sanitize_filename_stem(&mc.snap.project.name);
+                        let target = nle_core::paths::projects_dir().join(format!("{stem}.copy.plp.json"));
+                        let _ = mc.engine.save_project_atomic(&target);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Create Timeline Backup...", "Ctrl+Alt+S", true) {
+                        let _ = mc.engine.autosave_to(&nle_core::paths::autosave_dir());
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let has_path = mc.engine.current_project_path().is_some();
+                    if menu_row(ui, "Revert to Last Saved Version...", "", has_path) {
+                        if let Some(p) = mc.engine.current_project_path().map(std::path::Path::to_path_buf) {
+                            let _ = mc.engine.load_project_from_file(&p);
                         }
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Create Timeline Backup...", "Ctrl+Alt+S", false);
                     ui.separator();
-                    let _ = menu_row(ui, "Revert to Last Saved Version...", "", false);
-                    ui.separator();
-                    let _ = menu_row(ui, "Import", ">", false);
-                    let _ = menu_row(ui, "Import Project...", "", false);
+                    if menu_row(ui, "Import", ">", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Import Project...", "", true) {
+                        *mc.show_project_manager = true;
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Import Metadata To", ">", false);
                     ui.separator();
-                    let _ = menu_row(ui, "Export", ">", false);
+                    if menu_row(ui, "Export", ">", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Deliver });
+                        ui.close_menu();
+                    }
                     if menu_row(ui, "Export Project...", "Ctrl+E", true) {
                         if let Ok(json) = mc.engine.export_project_json() {
                             let _ = std::fs::write("project_export.json", json);
@@ -134,8 +175,14 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         *mc.show_project_manager = true;
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Project Settings...", "Shift+9", false);
-                    let _ = menu_row(ui, "Project Notes...", "", false);
+                    if menu_row(ui, "Project Settings...", "Shift+9", true) {
+                        *mc.show_settings = true;
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Project Notes...", "", true) {
+                        *mc.show_settings = true;
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let _ = menu_row(ui, "Media Management...", "", false);
                     let _ = menu_row(ui, "Reconform from Bins...", "", false);
@@ -172,7 +219,10 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         let _ = mc.engine.paste_clip_at_playhead();
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Paste Insert", "Ctrl+Shift+V", false);
+                    if menu_row(ui, "Paste Insert", "Ctrl+Shift+V", true) {
+                        let _ = mc.engine.paste_clip_at_playhead();
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if menu_row(ui, "Delete Selected", "Backspace", has_clip) {
                         mc.engine.apply_action(Action::DeleteClip { ripple: false });
@@ -182,9 +232,26 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         mc.engine.apply_action(Action::DeleteClip { ripple: true });
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Delete Gaps", "", false);
+                    if menu_row(ui, "Delete Gaps", "", true) {
+                        mc.engine.delete_gaps();
+                        ui.close_menu();
+                    }
                     ui.separator();
-                    let _ = menu_row(ui, "Select All", "Ctrl+A", true);
+                    if menu_row(ui, "Select All", "Ctrl+A", true) {
+                        if let Some(first_cid) = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .flat_map(|t| t.clips.iter())
+                            .next()
+                            .map(|c| c.id)
+                        {
+                            mc.engine.select_clip(Some(first_cid));
+                        }
+                        ui.close_menu();
+                    }
                     if menu_row(ui, "Deselect All", "Ctrl+Shift+A", has_clip) {
                         mc.engine.select_clip(None);
                         ui.close_menu();
@@ -203,10 +270,41 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Replace", "F11", false);
-                    let _ = menu_row(ui, "Place on Top", "F12", false);
-                    let _ = menu_row(ui, "Ripple Overwrite", "Shift+F10", false);
-                    let _ = menu_row(ui, "Fit to Fill", "Shift+F11", false);
+                    if menu_row(ui, "Replace", "F11", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Place on Top", "F12", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        if let Some(top_v) = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .rev()
+                            .find(|t| t.kind == nle_core::TrackKind::Video && !t.locked)
+                            .map(|t| t.id)
+                        {
+                            mc.engine.append_media_asset(aid, top_v, Some(mc.snap.project.timeline.playhead_frame));
+                        }
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Ripple Overwrite", "Shift+F10", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Fit to Fill", "Shift+F11", first_asset.is_some())
+                        && let Some(aid) = first_asset
+                    {
+                        mc.engine.insert_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        ui.close_menu();
+                    }
                     if menu_row(ui, "Append to End of Timeline", "Shift+F12", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
@@ -258,11 +356,30 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     ui.separator();
                     let _ = menu_row(ui, "Trim Start", "Shift+[", false);
                     let _ = menu_row(ui, "Trim End", "Shift+]", false);
-                    let _ = menu_row(ui, "Extend Edit", "E", false);
+                    if menu_row(ui, "Extend Edit", "E", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "right", 12);
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let _ = menu_row(ui, "Fade In to Playhead", "Alt+Shift+D", false);
                     let _ = menu_row(ui, "Fade Out to Playhead", "Alt+Shift+G", false);
-                    let _ = menu_row(ui, "Crossfade Selection", "", false);
+                    if menu_row(ui, "Crossfade Selection", "", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        if let Some((tid, start)) = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .find_map(|t| t.clips.iter().find(|c| c.id == id).map(|c| (t.id, c.start_frame)))
+                        {
+                            mc.engine.add_transition(tid, start, "Cross Dissolve", 12);
+                        }
+                        ui.close_menu();
+                    }
                 });
 
                 // 4. Timeline
@@ -277,8 +394,34 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         );
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Add Video Only Transition", "Alt+T", false);
-                    let _ = menu_row(ui, "Add Audio Only Transition", "Shift+T", false);
+                    if menu_row(ui, "Add Video Only Transition", "Alt+T", true) {
+                        if let Some(vid) = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .find(|t| t.kind == nle_core::TrackKind::Video && !t.locked)
+                            .map(|t| t.id)
+                        {
+                            mc.engine.add_transition(vid, mc.snap.project.timeline.playhead_frame, "Cross Dissolve", 12);
+                        }
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Add Audio Only Transition", "Shift+T", true) {
+                        if let Some(aid) = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .find(|t| t.kind == nle_core::TrackKind::Audio && !t.locked)
+                            .map(|t| t.id)
+                        {
+                            mc.engine.add_transition(aid, mc.snap.project.timeline.playhead_frame, "Cross Fade", 12);
+                        }
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if menu_row(ui, "Razor", "Ctrl+B", true) {
                         mc.engine.apply_action(Action::SplitAtPlayhead);
@@ -306,7 +449,22 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let _ = menu_row(ui, "Track Lock", ">", false);
+                    if menu_row(ui, "Track Lock", ">", true) {
+                        let any_locked = mc.snap.project.timeline.tracks.iter().any(|t| t.locked);
+                        let tids: Vec<u64> = mc
+                            .snap
+                            .project
+                            .timeline
+                            .tracks
+                            .iter()
+                            .filter(|t| t.locked == any_locked)
+                            .map(|t| t.id)
+                            .collect();
+                        for tid in tids {
+                            mc.engine.toggle_track_lock(tid);
+                        }
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Sync Lock", ">", false);
                 });
 
@@ -321,14 +479,22 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     ui.separator();
                     let _ = menu_row(ui, "Enable/Disable Clip", "D", has_clip);
                     let _ = menu_row(ui, "Link Clips", "Ctrl+Alt+L", false);
-                    let _ = menu_row(ui, "Change Clip Duration...", "Ctrl+D", has_clip);
+                    if menu_row(ui, "Change Clip Duration...", "Ctrl+D", has_clip)
+                        && let Some(id) = clip_id
+                    {
+                        mc.engine.trim_clip(id, "right", 24);
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Clip Speed", ">", false);
                     ui.separator();
                     let _ = menu_row(ui, "Auto Align Clips", "", false);
                     let _ = menu_row(ui, "Audio Operations", ">", false);
                     let _ = menu_row(ui, "Render Cache", ">", false);
                     ui.separator();
-                    let _ = menu_row(ui, "Find Clip in Media Pool", "Alt+F", has_clip);
+                    if menu_row(ui, "Find Clip in Media Pool", "Alt+F", has_clip) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        ui.close_menu();
+                    }
                 });
 
                 // 6. Mark
@@ -343,14 +509,23 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let _ = menu_row(ui, "Clear In", "Alt+I", false);
-                    let _ = menu_row(ui, "Clear Out", "Alt+O", false);
+                    if menu_row(ui, "Clear In", "Alt+I", true) {
+                        mc.engine.clear_mark_in();
+                        ui.close_menu();
+                    }
+                    if menu_row(ui, "Clear Out", "Alt+O", true) {
+                        mc.engine.clear_mark_out();
+                        ui.close_menu();
+                    }
                     if menu_row(ui, "Clear In and Out", "Alt+X", true) {
                         mc.engine.apply_action(Action::ClearMarks);
                         ui.close_menu();
                     }
                     ui.separator();
-                    let _ = menu_row(ui, "Mark Clip", "X", has_clip);
+                    if menu_row(ui, "Mark Clip", "X", has_clip) {
+                        mc.engine.mark_selected_clip();
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Create Subclip", "Alt+B", false);
                     ui.separator();
                     if menu_row(ui, "Add Marker", "M", true) {
@@ -434,7 +609,16 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         mc.engine.apply_action(Action::JumpBoundary { to_end: true });
                         ui.close_menu();
                     }
-                    let _ = menu_row(ui, "Loop/Unloop", "Ctrl+/", false);
+                    let is_loop = mc.engine.is_looping();
+                    if menu_row(
+                        ui,
+                        if is_loop { "Loop/Unloop [ON]" } else { "Loop/Unloop [OFF]" },
+                        "Ctrl+/",
+                        true,
+                    ) {
+                        mc.engine.set_loop(!is_loop);
+                        ui.close_menu();
+                    }
                 });
 
                 // 9. Compose
@@ -517,7 +701,10 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     ui.separator();
-                    let _ = menu_row(ui, "Video Scopes", ">", true);
+                    if menu_row(ui, "Video Scopes", ">", true) {
+                        mc.engine.apply_action(Action::SwitchPage { page: Page::Color });
+                        ui.close_menu();
+                    }
                     let _ = menu_row(ui, "Console", "F6", false);
                     let _ = menu_row(ui, "Scripts", ">", false);
                 });

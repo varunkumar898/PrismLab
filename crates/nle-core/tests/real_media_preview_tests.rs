@@ -306,3 +306,143 @@ fn offline_media_detection_relink_and_failed_load_preserves_project() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Task 0.2: recursive streaming background import with per-file errors + non-blocking thumbnail worker.
+#[test]
+fn task_0_2_streaming_import_and_background_thumbnails() {
+    let root = std::env::temp_dir().join(format!("prismlab_t02_{}", std::process::id()));
+    let nested = root.join("nested_sub");
+    let _ = std::fs::create_dir_all(&nested);
+
+    let good_png = nested.join("good_frame.png");
+    let bad_png = nested.join("corrupt.png");
+    let img = RgbaImage::new(64, 36, [220, 90, 40, 255]);
+    save_image_file(&good_png, &img, ImageFormat::Png).expect("write good PNG");
+    std::fs::write(&bad_png, b"not a valid png").expect("write corrupt PNG");
+
+    let mut engine = EditorEngine::new_empty().expect("create engine");
+    assert!(engine.start_import_folder(&root, false));
+    assert!(engine.is_importing());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.is_importing() && std::time::Instant::now() < deadline {
+        let _ = engine.poll_import();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!engine.is_importing(), "import worker should complete");
+
+    let snap = engine.snapshot();
+    assert_eq!(snap.project.media_pool.len(), 1, "only valid file should import");
+    assert_eq!(snap.project.media_pool[0].name, "good_frame.png");
+    assert!(
+        snap.last_status.contains("1 failed"),
+        "expected per-file error summary, got: {}",
+        snap.last_status
+    );
+
+    let asset_id = snap.project.media_pool[0].id;
+    // First call must return None immediately (non-blocking) and enqueue work.
+    assert!(engine.request_thumbnail(asset_id, 0, 64, 36).is_none());
+    assert!(engine.has_pending_thumbnails());
+
+    let thumb_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.has_pending_thumbnails() && std::time::Instant::now() < thumb_deadline {
+        let _ = engine.poll_thumbnails();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!engine.has_pending_thumbnails(), "thumbnail worker should complete");
+
+    let thumb = engine
+        .request_thumbnail(asset_id, 0, 64, 36)
+        .expect("cached thumbnail should be ready");
+    assert_eq!((thumb.width, thumb.height), (64, 36));
+    let px = thumb.pixel(32, 18);
+    assert!(px[0] > 180 && px[1] < 130 && px[2] < 80, "unexpected pixel: {px:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Task 0.4: lazy shared immutable snapshots & playhead moves do not mark the project dirty.
+#[test]
+fn task_0_4_lazy_project_snapshots_and_clean_playhead_moves() {
+    let mut engine = EditorEngine::new_demo().expect("create demo engine");
+    assert!(!engine.is_dirty());
+
+    let s1 = engine.snapshot();
+    let s2 = engine.snapshot();
+    assert!(
+        std::sync::Arc::ptr_eq(&s1.project, &s2.project),
+        "idle snapshots must reuse the same Arc<Project>"
+    );
+
+    // Moving the playhead must NOT mark the project dirty (prevents spurious autosaves).
+    engine.set_playhead(12);
+    assert!(!engine.is_dirty(), "playhead move must not dirty project");
+    let s3 = engine.snapshot();
+    assert_eq!(s3.project.timeline.playhead_frame, 12);
+
+    // Multiple edits between snapshots produce a single updated Arc on the next snapshot().
+    let _ = engine.add_track("Video 2", nle_core::TrackKind::Video);
+    let _ = engine.add_track("Video 3", nle_core::TrackKind::Video);
+    assert!(engine.is_dirty());
+    let s4 = engine.snapshot();
+    let s5 = engine.snapshot();
+    assert!(!std::sync::Arc::ptr_eq(&s3.project, &s4.project));
+    assert!(std::sync::Arc::ptr_eq(&s4.project, &s5.project));
+    assert_eq!(s4.project.timeline.tracks.len(), s3.project.timeline.tracks.len() + 2);
+}
+
+/// Task 0.5: atomic save (synced temp + rename), safe failed load, and autosave recovery.
+#[test]
+fn task_0_5_atomic_save_safe_failed_load_and_autosave_recovery() {
+    let root = std::env::temp_dir().join(format!("prismlab_t05_{}", std::process::id()));
+    let autosave_dir = root.join("autosave");
+    let proj_path = root.join("project_a.plp.json");
+    let corrupt_path = root.join("corrupt.plp.json");
+    let _ = std::fs::create_dir_all(&root);
+
+    let mut engine = EditorEngine::new_empty_named("ProjectA").expect("create engine");
+    assert!(engine.current_project_path().is_none());
+
+    // Add a real generated PNG so the project has media.
+    let png = root.join("frame.png");
+    save_image_file(&png, &RgbaImage::new(32, 18, [40, 140, 220, 255]), ImageFormat::Png)
+        .expect("write PNG");
+    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png)).len(), 1);
+    assert!(engine.is_dirty());
+
+    // Atomic save clears dirty, tracks current_project_path, and leaves no .tmp file.
+    engine.save_project_atomic(&proj_path).expect("atomic save");
+    assert!(!engine.is_dirty());
+    assert_eq!(engine.current_project_path(), Some(proj_path.as_path()));
+    assert!(!proj_path.with_extension("tmp").exists());
+
+    // Failed load must preserve in-memory project, current_project_path, and corrupt file bytes.
+    let bad_bytes = b"{ truncated json";
+    std::fs::write(&corrupt_path, bad_bytes).expect("write corrupt");
+    assert!(engine.load_project_from_file(&corrupt_path).is_err());
+    assert_eq!(engine.snapshot().project.name, "ProjectA");
+    assert_eq!(engine.current_project_path(), Some(proj_path.as_path()));
+    assert_eq!(std::fs::read(&corrupt_path).expect("read corrupt"), bad_bytes);
+
+    // Autosave + crash recovery roundtrip.
+    let _ = engine.add_track("Video 2", nle_core::TrackKind::Video);
+    assert!(engine.is_dirty());
+    let saved = engine
+        .autosave_to(&autosave_dir)
+        .expect("autosave")
+        .expect("dirty project must write autosave");
+    assert!(saved.is_file());
+
+    let mut recovered = EditorEngine::new_empty().expect("create fresh engine");
+    let rec_path = recovered
+        .recover_latest_autosave(&autosave_dir)
+        .expect("recover")
+        .expect("autosave must be recovered");
+    assert_eq!(rec_path, saved);
+    assert_eq!(recovered.snapshot().project.name, "ProjectA");
+    assert_eq!(recovered.snapshot().project.media_pool.len(), 1);
+    assert_eq!(recovered.snapshot().project.timeline.tracks.len(), 6);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -13,6 +13,10 @@ pub struct MediaPageState {
     pub show_audio: bool,
     pub show_metadata: bool,
     pub selected_folder: String,
+    pub folder_search: String,
+    pub bins: Vec<String>,
+    pub active_bin: usize,
+    pub new_bin_name: String,
     pub folders: Vec<(String, String)>,
     pub storage_ratio: f32,
     pub audio_ratio: f32,
@@ -36,8 +40,15 @@ impl MediaPageState {
             default_dir.to_string_lossy().into_owned(),
             "Videos".to_owned(),
         )];
+        #[cfg(windows)]
+        for letter in b'C'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).is_dir() {
+                folders.push((root.clone(), format!("Drive ({}:)", letter as char)));
+            }
+        }
         if let Ok(entries) = std::fs::read_dir(&default_dir) {
-            for entry in entries.flatten().take(8) {
+            for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -51,6 +62,10 @@ impl MediaPageState {
             show_audio: true,
             show_metadata: true,
             selected_folder: default_dir.to_string_lossy().into_owned(),
+            folder_search: String::new(),
+            bins: vec!["Master".to_owned()],
+            active_bin: 0,
+            new_bin_name: String::new(),
             folders,
             storage_ratio: 0.27_f32,
             audio_ratio: 0.25_f32,
@@ -84,8 +99,13 @@ pub fn draw_media_toolbar(ui: &mut egui::Ui, state: &mut MediaPageState, snap: &
                 .clicked()
                 .then(|| state.show_audio = !state.show_audio);
             ui.separator();
+            let title_text = if snap.dirty {
+                format!("{}  |  Edited", snap.project.name)
+            } else {
+                snap.project.name.clone()
+            };
             ui.label(
-                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
+                egui::RichText::new(title_text)
                     .size(11.0_f32)
                     .color(theme::TEXT_SECONDARY),
             );
@@ -154,17 +174,49 @@ pub fn draw_media_page(
                                 }
                             }
                             ui.add_space(6.0_f32);
-                            ui.label(egui::RichText::new("Files in selected folder").size(10.0_f32).color(theme::TEXT_MUTED));
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Files").size(10.0_f32).color(theme::TEXT_MUTED));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.folder_search)
+                                        .hint_text("filter...")
+                                        .desired_width((storage_w - 64.0_f32).max(50.0_f32)),
+                                );
+                            });
                             ui.separator();
+                            let fq = state.folder_search.to_ascii_lowercase();
                             if let Ok(entries) = std::fs::read_dir(&state.selected_folder) {
-                                let mut count = 0_usize;
-                                for entry in entries.flatten().take(12) {
-                                    let name = entry.file_name().to_string_lossy().into_owned();
-                                    ui.label(egui::RichText::new(name).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
-                                    count += 1;
-                                }
-                                if count == 0 {
+                                let mut files: Vec<_> = entries
+                                    .flatten()
+                                    .map(|e| e.path())
+                                    .filter(|p| p.is_file())
+                                    .filter(|p| {
+                                        fq.is_empty()
+                                            || p.file_name()
+                                                .map(|n| n.to_string_lossy().to_ascii_lowercase().contains(&fq))
+                                                .unwrap_or(false)
+                                    })
+                                    .collect();
+                                files.sort();
+                                if files.is_empty() {
                                     ui.label(egui::RichText::new("(empty)").size(10.0_f32).color(theme::TEXT_MUTED));
+                                } else {
+                                    for file_path in files {
+                                        let name = file_path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_default();
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .small_button("+")
+                                                .on_hover_text("Import this file into Media Pool")
+                                                .clicked()
+                                            {
+                                                engine.start_import_paths(vec![file_path.clone()], false);
+                                                state.status_msg = engine.snapshot().last_status;
+                                            }
+                                            ui.label(egui::RichText::new(name).monospace().size(10.0_f32).color(theme::TEXT_MUTED));
+                                        });
+                                    }
                                 }
                             }
                         });
@@ -252,20 +304,34 @@ pub fn draw_media_page(
                 }
                 p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
                 ui.horizontal(|ui| {
-                    if ui.small_button("|<").clicked() {
+                    if ui.small_button("|<").on_hover_text("Jump to start (Home)").clicked() {
                         engine.apply_action(Action::JumpBoundary { to_end: false });
                     }
-                    if ui.small_button("<").clicked() {
+                    if ui.small_button("<").on_hover_text("Step back 1 frame").clicked() {
                         engine.apply_action(Action::StepFrame { delta: -1 });
                     }
-                    if ui.small_button(if snap.playing { "||" } else { ">" }).clicked() {
+                    if ui.small_button("[]").on_hover_text("Stop (K)").clicked() {
+                        engine.apply_action(Action::ShuttleStop);
+                    }
+                    if ui.small_button(if snap.playing { "||" } else { ">" }).on_hover_text("Play / Pause (Space)").clicked() {
                         engine.apply_action(Action::TogglePlayPause);
                     }
-                    if ui.small_button(">>").clicked() {
+                    if ui.small_button(">>").on_hover_text("Shuttle forward (L)").clicked() {
                         engine.apply_action(Action::ShuttleForward);
                     }
-                    if ui.small_button(">|").clicked() {
+                    if ui.small_button(">|").on_hover_text("Jump to end (End)").clicked() {
                         engine.apply_action(Action::JumpBoundary { to_end: true });
+                    }
+                    let looping = engine.is_looping();
+                    if ui.selectable_label(looping, "Loop").on_hover_text("Toggle loop playback").clicked() {
+                        engine.set_loop(!looping);
+                    }
+                    ui.separator();
+                    if ui.small_button("In").on_hover_text("Mark In (I)").clicked() {
+                        engine.apply_action(Action::MarkIn);
+                    }
+                    if ui.small_button("Out").on_hover_text("Mark Out (O)").clicked() {
+                        engine.apply_action(Action::MarkOut);
                     }
                 });
             },
@@ -402,9 +468,42 @@ pub fn draw_media_page(
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(bins_w - 12.0_f32, bottom_h - 12.0_f32));
-                        ui.label(egui::RichText::new("Bins").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Bins").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("+").on_hover_text("Create new bin").clicked() {
+                                    let idx = state.bins.len() + 1;
+                                    let name = if state.new_bin_name.trim().is_empty() {
+                                        format!("Bin {idx}")
+                                    } else {
+                                        state.new_bin_name.trim().to_owned()
+                                    };
+                                    state.bins.push(name);
+                                    state.active_bin = state.bins.len() - 1;
+                                    state.new_bin_name.clear();
+                                }
+                            });
+                        });
                         ui.separator();
-                        let _ = ui.selectable_label(true, "Master");
+                        let mut remove_bin: Option<usize> = None;
+                        for (bi, bname) in state.bins.iter().enumerate() {
+                            let resp = ui.selectable_label(state.active_bin == bi, bname.as_str());
+                            if resp.clicked() {
+                                state.active_bin = bi;
+                            }
+                            if bi > 0 {
+                                resp.context_menu(|ui| {
+                                    if ui.button("Delete Bin").clicked() {
+                                        remove_bin = Some(bi);
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
+                        }
+                        if let Some(bi) = remove_bin {
+                            state.bins.remove(bi);
+                            state.active_bin = 0;
+                        }
                         ui.add_space(12.0_f32);
                         ui.label(egui::RichText::new("Smart Bins").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
                         ui.separator();
@@ -447,12 +546,40 @@ pub fn draw_media_page(
                             for asset in &snap.project.media_pool {
                                 let is_sel = state.selected_asset_id == Some(asset.id);
                                 let is_offline = asset.path.as_deref().is_some_and(|p| !p.is_file());
-                                let label = if is_offline {
-                                    egui::RichText::new(format!("[OFFLINE] {}", asset.name)).color(theme::ACCENT_RED)
+                                let is_used = snap
+                                    .project
+                                    .timeline
+                                    .tracks
+                                    .iter()
+                                    .flat_map(|t| t.clips.iter())
+                                    .any(|c| c.asset_id == Some(asset.id));
+                                let kind_badge = if asset.width == 0 && asset.height == 0 && asset.has_audio {
+                                    "[A]"
+                                } else if asset.codec.to_ascii_lowercase().contains("still") {
+                                    "[I]"
                                 } else {
-                                    egui::RichText::new(&asset.name)
+                                    "[V]"
+                                };
+                                let display_name = if is_offline {
+                                    format!("[OFFLINE] {kind_badge} {}", asset.name)
+                                } else {
+                                    format!("{kind_badge} {}", asset.name)
+                                };
+                                let label = if is_offline {
+                                    egui::RichText::new(display_name).color(theme::ACCENT_RED)
+                                } else {
+                                    egui::RichText::new(display_name)
                                 };
                                 let resp = ui.selectable_label(is_sel, label);
+                                if is_used {
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(resp.rect.left(), resp.rect.bottom()),
+                                            Pos2::new(resp.rect.right(), resp.rect.bottom()),
+                                        ],
+                                        Stroke::new(1.5_f32, theme::ACCENT_RED),
+                                    );
+                                }
                                 if let Some(p) = &asset.path
                                     && is_offline
                                     && resp.clone().on_hover_text(format!("Missing: {}", p.display())).clicked()
@@ -538,6 +665,25 @@ pub fn draw_media_page(
                                     ui.label(egui::RichText::new("Duration").color(theme::TEXT_MUTED));
                                     ui.label(egui::RichText::new(format!("{} frames", asset.duration_frames)).monospace());
                                     ui.end_row();
+                                    ui.label(egui::RichText::new("Audio").color(theme::TEXT_MUTED));
+                                    ui.label(
+                                        if asset.has_audio {
+                                            format!("{} Hz / {} ch", asset.sample_rate_hz, asset.channels)
+                                        } else {
+                                            "None".to_owned()
+                                        },
+                                    );
+                                    ui.end_row();
+                                    if let Some(color) = &asset.color {
+                                        ui.label(egui::RichText::new("Color").color(theme::TEXT_MUTED));
+                                        ui.label(format!("{:?}", color.primaries));
+                                        ui.end_row();
+                                    }
+                                    if let Some(p) = &asset.path {
+                                        ui.label(egui::RichText::new("File Path").color(theme::TEXT_MUTED));
+                                        ui.label(egui::RichText::new(p.display().to_string()).monospace().size(8.5_f32).color(theme::TEXT_MUTED));
+                                        ui.end_row();
+                                    }
                                 });
                             } else {
                                 ui.label(egui::RichText::new("Nothing to inspect").color(theme::TEXT_MUTED));

@@ -431,8 +431,22 @@ fn linked_audio_clip_real_waveform_and_loop_state() {
     // Appending video+audio onto Video 1 must also place linked green clip onto Audio 1.
     assert!(engine.append_media_asset(asset.id, 1, None).is_some());
     let snap = engine.snapshot();
-    assert_eq!(snap.project.timeline.tracks[0].clips.len(), 1);
-    assert_eq!(snap.project.timeline.tracks[1].clips.len(), 1);
+    let v1 = snap
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .find(|t| t.kind == nle_core::TrackKind::Video)
+        .expect("expected Video 1 track");
+    let a1 = snap
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .find(|t| t.kind == nle_core::TrackKind::Audio)
+        .expect("expected Audio 1 track");
+    assert_eq!(v1.clips.len(), 1);
+    assert_eq!(a1.clips.len(), 1);
     assert!(
         snap.waveform_samples.iter().any(|&v| v > 0.1),
         "expected real non-zero PCM waveform peaks from decoded AAC audio"

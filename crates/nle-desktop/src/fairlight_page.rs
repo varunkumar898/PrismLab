@@ -148,6 +148,27 @@ pub fn draw_fairlight_page(
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(&snap.timecode).monospace().strong().size(14.0_f32).color(Color32::WHITE));
         ui.separator();
+        let tl_names = engine.timeline_names();
+        let active_idx = engine.active_timeline_index();
+        let active_name = tl_names
+            .get(active_idx)
+            .map_or("Timeline 1", String::as_str)
+            .to_owned();
+        let mut switch_to: Option<usize> = None;
+        egui::ComboBox::from_id_salt("fairlight_tl_switcher")
+            .width(104.0_f32)
+            .selected_text(&active_name)
+            .show_ui(ui, |ui| {
+                for (idx, tname) in tl_names.iter().enumerate() {
+                    if ui.selectable_label(idx == active_idx, tname).clicked() {
+                        switch_to = Some(idx);
+                    }
+                }
+            });
+        if let Some(idx) = switch_to {
+            engine.switch_timeline(idx);
+        }
+        ui.separator();
         if ui.small_button("<<").on_hover_text("Shuttle reverse (J)").clicked() {
             engine.apply_action(Action::ShuttleReverse);
         }
@@ -159,6 +180,10 @@ pub fn draw_fairlight_page(
         }
         if ui.small_button(">>").on_hover_text("Shuttle forward (L)").clicked() {
             engine.apply_action(Action::ShuttleForward);
+        }
+        let looping = engine.is_looping();
+        if ui.selectable_label(looping, "Loop").on_hover_text("Toggle loop playback").clicked() {
+            engine.set_loop(!looping);
         }
     });
 
@@ -195,16 +220,26 @@ pub fn draw_fairlight_page(
                         Color32::from_rgb(46, 125, 91)
                     };
                     tp.rect_filled(crect, CornerRadius::same(2), fill);
-                    if !snap.waveform_samples.is_empty() {
+                    let bars_target = ((crect.width() / 2.0_f32) as usize).clamp(8, 256);
+                    let per_clip = clip
+                        .asset_id
+                        .map(|aid| engine.clip_waveform(aid, clip.source_in_frame, clip.duration_frames, bars_target))
+                        .unwrap_or_default();
+                    let wf = if !per_clip.is_empty() {
+                        per_clip.as_slice()
+                    } else {
+                        snap.waveform_samples.as_slice()
+                    };
+                    if !wf.is_empty() {
                         let top = crect.top() + 13.0_f32;
                         let bot = crect.bottom() - 2.0_f32;
                         let mid = (top + bot) * 0.5_f32;
                         let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
-                        let bars = ((crect.width() / 2.5_f32) as usize).clamp(1, snap.waveform_samples.len());
+                        let bars = ((crect.width() / 2.0_f32) as usize).clamp(1, wf.len());
                         let step = crect.width() / bars as f32;
                         for bi in 0..bars {
-                            let sidx = bi * snap.waveform_samples.len() / bars.max(1);
-                            let h = (snap.waveform_samples[sidx].clamp(0.0_f32, 1.0_f32) * half_max).max(0.5_f32);
+                            let sidx = bi * wf.len() / bars.max(1);
+                            let h = (wf[sidx].clamp(0.0_f32, 1.0_f32) * half_max).max(0.75_f32);
                             let bx = crect.left() + bi as f32 * step + step * 0.5_f32;
                             tp.line_segment(
                                 [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
