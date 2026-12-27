@@ -18,7 +18,7 @@ pub enum GraphNodeKind {
     MediaOut,
 }
 
-/// Complete catalog of Resolve FX filter families (from DaVinci Resolve 21.1 manual).
+/// Complete catalog of video FX filter families.
 pub const RESOLVE_FX_FAMILIES: [&str; 19] = [
     "Blur",
     "Color",
@@ -41,7 +41,7 @@ pub const RESOLVE_FX_FAMILIES: [&str; 19] = [
     "Warp",
 ];
 
-/// Complete catalog of Fusion Page node categories (from DaVinci Resolve 21.1 manual).
+/// Complete catalog of node compositor categories.
 pub const FUSION_NODE_CATEGORIES: [&str; 25] = [
     "Blur Nodes",
     "Color Nodes",

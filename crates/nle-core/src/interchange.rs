@@ -241,7 +241,7 @@ fn xml_escape(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// Exports a project as FCPXML 1.9 (open XML, readable by Final Cut Pro / DaVinci Resolve / Premiere).
+/// Exports a project as FCPXML 1.9 (open XML compatible with major NLE tools).
 #[must_use]
 pub fn export_fcpxml(project: &Project) -> String {
     let fps = project.timeline.fps.max(1);

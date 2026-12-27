@@ -85,7 +85,7 @@ pub enum TrackKind {
     Audio,
 }
 
-/// Default SMPTE timeline start hour (`01:00:00:00`), matching DaVinci Resolve.
+/// Default SMPTE timeline start hour (`01:00:00:00`).
 pub const DEFAULT_TIMELINE_START_HOUR: i64 = 1;
 
 /// Rational frame-based timecode helper.
@@ -531,7 +531,7 @@ pub struct Project {
 
 impl Project {
     /// Counts how many clips across all timelines (active + extra) reference `asset_id`.
-    /// Drives the Media Pool "used" indicator badge shown in DaVinci Resolve.
+    /// Drives the Media Pool "used" indicator badge.
     #[must_use]
     pub fn usage_count_for_asset(&self, asset_id: u64) -> usize {
         let count_in = |tl: &Timeline| -> usize {

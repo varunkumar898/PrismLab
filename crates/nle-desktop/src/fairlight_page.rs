@@ -163,7 +163,15 @@ pub fn draw_fairlight_page(
 
     // ── TRANSPORT BAR ────────────────────────────────────────────────────────
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(&snap.timecode).monospace().strong().size(14.0_f32).color(Color32::WHITE));
+        let tc_text = if snap.timeline_timecode.is_empty() {
+            &snap.timecode
+        } else {
+            &snap.timeline_timecode
+        };
+        ui.label(egui::RichText::new(tc_text).monospace().strong().size(14.0_f32).color(Color32::WHITE));
+        if ui.small_button("Reset LUFS").on_hover_text("Reset BS.1770-1 integrated loudness and true peak hold").clicked() {
+            engine.reset_loudness_meter();
+        }
         ui.separator();
         let tl_names = engine.timeline_names();
         let active_idx = engine.active_timeline_index();
