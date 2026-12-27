@@ -10,6 +10,7 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub struct ColorPageState {
+    pub active_left_tab: usize, // 0=Gallery, 1=LUTs, 2=Media Pool, 3=Clips
     pub show_bars: bool,
     pub show_effects: bool,
     pub fx_search: String,
@@ -32,6 +33,7 @@ impl Default for ColorPageState {
 impl ColorPageState {
     pub fn new() -> Self {
         Self {
+            active_left_tab: 3,
             show_bars: true,
             show_effects: true,
             fx_search: String::new(),
@@ -49,18 +51,29 @@ impl ColorPageState {
 
 pub fn draw_color_toolbar(ui: &mut egui::Ui, state: &mut ColorPageState, snap: &EditorSnapshot) {
     ui.horizontal_centered(|ui| {
-        for (lbl, tip) in [
+        for (idx, (lbl, tip)) in [
             ("Gallery", "Reference stills and saved grades"),
             ("LUTs", "Browse 1D/3D lookup tables"),
-            ("Media Pool", "Toggle Media Pool bin"),
+            ("Media Pool", "Browse project media assets"),
             ("Clips", "Toggle timeline clip thumbnails strip"),
-        ] {
-            let _ = ui
+        ]
+        .iter()
+        .enumerate()
+        {
+            if ui
                 .selectable_label(
-                    lbl == "Clips",
-                    egui::RichText::new(lbl).size(11.0_f32).color(theme::TEXT_SECONDARY),
+                    state.active_left_tab == idx,
+                    egui::RichText::new(*lbl).size(11.0_f32).color(if state.active_left_tab == idx {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }),
                 )
-                .on_hover_text(tip);
+                .on_hover_text(*tip)
+                .clicked()
+            {
+                state.active_left_tab = idx;
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let _ = ui

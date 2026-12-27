@@ -192,38 +192,38 @@ pub fn draw_fusion_page(
                             }
                         });
                         ui.separator();
-                        egui::ScrollArea::vertical().id_salt("fusion_fx_scroll").show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("fusion_fx_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0_f32;
                             match state.fx_category {
                                 0 => {
-                                    for (lbl, kind, tip) in [
-                                        ("Transform", NodeKind::Transform, "Add 2D spatial Transform node"),
-                                        ("ColorCorrector", NodeKind::ColorCorrect, "Add ColorCorrector node"),
-                                        ("Blur", NodeKind::Blur, "Add Gaussian Blur node"),
-                                        ("Merge", NodeKind::Merge, "Add Merge compositing node"),
+                                    for (lbl, kind, badge_col, tip) in [
+                                        ("Transform", NodeKind::Transform, theme::ACCENT_CYAN, "Add 2D spatial Transform node"),
+                                        ("ColorCorrector", NodeKind::ColorCorrect, theme::ACCENT_AMBER, "Add ColorCorrector node"),
+                                        ("Blur", NodeKind::Blur, Color32::from_rgb(138, 122, 214), "Add Gaussian Blur node"),
+                                        ("Merge", NodeKind::Merge, theme::ACCENT_GREEN, "Add Merge compositing node"),
                                     ] {
-                                        if ui.button(lbl).on_hover_text(tip).clicked() {
+                                        if draw_fx_capsule_card(ui, lbl, badge_col, tip) {
                                             graph.add_node(kind);
                                         }
                                     }
-                                    ui.add_space(6.0_f32);
+                                    ui.add_space(4.0_f32);
                                     ui.collapsing(
                                         egui::RichText::new(format!("Node Categories ({})", nle_core::FUSION_NODE_CATEGORIES.len())).size(10.0_f32),
                                         |ui| {
                                             for cat in nle_core::FUSION_NODE_CATEGORIES {
-                                                let mapped = if cat.contains("Blur") {
-                                                    NodeKind::Blur
+                                                let (mapped, bcol) = if cat.contains("Blur") {
+                                                    (NodeKind::Blur, Color32::from_rgb(138, 122, 214))
                                                 } else if cat.contains("Color") || cat.contains("LUT") || cat.contains("Film") {
-                                                    NodeKind::ColorCorrect
+                                                    (NodeKind::ColorCorrect, theme::ACCENT_AMBER)
                                                 } else if cat.contains("Composite") || cat.contains("Layer") || cat.contains("Mask") || cat.contains("Matte") {
-                                                    NodeKind::Merge
+                                                    (NodeKind::Merge, theme::ACCENT_GREEN)
                                                 } else {
-                                                    NodeKind::Transform
+                                                    (NodeKind::Transform, theme::ACCENT_CYAN)
                                                 };
-                                                if ui
-                                                    .selectable_label(false, egui::RichText::new(cat).size(9.5_f32))
-                                                    .on_hover_text(format!("Insert node from {cat}"))
-                                                    .clicked()
-                                                {
+                                                if draw_fx_capsule_card(ui, cat, bcol, &format!("Insert node from {cat}")) {
                                                     graph.add_node(mapped);
                                                 }
                                             }
@@ -233,20 +233,16 @@ pub fn draw_fusion_page(
                                         egui::RichText::new(format!("FX Filter Families ({})", nle_core::RESOLVE_FX_FAMILIES.len())).size(10.0_f32),
                                         |ui| {
                                             for fam in nle_core::RESOLVE_FX_FAMILIES {
-                                                let mapped = if fam.contains("Blur") || fam.contains("Sharpen") || fam.contains("Texture") {
-                                                    NodeKind::Blur
+                                                let (mapped, bcol) = if fam.contains("Blur") || fam.contains("Sharpen") || fam.contains("Texture") {
+                                                    (NodeKind::Blur, Color32::from_rgb(138, 122, 214))
                                                 } else if fam.contains("Color") || fam.contains("Film") || fam.contains("Light") || fam.contains("OpenColorIO") || fam.contains("Stylize") {
-                                                    NodeKind::ColorCorrect
+                                                    (NodeKind::ColorCorrect, theme::ACCENT_AMBER)
                                                 } else if fam.contains("Key") || fam.contains("Refine") || fam.contains("Revival") {
-                                                    NodeKind::Merge
+                                                    (NodeKind::Merge, theme::ACCENT_GREEN)
                                                 } else {
-                                                    NodeKind::Transform
+                                                    (NodeKind::Transform, theme::ACCENT_CYAN)
                                                 };
-                                                if ui
-                                                    .selectable_label(false, egui::RichText::new(fam).size(9.5_f32))
-                                                    .on_hover_text(format!("Insert {fam} filter node"))
-                                                    .clicked()
-                                                {
+                                                if draw_fx_capsule_card(ui, fam, bcol, &format!("Insert {fam} filter node")) {
                                                     graph.add_node(mapped);
                                                 }
                                             }
@@ -393,6 +389,43 @@ pub fn draw_fusion_page(
             });
         }
     });
+}
+
+fn draw_fx_capsule_card(ui: &mut egui::Ui, label: &str, badge_color: Color32, tip: &str) -> bool {
+    let w = (ui.available_width() - 4.0_f32).max(100.0_f32);
+    let h = 26.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let p = ui.painter_at(rect);
+    let fill = if resp.hovered() {
+        Color32::from_rgb(52, 54, 64)
+    } else {
+        Color32::from_rgb(40, 42, 49)
+    };
+    let border = if resp.hovered() {
+        Color32::from_rgb(92, 96, 108)
+    } else {
+        Color32::from_rgb(60, 62, 70)
+    };
+    p.rect_filled(rect, CornerRadius::same(4), fill);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0_f32, border),
+        eframe::egui::StrokeKind::Inside,
+    );
+    // Circular colored icon badge on the left (matches studio tool cards)
+    let badge_center = Pos2::new(rect.left() + 14.0_f32, rect.center().y);
+    p.circle_filled(badge_center, 7.5_f32, badge_color.gamma_multiply(0.28_f32));
+    p.circle_stroke(badge_center, 7.5_f32, Stroke::new(1.0_f32, badge_color));
+    crate::icons::draw_badge_fx(&p, badge_center, 7.0_f32, badge_color);
+    p.text(
+        Pos2::new(rect.left() + 28.0_f32, rect.center().y),
+        eframe::egui::Align2::LEFT_CENTER,
+        label,
+        eframe::egui::FontId::proportional(10.0_f32),
+        if resp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
+    );
+    resp.on_hover_text(tip).clicked()
 }
 
 fn draw_v_splitter(ui: &mut egui::Ui, height: f32, mut on_drag: impl FnMut(f32)) {
