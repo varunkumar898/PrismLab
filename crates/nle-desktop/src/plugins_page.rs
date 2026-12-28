@@ -164,16 +164,25 @@ pub fn draw_plugins_page(
     snap: &EditorSnapshot,
     state: &mut PluginsPageState,
 ) {
+    // Render one consistent preview frame per UI frame and reuse it for every plugin/asset
+    // action so switching between actions never thrashes the engine preview cache.
+    let (pw, ph) = engine.preview_dimensions(160, 90);
+    let preview_frame = engine.preview_frame(pw, ph);
     ScrollArea::vertical().id_salt("plugins_page_scroll").show(ui, |ui| match state.tab {
-        0 => draw_plugins_tab(ui, engine, state),
-        1 => draw_assets_tab(ui, engine, snap, state),
+        0 => draw_plugins_tab(ui, engine, state, &preview_frame),
+        1 => draw_assets_tab(ui, engine, snap, state, &preview_frame),
         2 => draw_captions_titles_tab(ui, snap, state),
         3 => draw_interchange_tab(ui, snap, state),
         _ => draw_licensing_tab(ui, engine, snap, state),
     });
 }
 
-fn draw_plugins_tab(ui: &mut egui::Ui, engine: &mut EditorEngine, state: &mut PluginsPageState) {
+fn draw_plugins_tab(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    state: &mut PluginsPageState,
+    preview_frame: &RgbaImage,
+) {
     section(ui, "Plugin Search Paths & Discovery", |ui| {
         ui.horizontal(|ui| {
             ui.label("Directory");
@@ -286,7 +295,7 @@ fn draw_plugins_tab(ui: &mut egui::Ui, engine: &mut EditorEngine, state: &mut Pl
         state.plugin_status = format!("Cleared error for '{id}'");
     }
     if let Some((id, op)) = invoke {
-        run_plugin_op(engine, state, &id, &op);
+        run_plugin_op(engine, state, &id, &op, preview_frame);
     }
 
     ui.add_space(6.0_f32);
@@ -304,7 +313,13 @@ fn draw_plugins_tab(ui: &mut egui::Ui, engine: &mut EditorEngine, state: &mut Pl
     });
 }
 
-fn run_plugin_op(engine: &mut EditorEngine, state: &mut PluginsPageState, id: &str, op: &str) {
+fn run_plugin_op(
+    engine: &mut EditorEngine,
+    state: &mut PluginsPageState,
+    id: &str,
+    op: &str,
+    preview_frame: &RgbaImage,
+) {
     let request = match op {
         "echo" => match serde_json::from_str::<serde_json::Value>(&state.plugin_payload) {
             Ok(value) => PluginRequest::new("echo", value),
@@ -314,17 +329,14 @@ fn run_plugin_op(engine: &mut EditorEngine, state: &mut PluginsPageState, id: &s
             }
         },
         "pixel" => PluginRequest::new("pixel", serde_json::json!([10, 200, 30, 255])),
-        "invert" => {
-            let frame = engine.preview_frame(160, 90);
-            PluginRequest::new(
-                "invert",
-                serde_json::json!({
-                    "width": frame.width,
-                    "height": frame.height,
-                    "rgba_base64": base64_encode(&frame.data),
-                }),
-            )
-        }
+        "invert" => PluginRequest::new(
+            "invert",
+            serde_json::json!({
+                "width": preview_frame.width,
+                "height": preview_frame.height,
+                "rgba_base64": base64_encode(&preview_frame.data),
+            }),
+        ),
         "crash" => PluginRequest::new("crash", serde_json::Value::Null),
         "fail" => PluginRequest::new("fail", serde_json::Value::Null),
         other => PluginRequest::new(other, serde_json::Value::Null),
@@ -365,6 +377,7 @@ fn draw_assets_tab(
     engine: &mut EditorEngine,
     snap: &EditorSnapshot,
     state: &mut PluginsPageState,
+    preview_frame: &RgbaImage,
 ) {
     section(ui, "Add Asset to Library", |ui| {
         egui::Grid::new("asset_add_grid").num_columns(2).show(ui, |ui| {
@@ -469,9 +482,8 @@ fn draw_assets_tab(
             }
             if ui.button("Thumbnail from Preview").clicked() {
                 let id = state.asset_id.trim().to_owned();
-                let frame = engine.preview_frame(160, 90);
                 let dir = nle_core::paths::app_data_dir().join("thumbnails");
-                state.asset_status = match engine.asset_library_mut().generate_thumbnail(&id, &frame, &dir, 128) {
+                state.asset_status = match engine.asset_library_mut().generate_thumbnail(&id, preview_frame, &dir, 128) {
                     Ok(path) => format!("Thumbnail written to {}", path.display()),
                     Err(err) => format!("Thumbnail failed: {err}"),
                 };

@@ -1,3 +1,4 @@
+use crate::icons::{self, TransportIcon};
 use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{
@@ -309,33 +310,105 @@ pub fn draw_media_page(
                 }
                 p.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
                 ui.horizontal(|ui| {
-                    if ui.small_button("|<").on_hover_text("Jump to start (Home)").clicked() {
+                    if transport_glyph_button(ui, "Jump to start (Home)", false, |p, c, s, col| {
+                        icons::draw_transport_icon(p, TransportIcon::JumpStart, c, s, col);
+                    })
+                    .clicked()
+                    {
                         engine.apply_action(Action::JumpBoundary { to_end: false });
                     }
-                    if ui.small_button("<").on_hover_text("Step back 1 frame").clicked() {
+                    if transport_glyph_button(ui, "Step back 1 frame", false, |p, c, s, col| {
+                        draw_aux_transport_icon(p, AuxTransportIcon::StepBack, c, s, col);
+                    })
+                    .clicked()
+                    {
                         engine.apply_action(Action::StepFrame { delta: -1 });
                     }
-                    if ui.small_button("[]").on_hover_text("Stop (K)").clicked() {
+                    if transport_glyph_button(ui, "Stop (K)", false, |p, c, s, col| {
+                        icons::draw_transport_icon(p, TransportIcon::Stop, c, s, col);
+                    })
+                    .clicked()
+                    {
                         engine.apply_action(Action::ShuttleStop);
                     }
-                    if ui.small_button(if snap.playing { "||" } else { ">" }).on_hover_text("Play / Pause (Space)").clicked() {
+                    let play_icon = if snap.playing {
+                        TransportIcon::Pause
+                    } else {
+                        TransportIcon::Play
+                    };
+                    if transport_glyph_button(
+                        ui,
+                        if snap.playing {
+                            "Pause (Space)"
+                        } else {
+                            "Play (Space)"
+                        },
+                        snap.playing,
+                        |p, c, s, col| {
+                            icons::draw_transport_icon(p, play_icon, c, s, col);
+                        },
+                    )
+                    .clicked()
+                    {
                         engine.apply_action(Action::TogglePlayPause);
                     }
-                    if ui.small_button(">>").on_hover_text("Shuttle forward (L)").clicked() {
+                    if transport_glyph_button(ui, "Shuttle forward (L)", false, |p, c, s, col| {
+                        draw_aux_transport_icon(p, AuxTransportIcon::ShuttleForward, c, s, col);
+                    })
+                    .clicked()
+                    {
                         engine.apply_action(Action::ShuttleForward);
                     }
-                    if ui.small_button(">|").on_hover_text("Jump to end (End)").clicked() {
+                    if transport_glyph_button(ui, "Jump to end (End)", false, |p, c, s, col| {
+                        icons::draw_transport_icon(p, TransportIcon::JumpEnd, c, s, col);
+                    })
+                    .clicked()
+                    {
                         engine.apply_action(Action::JumpBoundary { to_end: true });
                     }
                     let looping = engine.is_looping();
-                    if ui.selectable_label(looping, "Loop").on_hover_text("Toggle loop playback").clicked() {
+                    if icon_text_button(
+                        ui,
+                        AuxTransportIcon::Loop,
+                        "Loop",
+                        "Toggle loop playback",
+                        looping,
+                    )
+                    .clicked()
+                    {
                         engine.set_loop(!looping);
                     }
                     ui.separator();
-                    if ui.small_button("In").on_hover_text("Mark In (I)").clicked() {
+                    let in_mark = snap.project.timeline.mark_in;
+                    let in_tip = in_mark.map_or_else(
+                        || "Mark In (I)".to_owned(),
+                        |frame| format!("Mark In (I) — currently frame {frame}"),
+                    );
+                    if icon_text_button(
+                        ui,
+                        AuxTransportIcon::MarkIn,
+                        "In",
+                        &in_tip,
+                        in_mark.is_some(),
+                    )
+                    .clicked()
+                    {
                         engine.apply_action(Action::MarkIn);
                     }
-                    if ui.small_button("Out").on_hover_text("Mark Out (O)").clicked() {
+                    let out_mark = snap.project.timeline.mark_out;
+                    let out_tip = out_mark.map_or_else(
+                        || "Mark Out (O)".to_owned(),
+                        |frame| format!("Mark Out (O) — currently frame {frame}"),
+                    );
+                    if icon_text_button(
+                        ui,
+                        AuxTransportIcon::MarkOut,
+                        "Out",
+                        &out_tip,
+                        out_mark.is_some(),
+                    )
+                    .clicked()
+                    {
                         engine.apply_action(Action::MarkOut);
                     }
                 });
@@ -665,50 +738,566 @@ pub fn draw_media_page(
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_min_size(Vec2::new(meta_w - 12.0_f32, bottom_h - 12.0_f32));
-                            ui.label(egui::RichText::new("Metadata").strong().size(11.0_f32).color(theme::TEXT_SECONDARY));
+                            ui.horizontal(|ui| {
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    Vec2::splat(14.0_f32),
+                                    egui::Sense::hover(),
+                                );
+                                let p = ui.painter();
+                                let c = icon_rect.center();
+                                p.circle_stroke(
+                                    c,
+                                    5.5_f32,
+                                    Stroke::new(1.1_f32, theme::TEXT_SECONDARY),
+                                );
+                                p.line_segment(
+                                    [
+                                        Pos2::new(c.x, c.y - 0.4_f32),
+                                        Pos2::new(c.x, c.y + 3.0_f32),
+                                    ],
+                                    Stroke::new(1.3_f32, theme::TEXT_SECONDARY),
+                                );
+                                p.circle_filled(
+                                    Pos2::new(c.x, c.y - 2.8_f32),
+                                    0.85_f32,
+                                    theme::TEXT_SECONDARY,
+                                );
+                                ui.label(
+                                    egui::RichText::new("Metadata")
+                                        .strong()
+                                        .size(11.0_f32)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                            });
                             ui.separator();
-                            if let Some(asset) = &selected_asset {
-                                ui.label(egui::RichText::new(&asset.name).strong().size(11.5_f32));
-                                ui.add_space(4.0_f32);
-                                egui::Grid::new("meta_kv").num_columns(2).show(ui, |ui| {
-                                    ui.label(egui::RichText::new("Resolution").color(theme::TEXT_MUTED));
-                                    ui.label(egui::RichText::new(&asset.resolution).monospace());
-                                    ui.end_row();
-                                    ui.label(egui::RichText::new("Codec").color(theme::TEXT_MUTED));
-                                    ui.label(&asset.codec);
-                                    ui.end_row();
-                                    ui.label(egui::RichText::new("Frame Rate").color(theme::TEXT_MUTED));
-                                    ui.label(egui::RichText::new(format!("{} fps", asset.fps)).monospace());
-                                    ui.end_row();
-                                    ui.label(egui::RichText::new("Duration").color(theme::TEXT_MUTED));
-                                    ui.label(egui::RichText::new(format!("{} frames", asset.duration_frames)).monospace());
-                                    ui.end_row();
-                                    ui.label(egui::RichText::new("Audio").color(theme::TEXT_MUTED));
-                                    ui.label(
+                            egui::ScrollArea::vertical()
+                                .id_salt("media_metadata_scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    if let Some(asset) = &selected_asset {
+                                        let usage_count =
+                                            snap.project.usage_count_for_asset(asset.id);
+                                        egui::Frame::NONE
+                                            .fill(theme::BG_VIEWER)
+                                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                            .corner_radius(CornerRadius::same(2))
+                                            .inner_margin(egui::Margin::same(7))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&asset.name)
+                                                            .strong()
+                                                            .size(11.0_f32)
+                                                            .color(theme::TEXT_PRIMARY),
+                                                    )
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(&asset.name);
+                                                ui.add_space(3.0_f32);
+                                                ui.horizontal_wrapped(|ui| {
+                                                    if asset.is_online() {
+                                                        meta_badge(ui, "ONLINE", theme::ACCENT_GREEN);
+                                                    } else {
+                                                        meta_badge(ui, "OFFLINE", theme::ACCENT_RED);
+                                                    }
+                                                    let kind = if asset.width == 0
+                                                        && asset.height == 0
+                                                        && asset.has_audio
+                                                    {
+                                                        "AUDIO"
+                                                    } else if asset
+                                                        .codec
+                                                        .to_ascii_lowercase()
+                                                        .contains("still")
+                                                    {
+                                                        "STILL"
+                                                    } else {
+                                                        "VIDEO"
+                                                    };
+                                                    meta_badge(ui, kind, theme::TEXT_SECONDARY);
+                                                    if asset.has_audio {
+                                                        meta_badge(
+                                                            ui,
+                                                            "EMBEDDED AUDIO",
+                                                            theme::ACCENT_GREEN,
+                                                        );
+                                                    }
+                                                    if usage_count > 0 {
+                                                        meta_badge(
+                                                            ui,
+                                                            &format!("USED ×{usage_count}"),
+                                                            theme::ACCENT_RED,
+                                                        );
+                                                    }
+                                                });
+                                            });
+
+                                        draw_meta_section_header(ui, "Clip Properties");
+                                        meta_row(ui, "Resolution", &asset.resolution, true);
+                                        meta_row(ui, "Codec", &asset.codec, false);
+                                        meta_row(
+                                            ui,
+                                            "Frame Rate",
+                                            &format!("{} fps", asset.fps),
+                                            true,
+                                        );
+                                        meta_row(
+                                            ui,
+                                            "Duration",
+                                            &format!("{} frames", asset.duration_frames),
+                                            true,
+                                        );
+                                        if let Some(fps) = asset.fps_rational {
+                                            meta_row(
+                                                ui,
+                                                "Rational FPS",
+                                                &format!("{}/{}", fps.num, fps.den),
+                                                true,
+                                            );
+                                        }
+                                        if asset.width > 0 && asset.height > 0 {
+                                            meta_row(
+                                                ui,
+                                                "Raster",
+                                                &format!("{} × {} px", asset.width, asset.height),
+                                                true,
+                                            );
+                                        }
+
+                                        if let Some(color) = &asset.color {
+                                            draw_meta_section_header(ui, "Color");
+                                            meta_row(
+                                                ui,
+                                                "Primaries",
+                                                &format!("{:?}", color.primaries),
+                                                false,
+                                            );
+                                            meta_row(
+                                                ui,
+                                                "Transfer",
+                                                &format!("{:?}", color.transfer),
+                                                false,
+                                            );
+                                            meta_row(
+                                                ui,
+                                                "Matrix",
+                                                &format!("{:?}", color.matrix),
+                                                false,
+                                            );
+                                            meta_row(
+                                                ui,
+                                                "Range",
+                                                &format!("{:?}", color.range),
+                                                false,
+                                            );
+                                        }
+
+                                        draw_meta_section_header(ui, "Audio");
                                         if asset.has_audio {
-                                            format!("{} Hz / {} ch", asset.sample_rate_hz, asset.channels)
+                                            ui.horizontal(|ui| {
+                                                let (note_rect, _) = ui.allocate_exact_size(
+                                                    Vec2::splat(11.0_f32),
+                                                    egui::Sense::hover(),
+                                                );
+                                                icons::draw_badge_audio_note(
+                                                    ui.painter(),
+                                                    note_rect.center(),
+                                                    11.0_f32,
+                                                    theme::ACCENT_GREEN,
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new("Embedded audio")
+                                                        .size(9.5_f32)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                );
+                                            });
+                                            meta_row(
+                                                ui,
+                                                "Sample Rate",
+                                                &format!("{} Hz", asset.sample_rate_hz),
+                                                true,
+                                            );
+                                            meta_row(
+                                                ui,
+                                                "Channels",
+                                                &format!("{} ch", asset.channels),
+                                                true,
+                                            );
                                         } else {
-                                            "None".to_owned()
-                                        },
-                                    );
-                                    ui.end_row();
-                                    if let Some(color) = &asset.color {
-                                        ui.label(egui::RichText::new("Color").color(theme::TEXT_MUTED));
-                                        ui.label(format!("{:?}", color.primaries));
-                                        ui.end_row();
-                                    }
-                                    if let Some(p) = &asset.path {
-                                        ui.label(egui::RichText::new("File Path").color(theme::TEXT_MUTED));
-                                        ui.label(egui::RichText::new(p.display().to_string()).monospace().size(8.5_f32).color(theme::TEXT_MUTED));
-                                        ui.end_row();
+                                            ui.label(
+                                                egui::RichText::new("No embedded audio stream")
+                                                    .size(9.5_f32)
+                                                    .color(theme::TEXT_MUTED),
+                                            );
+                                        }
+
+                                        draw_meta_section_header(ui, "Media Pool");
+                                        meta_row(
+                                            ui,
+                                            "Timeline Uses",
+                                            &usage_count.to_string(),
+                                            true,
+                                        );
+                                        if let Some(proxy) = &asset.proxy_path {
+                                            meta_row(
+                                                ui,
+                                                "Proxy",
+                                                &proxy.display().to_string(),
+                                                true,
+                                            );
+                                        }
+
+                                        draw_meta_section_header(ui, "File");
+                                        if let Some(path) = &asset.path {
+                                            let path_text = path.display().to_string();
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&path_text)
+                                                        .monospace()
+                                                        .size(9.0_f32)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                )
+                                                .wrap(),
+                                            );
+                                        } else {
+                                            ui.label(
+                                                egui::RichText::new("No backing file path")
+                                                    .size(9.5_f32)
+                                                    .color(theme::TEXT_MUTED),
+                                            );
+                                        }
+                                    } else {
+                                        ui.add_space(16.0_f32);
+                                        ui.vertical_centered(|ui| {
+                                            let (icon_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(28.0_f32),
+                                                egui::Sense::hover(),
+                                            );
+                                            let p = ui.painter();
+                                            let frame_rect = Rect::from_center_size(
+                                                icon_rect.center(),
+                                                Vec2::new(24.0_f32, 16.0_f32),
+                                            );
+                                            p.rect_stroke(
+                                                frame_rect,
+                                                CornerRadius::same(2),
+                                                Stroke::new(1.1_f32, theme::TEXT_MUTED),
+                                                StrokeKind::Inside,
+                                            );
+                                            p.line_segment(
+                                                [
+                                                    Pos2::new(
+                                                        frame_rect.left() + 3.0_f32,
+                                                        frame_rect.center().y,
+                                                    ),
+                                                    Pos2::new(
+                                                        frame_rect.right() - 3.0_f32,
+                                                        frame_rect.center().y,
+                                                    ),
+                                                ],
+                                                Stroke::new(0.9_f32, theme::TEXT_MUTED),
+                                            );
+                                            ui.add_space(2.0_f32);
+                                            ui.label(
+                                                egui::RichText::new("Nothing to inspect")
+                                                    .size(11.0_f32)
+                                                    .color(theme::TEXT_SECONDARY),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(
+                                                    "Select a clip in the Media Pool to view its properties.",
+                                                )
+                                                .size(9.5_f32)
+                                                .color(theme::TEXT_MUTED),
+                                            );
+                                        });
                                     }
                                 });
-                            } else {
-                                ui.label(egui::RichText::new("Nothing to inspect").color(theme::TEXT_MUTED));
-                            }
                         });
                 },
             );
         }
     });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuxTransportIcon {
+    StepBack,
+    ShuttleForward,
+    Loop,
+    MarkIn,
+    MarkOut,
+}
+
+fn transport_glyph_button(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    active: bool,
+    draw: impl FnOnce(&egui::Painter, Pos2, f32, Color32),
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0_f32, 21.0_f32), egui::Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    let hovered = resp.hovered();
+    let fill = if active || hovered {
+        theme::BG_PANEL_RAISED
+    } else {
+        theme::BG_BAR
+    };
+    let border = if active {
+        theme::ACCENT_RED
+    } else if hovered {
+        theme::BORDER_STRONG
+    } else {
+        theme::BORDER
+    };
+    let color = if active {
+        theme::ACCENT_GREEN
+    } else if hovered {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, CornerRadius::same(2), fill);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    draw(&p, rect.center(), 12.0_f32, color);
+    if active {
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 2.0_f32, rect.bottom()),
+                Pos2::new(rect.right() - 2.0_f32, rect.bottom()),
+            ],
+            Stroke::new(1.5_f32, theme::ACCENT_GREEN),
+        );
+    }
+    resp
+}
+
+fn icon_text_button(
+    ui: &mut egui::Ui,
+    icon: AuxTransportIcon,
+    label: &str,
+    tooltip: &str,
+    active: bool,
+) -> egui::Response {
+    let font = FontId::proportional(10.5_f32);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), theme::TEXT_PRIMARY);
+    let pad_x = 7.0_f32;
+    let icon_w = 12.0_f32;
+    let gap = 5.0_f32;
+    let height = 21.0_f32;
+    let width = pad_x * 2.0_f32 + icon_w + gap + galley.size().x;
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    let hovered = resp.hovered();
+    let fill = if active || hovered {
+        theme::BG_PANEL_RAISED
+    } else {
+        theme::BG_BAR
+    };
+    let border = if active {
+        theme::ACCENT_RED
+    } else if hovered {
+        theme::BORDER_STRONG
+    } else {
+        theme::BORDER
+    };
+    let text_color = if active || hovered {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, CornerRadius::same(2), fill);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    let icon_center = Pos2::new(rect.left() + pad_x + icon_w * 0.5_f32, rect.center().y);
+    draw_aux_transport_icon(
+        &p,
+        icon,
+        icon_center,
+        11.0_f32,
+        if active {
+            theme::ACCENT_AMBER
+        } else {
+            text_color
+        },
+    );
+    p.text(
+        Pos2::new(rect.left() + pad_x + icon_w + gap, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        text_color,
+    );
+    if active {
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 2.0_f32, rect.bottom()),
+                Pos2::new(rect.right() - 2.0_f32, rect.bottom()),
+            ],
+            Stroke::new(1.5_f32, theme::ACCENT_RED),
+        );
+    }
+    resp
+}
+
+fn draw_aux_transport_icon(
+    painter: &egui::Painter,
+    icon: AuxTransportIcon,
+    center: Pos2,
+    size: f32,
+    color: Color32,
+) {
+    let r = size * 0.38_f32;
+    let stroke = Stroke::new(1.2_f32, color);
+    match icon {
+        AuxTransportIcon::StepBack => {
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(center.x - r * 0.85_f32, center.y),
+                    Vec2::new(1.8_f32, r * 1.9_f32),
+                ),
+                CornerRadius::ZERO,
+                color,
+            );
+            let pts = vec![
+                Pos2::new(center.x + r * 0.75_f32, center.y - r * 0.85_f32),
+                Pos2::new(center.x - r * 0.45_f32, center.y),
+                Pos2::new(center.x + r * 0.75_f32, center.y + r * 0.85_f32),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        AuxTransportIcon::ShuttleForward => {
+            for offset in [-r * 0.85_f32, r * 0.1_f32] {
+                let pts = vec![
+                    Pos2::new(center.x + offset, center.y - r * 0.8_f32),
+                    Pos2::new(center.x + offset + r * 1.0_f32, center.y),
+                    Pos2::new(center.x + offset, center.y + r * 0.8_f32),
+                ];
+                painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            }
+        }
+        AuxTransportIcon::Loop => {
+            let rect = Rect::from_center_size(center, Vec2::new(r * 2.25_f32, r * 1.35_f32));
+            painter.rect_stroke(rect, CornerRadius::same(3), stroke, StrokeKind::Inside);
+            let arrow = vec![
+                Pos2::new(center.x + r * 0.75_f32, rect.top() - r * 0.25_f32),
+                Pos2::new(center.x + r * 0.3_f32, rect.top() + r * 0.02_f32),
+                Pos2::new(center.x + r * 0.78_f32, rect.top() + r * 0.32_f32),
+            ];
+            painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
+        }
+        AuxTransportIcon::MarkIn => {
+            let top = center.y - r * 0.88_f32;
+            let bottom = center.y + r * 0.88_f32;
+            let x = center.x - r * 0.22_f32;
+            painter.line_segment([Pos2::new(x - r * 0.18_f32, top), Pos2::new(x + r * 0.55_f32, top)], stroke);
+            painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
+            painter.line_segment([Pos2::new(x - r * 0.18_f32, bottom), Pos2::new(x + r * 0.55_f32, bottom)], stroke);
+            let tri = vec![
+                Pos2::new(center.x + r * 0.25_f32, center.y),
+                Pos2::new(center.x + r * 0.85_f32, center.y - r * 0.45_f32),
+                Pos2::new(center.x + r * 0.85_f32, center.y + r * 0.45_f32),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, color, Stroke::NONE));
+        }
+        AuxTransportIcon::MarkOut => {
+            let top = center.y - r * 0.88_f32;
+            let bottom = center.y + r * 0.88_f32;
+            let x = center.x + r * 0.22_f32;
+            painter.line_segment([Pos2::new(x - r * 0.55_f32, top), Pos2::new(x + r * 0.18_f32, top)], stroke);
+            painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
+            painter.line_segment([Pos2::new(x - r * 0.55_f32, bottom), Pos2::new(x + r * 0.18_f32, bottom)], stroke);
+            let tri = vec![
+                Pos2::new(center.x - r * 0.25_f32, center.y),
+                Pos2::new(center.x - r * 0.85_f32, center.y - r * 0.45_f32),
+                Pos2::new(center.x - r * 0.85_f32, center.y + r * 0.45_f32),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, color, Stroke::NONE));
+        }
+    }
+}
+
+fn draw_meta_section_header(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(5.0_f32);
+    ui.label(
+        egui::RichText::new(title)
+            .strong()
+            .size(9.5_f32)
+            .color(theme::TEXT_SECONDARY),
+    );
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 2.0_f32),
+        egui::Sense::hover(),
+    );
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left(), rect.center().y),
+            Pos2::new(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.0_f32, theme::BORDER),
+    );
+    ui.add_space(2.0_f32);
+}
+
+fn meta_row(ui: &mut egui::Ui, label: &str, value: &str, monospace: bool) {
+    let row_width = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.set_width(row_width);
+        let label_width = (row_width * 0.42_f32).clamp(52.0_f32, 86.0_f32);
+        ui.allocate_ui_with_layout(
+            Vec2::new(label_width, 16.0_f32),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(label)
+                            .size(9.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    )
+                    .truncate(),
+                );
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut text = egui::RichText::new(value)
+                .size(9.5_f32)
+                .color(theme::TEXT_PRIMARY);
+            if monospace {
+                text = text.monospace();
+            }
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(value);
+        });
+    });
+}
+
+fn meta_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 32);
+    egui::Frame::NONE
+        .fill(fill)
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(egui::Margin::symmetric(5, 2))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .strong()
+                    .size(8.5_f32)
+                    .color(color),
+            );
+        });
 }
