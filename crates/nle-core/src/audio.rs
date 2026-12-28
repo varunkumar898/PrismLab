@@ -274,7 +274,8 @@ pub fn load_wav_file(path: &std::path::Path) -> Result<PcmBuffer, AudioError> {
 }
 
 /// Mixes all unlocked/audio clips of a project into a 48 kHz stereo PCM buffer.
-/// Muted tracks are skipped; clip source offsets, trims and mute state are honored.
+/// Muted tracks are skipped; when any audio track is soloed, only soloed tracks are mixed.
+/// Clip source offsets, trims, mute and solo state are honored.
 #[must_use]
 pub fn mix_timeline_audio(
     project: &Project,
@@ -288,8 +289,13 @@ pub fn mix_timeline_audio(
     let total_frames = project.timeline.total_duration_frames().max(0) as f64;
     let total_samples = ((total_frames / fps) * f64::from(target_rate)).ceil().max(0.0) as usize;
     let mut mix = vec![0.0_f32; total_samples.saturating_mul(usize::from(target_channels))];
+    let any_solo = project
+        .timeline
+        .tracks
+        .iter()
+        .any(|t| t.kind == TrackKind::Audio && t.solo);
     for track in &project.timeline.tracks {
-        if track.kind != TrackKind::Audio || track.muted {
+        if track.kind != TrackKind::Audio || track.muted || (any_solo && !track.solo) {
             continue;
         }
         for clip in &track.clips {
@@ -1268,6 +1274,104 @@ mod parity_audio_tests {
         assert!(fwd_pk.0 > 0.0 && rev_pk.0 > 0.0);
         // Forward ascends past center; reverse descends below center.
         assert!(fwd[32] > rev[32]);
+    }
+
+    #[test]
+    fn mix_timeline_audio_respects_solo_and_mute() {
+        use crate::model::{Clip, ClipTransform, ColorGrade, Project, Timeline, Track, TrackKind};
+
+        let make_clip = |clip_id: u64, track_id: u64, asset_id: u64| Clip {
+            id: clip_id,
+            asset_id: Some(asset_id),
+            linked_clip_id: None,
+            title_text: None,
+            name: format!("clip {clip_id}"),
+            track_id,
+            start_frame: 0,
+            duration_frames: 24,
+            source_in_frame: 0,
+            color_hex: "#4ca87a".to_owned(),
+            grade: ColorGrade::default(),
+            transform: ClipTransform::default(),
+            keyframes: Vec::new(),
+        };
+        let make_track = |id: u64, kind: TrackKind, asset_id: u64, muted: bool, solo: bool| Track {
+            id,
+            name: format!("T{id}"),
+            kind,
+            muted,
+            solo,
+            locked: false,
+            clips: vec![make_clip(id * 10, id, asset_id)],
+        };
+        let make_project = |tracks: Vec<Track>| Project {
+            name: "Solo Mix".to_owned(),
+            media_pool: Vec::new(),
+            timeline: Timeline {
+                name: "T1".to_owned(),
+                fps: 24,
+                playhead_frame: 0,
+                mark_in: None,
+                mark_out: None,
+                tracks,
+                markers: Vec::new(),
+                transitions: Vec::new(),
+            },
+            lut_path: None,
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
+        };
+        let mut media = HashMap::new();
+        media.insert(
+            1,
+            PcmBuffer {
+                sample_rate: 24,
+                channels: 1,
+                samples: vec![0.5; 24],
+            },
+        );
+        media.insert(
+            2,
+            PcmBuffer {
+                sample_rate: 24,
+                channels: 1,
+                samples: vec![0.25; 24],
+            },
+        );
+
+        let both = make_project(vec![
+            make_track(1, TrackKind::Audio, 1, false, false),
+            make_track(2, TrackKind::Audio, 2, false, false),
+        ]);
+        assert!((mix_timeline_audio(&both, &media, 24, 1).samples[0] - 0.75).abs() < 1e-6);
+
+        let solo_first = make_project(vec![
+            make_track(1, TrackKind::Audio, 1, false, true),
+            make_track(2, TrackKind::Audio, 2, false, false),
+        ]);
+        assert!((mix_timeline_audio(&solo_first, &media, 24, 1).samples[0] - 0.5).abs() < 1e-6);
+
+        let solo_both = make_project(vec![
+            make_track(1, TrackKind::Audio, 1, false, true),
+            make_track(2, TrackKind::Audio, 2, false, true),
+        ]);
+        assert!((mix_timeline_audio(&solo_both, &media, 24, 1).samples[0] - 0.75).abs() < 1e-6);
+
+        let muted_solo = make_project(vec![
+            make_track(1, TrackKind::Audio, 1, true, true),
+            make_track(2, TrackKind::Audio, 2, false, false),
+        ]);
+        assert!(mix_timeline_audio(&muted_solo, &media, 24, 1).samples[0].abs() < 1e-6);
+
+        let video_solo_flag_ignored = make_project(vec![
+            make_track(1, TrackKind::Video, 1, false, true),
+            make_track(2, TrackKind::Audio, 1, false, false),
+            make_track(3, TrackKind::Audio, 2, false, false),
+        ]);
+        assert!(
+            (mix_timeline_audio(&video_solo_flag_ignored, &media, 24, 1).samples[0] - 0.75).abs()
+                < 1e-6
+        );
     }
 
     #[test]

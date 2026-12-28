@@ -242,6 +242,7 @@ impl EditorEngine {
                         name: "Video 1".to_owned(),
                         kind: TrackKind::Video,
                         muted: false,
+                        solo: false,
                         locked: false,
                         clips: Vec::new(),
                     },
@@ -250,6 +251,7 @@ impl EditorEngine {
                         name: "Video 2".to_owned(),
                         kind: TrackKind::Video,
                         muted: false,
+                        solo: false,
                         locked: false,
                         clips: Vec::new(),
                     },
@@ -258,6 +260,7 @@ impl EditorEngine {
                         name: "Video 3".to_owned(),
                         kind: TrackKind::Video,
                         muted: false,
+                        solo: false,
                         locked: false,
                         clips: Vec::new(),
                     },
@@ -266,6 +269,7 @@ impl EditorEngine {
                         name: "Audio 1".to_owned(),
                         kind: TrackKind::Audio,
                         muted: false,
+                        solo: false,
                         locked: false,
                         clips: Vec::new(),
                     },
@@ -274,6 +278,7 @@ impl EditorEngine {
                         name: "Audio 2".to_owned(),
                         kind: TrackKind::Audio,
                         muted: false,
+                        solo: false,
                         locked: false,
                         clips: Vec::new(),
                     },
@@ -996,8 +1001,14 @@ impl EditorEngine {
     }
 
     fn active_audio_pcm(&self) -> Option<&crate::audio::PcmBuffer> {
+        let any_solo = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .any(|t| t.kind == TrackKind::Audio && t.solo);
         for track in &self.project.timeline.tracks {
-            if track.kind == TrackKind::Audio && !track.muted {
+            if track.kind == TrackKind::Audio && !track.muted && (!any_solo || track.solo) {
                 for clip in &track.clips {
                     if let Some(aid) = clip.asset_id
                         && let Some(pcm) = self.audio_cache.get(&aid)
@@ -1179,8 +1190,14 @@ impl EditorEngine {
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
 
+        let any_solo = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .any(|t| t.kind == TrackKind::Audio && t.solo);
         for track in &self.project.timeline.tracks {
-            if track.kind != TrackKind::Audio || track.muted {
+            if track.kind != TrackKind::Audio || track.muted || (any_solo && !track.solo) {
                 continue;
             }
             for clip in &track.clips {
@@ -1659,6 +1676,30 @@ impl EditorEngine {
                     "Track {} {}",
                     track.name,
                     if track.muted { "muted" } else { "unmuted" }
+                );
+                self.history.push(prev);
+                self.mark_mutated();
+                self.last_status = msg;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Toggles audio track solo state (undoable). Video tracks cannot be soloed.
+    /// When any audio track is soloed, only soloed (and unmuted) audio tracks are monitored/mixed.
+    pub fn toggle_track_solo(&mut self, track_id: u64) -> bool {
+        let prev = self.project.timeline.clone();
+        for track in &mut self.project.timeline.tracks {
+            if track.id == track_id {
+                if track.kind != TrackKind::Audio {
+                    return false;
+                }
+                track.solo = !track.solo;
+                let msg = format!(
+                    "Track {} {}",
+                    track.name,
+                    if track.solo { "soloed" } else { "unsoloed" }
                 );
                 self.history.push(prev);
                 self.mark_mutated();
@@ -2226,6 +2267,7 @@ impl EditorEngine {
                     name: "Video 1".to_owned(),
                     kind: TrackKind::Video,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: Vec::new(),
                 },
@@ -2234,6 +2276,7 @@ impl EditorEngine {
                     name: "Video 2".to_owned(),
                     kind: TrackKind::Video,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: Vec::new(),
                 },
@@ -2242,6 +2285,7 @@ impl EditorEngine {
                     name: "Video 3".to_owned(),
                     kind: TrackKind::Video,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: Vec::new(),
                 },
@@ -2250,6 +2294,7 @@ impl EditorEngine {
                     name: "Audio 1".to_owned(),
                     kind: TrackKind::Audio,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: Vec::new(),
                 },
@@ -2258,6 +2303,7 @@ impl EditorEngine {
                     name: "Audio 2".to_owned(),
                     kind: TrackKind::Audio,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: Vec::new(),
                 },
@@ -2420,6 +2466,7 @@ impl EditorEngine {
             name: name.to_owned(),
             kind,
             muted: false,
+            solo: false,
             locked: false,
             clips: Vec::new(),
         });
@@ -3173,6 +3220,7 @@ fn demo_project() -> Project {
                     name: "V1".to_owned(),
                     kind: TrackKind::Video,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: vec![
                         Clip {
@@ -3212,6 +3260,7 @@ fn demo_project() -> Project {
                     name: "V2".to_owned(),
                     kind: TrackKind::Video,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: vec![Clip {
                         id: 201,
@@ -3234,6 +3283,7 @@ fn demo_project() -> Project {
                     name: "A1".to_owned(),
                     kind: TrackKind::Audio,
                     muted: false,
+                    solo: false,
                     locked: false,
                     clips: vec![Clip {
                         id: 301,
@@ -3460,4 +3510,84 @@ fn probe_media_asset(path: &Path, id: u64) -> Result<MediaAsset, String> {
         );
     }
     Err(format!("probe failed: {probe_err}"))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn track_solo_toggle_is_audio_only_undoable_and_roundtrips_json() {
+        let mut engine = EditorEngine::new_empty_named("Solo Test").expect("engine");
+        let snap = engine.snapshot();
+        let audio_id = snap
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio)
+            .map(|t| t.id)
+            .expect("audio track");
+        let video_id = snap
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video)
+            .map(|t| t.id)
+            .expect("video track");
+
+        assert!(!engine.toggle_track_solo(video_id));
+        assert!(engine.toggle_track_solo(audio_id));
+        let soloed = engine.snapshot();
+        assert!(
+            soloed
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == audio_id)
+                .is_some_and(|t| t.solo)
+        );
+        assert_eq!(soloed.undo_depth, 1);
+
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine
+                .snapshot()
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == audio_id)
+                .is_some_and(|t| !t.solo)
+        );
+        engine.apply_action(Action::Redo);
+        assert!(
+            engine
+                .snapshot()
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == audio_id)
+                .is_some_and(|t| t.solo)
+        );
+
+        let json = engine.export_project_json().expect("export project");
+        assert!(json.contains("\"solo\": true"));
+        let mut restored = EditorEngine::new_empty_named("Restore").expect("engine");
+        restored.import_project_json(&json).expect("import project");
+        assert!(
+            restored
+                .snapshot()
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == audio_id)
+                .is_some_and(|t| t.solo)
+        );
+    }
 }
