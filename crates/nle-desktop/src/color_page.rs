@@ -118,14 +118,15 @@ pub fn draw_color_page(
     let sp_top = 6.0_f32 + if state.show_effects { 6.0_f32 } else { 0.0_f32 };
     let viewer_w = (avail.x - fx_w - node_w - sp_top).max(200.0_f32);
 
+    let (pw, ph) = engine.preview_dimensions(960, 540);
+    let frame_img = engine.preview_frame(pw, ph);
+
     // ── UPPER ROW: Viewer | Node Grid | Effects Library ──────────────────────
     ui.horizontal(|ui| {
         let (v_rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, top_h), Sense::hover());
         let vp = ui.painter_at(v_rect);
         vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
         vp.rect_stroke(v_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-        let (pw, ph) = engine.preview_dimensions(960, 540);
-        let frame_img = engine.preview_frame(pw, ph);
         let lut_salt = engine.lut_name().map_or(0_u64, |n| n.len() as u64);
         state.preview.paint_with_source(
             ui,
@@ -373,8 +374,7 @@ pub fn draw_color_page(
                     }
                     ui.separator();
                     if state.scope_tab == 0 {
-                        let scope_img = engine.preview_frame(160, 90);
-                        let scope = ScopeData::from_image(&scope_img, 64);
+                        let scope = ScopeData::from_image(&frame_img, 64);
                         ui.label(
                             egui::RichText::new(format!(
                                 "RGB min {:?} · max {:?} · avg {:?}",
