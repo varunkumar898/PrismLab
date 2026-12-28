@@ -6,7 +6,7 @@ use nle_core::mesh::{
 };
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -22,6 +22,13 @@ pub enum CloudProviderKind {
     LocalFolder,
     GoogleDrive,
     OneDrive,
+}
+
+/// Active file-transfer prompt in the Project Manager footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PmTransferMode {
+    Export,
+    Import,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +73,10 @@ pub struct ProjectManagerState {
     pub drive_name_input: String,
     pub cloud_status: String,
     pub cloud_projects: Vec<ProjectEntry>,
+    // Project export/import prompt state
+    pub transfer_mode: Option<PmTransferMode>,
+    pub transfer_path: String,
+    pub transfer_status: String,
 }
 
 impl ProjectManagerState {
@@ -121,6 +132,109 @@ impl ProjectManagerState {
             drive_name_input: String::new(),
             cloud_status: "Register Local Host, Google Drive, OneDrive, or Wi-Fi / Network Drives into the mesh.".to_owned(),
             cloud_projects: Vec::new(),
+            transfer_mode: None,
+            transfer_path: String::new(),
+            transfer_status: String::new(),
+        }
+    }
+
+    /// Opens the export prompt for the selected project, defaulting to an `exports` folder
+    /// beside the managed project library.
+    pub fn begin_export(&mut self) {
+        let Some(entry) = self.selected_idx.and_then(|idx| self.projects.get(idx)).cloned() else {
+            self.transfer_status = "Select a project in the list before exporting.".to_owned();
+            return;
+        };
+        let source = PathBuf::from(&entry.path);
+        let export_dir = nle_core::paths::projects_dir().join("exports");
+        let destination = default_export_path(&source, &export_dir);
+        self.transfer_mode = Some(PmTransferMode::Export);
+        self.transfer_path = destination.to_string_lossy().into_owned();
+        self.transfer_status = format!("Exporting '{}' from {}", entry.name, source.display());
+    }
+
+    /// Opens the import prompt for an existing `.plp.json` project file.
+    pub fn begin_import(&mut self) {
+        self.transfer_mode = Some(PmTransferMode::Import);
+        self.transfer_path.clear();
+        self.transfer_status = "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
+    }
+
+    /// Cancels the active transfer prompt without touching the filesystem.
+    pub fn cancel_transfer(&mut self) {
+        self.transfer_mode = None;
+        self.transfer_status.clear();
+    }
+
+    /// Executes the active export or import prompt and updates the project index on success.
+    pub fn confirm_transfer(&mut self) {
+        match self.transfer_mode {
+            Some(PmTransferMode::Export) => self.confirm_export(),
+            Some(PmTransferMode::Import) => self.confirm_import(),
+            None => {}
+        }
+    }
+
+    fn confirm_export(&mut self) {
+        let Some(entry) = self.selected_idx.and_then(|idx| self.projects.get(idx)).cloned() else {
+            self.transfer_status = "Select a project in the list before exporting.".to_owned();
+            return;
+        };
+        let source = PathBuf::from(&entry.path);
+        if !source.is_file() {
+            self.transfer_status = format!("Project file not found: {}", source.display());
+            return;
+        }
+        let destination_text = self.transfer_path.trim().to_owned();
+        if destination_text.is_empty() {
+            self.transfer_status = "Enter a destination path for the exported project.".to_owned();
+            return;
+        }
+        let destination = PathBuf::from(&destination_text);
+        if same_path(&source, &destination) {
+            self.transfer_status = "Destination must differ from the original project file.".to_owned();
+            return;
+        }
+        match copy_file_atomic(&source, &destination) {
+            Ok(()) => {
+                self.transfer_status = format!("Exported '{}' to {}", entry.name, destination.display());
+                self.transfer_mode = None;
+            }
+            Err(err) => self.transfer_status = format!("Export failed: {err}"),
+        }
+    }
+
+    fn confirm_import(&mut self) {
+        let source_text = self.transfer_path.trim().to_owned();
+        if source_text.is_empty() {
+            self.transfer_status = "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
+            return;
+        }
+        let source = PathBuf::from(&source_text);
+        if !source.is_file() {
+            self.transfer_status = format!("Project file not found: {}", source.display());
+            return;
+        }
+        let library_dir = nle_core::paths::projects_dir();
+        match import_project_file_into(&source, &library_dir) {
+            Ok(entry) => {
+                if let Some(idx) = self
+                    .projects
+                    .iter()
+                    .position(|existing| same_path(Path::new(&existing.path), Path::new(&entry.path)))
+                {
+                    self.projects[idx] = entry.clone();
+                    self.selected_idx = Some(idx);
+                } else {
+                    self.projects.insert(0, entry.clone());
+                    self.selected_idx = Some(0);
+                }
+                self.library_tab = PmLibraryTab::Local;
+                self.save_index();
+                self.transfer_status = format!("Imported '{}' into {}", entry.name, entry.path);
+                self.transfer_mode = None;
+            }
+            Err(err) => self.transfer_status = format!("Import failed: {err}"),
         }
     }
 
@@ -602,8 +716,34 @@ pub fn draw_project_manager(ctx: &egui::Context, state: &mut ProjectManagerState
                 .inner_margin(egui::Margin::symmetric(14, 9))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let _ = ui.button("Export").on_hover_text("Export selected project file (.plp.json)");
-                        let _ = ui.button("Import").on_hover_text("Import an existing project file");
+                        let can_export = state.selected_idx.is_some();
+                        if ui
+                            .add_enabled(can_export, egui::Button::new("Export"))
+                            .on_hover_text("Copy the selected project file (.plp.json) to another location")
+                            .on_disabled_hover_text("Select a project to export")
+                            .clicked()
+                        {
+                            state.begin_export();
+                        }
+                        if ui
+                            .button("Import")
+                            .on_hover_text("Import an existing project file (.plp.json) into the project library")
+                            .clicked()
+                        {
+                            state.begin_import();
+                        }
+                        if !state.transfer_status.is_empty() && state.transfer_mode.is_none() {
+                            ui.separator();
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&state.transfer_status)
+                                        .size(9.5_f32)
+                                        .color(theme::ACCENT_AMBER),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&state.transfer_status);
+                        }
                         if state.creating_new {
                             ui.separator();
                             let name_resp = ui.add(
@@ -636,7 +776,244 @@ pub fn draw_project_manager(ctx: &egui::Context, state: &mut ProjectManagerState
                 });
         });
 
+    draw_transfer_dialog(ctx, state);
+
     action
+}
+
+fn draw_transfer_dialog(ctx: &egui::Context, state: &mut ProjectManagerState) {
+    let Some(mode) = state.transfer_mode else {
+        return;
+    };
+    let (title, confirm_label) = match mode {
+        PmTransferMode::Export => ("Export Project", "Export"),
+        PmTransferMode::Import => ("Import Project", "Import"),
+    };
+    let mut confirm = false;
+    let mut cancel = false;
+    egui::Window::new(title)
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .order(egui::Order::Foreground)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(12)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(440.0_f32);
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0_f32), Sense::hover());
+                let p = ui.painter();
+                p.circle_stroke(icon_rect.center(), 6.5_f32, Stroke::new(1.2_f32, theme::TEXT_SECONDARY));
+                let arrow_y = icon_rect.center().y;
+                if matches!(mode, PmTransferMode::Export) {
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x, arrow_y - 3.5_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y + 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x - 2.2_f32, arrow_y + 1.2_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y + 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x + 2.2_f32, arrow_y + 1.2_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y + 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                } else {
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x, arrow_y - 3.5_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y + 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x - 2.2_f32, arrow_y - 1.2_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y - 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(icon_rect.center().x + 2.2_f32, arrow_y - 1.2_f32),
+                            Pos2::new(icon_rect.center().x, arrow_y - 3.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
+                    );
+                }
+                ui.label(
+                    egui::RichText::new(title)
+                        .strong()
+                        .size(12.0_f32)
+                        .color(theme::TEXT_PRIMARY),
+                );
+            });
+            ui.separator();
+            if matches!(mode, PmTransferMode::Export) {
+                if let Some(entry) = state.selected_idx.and_then(|idx| state.projects.get(idx)) {
+                    ui.label(
+                        egui::RichText::new(format!("Source project: {} ({})", entry.name, entry.path))
+                            .size(9.5_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                }
+            }
+            ui.label(
+                egui::RichText::new(if matches!(mode, PmTransferMode::Export) {
+                    "Destination file path (.plp.json)"
+                } else {
+                    "Source project file path (.plp.json)"
+                })
+                .size(9.5_f32)
+                .color(theme::TEXT_SECONDARY),
+            );
+            let path_resp = ui.add(
+                egui::TextEdit::singleline(&mut state.transfer_path)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if path_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                confirm = true;
+            }
+            if matches!(mode, PmTransferMode::Import) {
+                ui.label(
+                    egui::RichText::new("Imported projects are validated and copied into the managed project library.")
+                        .size(9.5_f32)
+                        .color(theme::TEXT_MUTED),
+                );
+            }
+            ui.add_space(4.0_f32);
+            if !state.transfer_status.is_empty() {
+                ui.label(
+                    egui::RichText::new(&state.transfer_status)
+                        .size(10.0_f32)
+                        .color(theme::ACCENT_AMBER),
+                );
+                ui.add_space(2.0_f32);
+            }
+            ui.horizontal(|ui| {
+                if ui.button(confirm_label).clicked() {
+                    confirm = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if confirm {
+        state.confirm_transfer();
+    } else if cancel {
+        state.cancel_transfer();
+    }
+}
+
+fn default_export_path(source: &Path, export_dir: &Path) -> PathBuf {
+    let file_name = source
+        .file_name()
+        .map_or_else(|| "project.plp.json".to_owned(), |name| name.to_string_lossy().into_owned());
+    if same_path(source, &export_dir.join(&file_name)) {
+        let stem = file_name.strip_suffix(".plp.json").unwrap_or(&file_name);
+        export_dir.join(format!("{stem}_export.plp.json"))
+    } else {
+        export_dir.join(file_name)
+    }
+}
+
+fn copy_file_atomic(source: &Path, destination: &Path) -> Result<(), String> {
+    if destination.exists() {
+        return Err(format!("destination already exists: {}", destination.display()));
+    }
+    if let Some(parent) = destination.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let bytes = std::fs::read(source)
+        .map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+    let tmp = destination.with_extension("tmp");
+    std::fs::write(&tmp, &bytes)
+        .map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+    std::fs::rename(&tmp, destination).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot finalize {}: {err}", destination.display())
+    })
+}
+
+fn unique_project_destination(directory: &Path, project_name: &str) -> PathBuf {
+    let stem = nle_core::paths::sanitize_filename_stem(project_name);
+    let first = directory.join(format!("{stem}.plp.json"));
+    if !first.exists() {
+        return first;
+    }
+    for index in 2..=9_999_u32 {
+        let candidate = directory.join(format!("{stem}_{index}.plp.json"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{stem}_{}.plp.json", std::process::id()))
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn import_project_file_into(source: &Path, library_dir: &Path) -> Result<ProjectEntry, String> {
+    let json = std::fs::read_to_string(source)
+        .map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+    let project: nle_core::Project = serde_json::from_str(&json)
+        .map_err(|err| format!("not a valid PrismLab project: {err}"))?;
+    nle_core::validate_project(&project)
+        .map_err(|err| format!("project validation failed: {err}"))?;
+    std::fs::create_dir_all(library_dir)
+        .map_err(|err| format!("cannot create {}: {err}", library_dir.display()))?;
+
+    let source_is_managed = match (std::fs::canonicalize(source), std::fs::canonicalize(library_dir)) {
+        (Ok(source_path), Ok(library_path)) => source_path.parent() == Some(library_path.as_path()),
+        _ => false,
+    };
+    let destination = if source_is_managed {
+        source.to_path_buf()
+    } else {
+        let destination = unique_project_destination(library_dir, &project.name);
+        copy_file_atomic(source, &destination)?;
+        destination
+    };
+
+    let resolution = project
+        .media_pool
+        .iter()
+        .map(|asset| asset.resolution.trim())
+        .find(|resolution| !resolution.is_empty())
+        .map_or_else(|| "—".to_owned(), str::to_owned);
+    Ok(ProjectEntry {
+        name: project.name,
+        path: destination.to_string_lossy().into_owned(),
+        fps: project.timeline.fps,
+        resolution,
+    })
 }
 
 fn draw_project_card(
@@ -1321,4 +1698,101 @@ fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Optio
             }
         });
     open_entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_test_dir(tag: &str) -> Result<PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "prismlab_pm_transfer_{tag}_{}",
+            std::process::id()
+        ));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())?;
+        }
+        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        Ok(dir)
+    }
+
+    #[test]
+    fn export_default_path_avoids_source_collision() -> Result<(), String> {
+        let dir = temp_test_dir("export_default")?;
+        let source = dir.join("Project.plp.json");
+        std::fs::write(&source, "{}").map_err(|err| err.to_string())?;
+
+        let other_dir = dir.join("exports");
+        let candidate = default_export_path(&source, &other_dir);
+        assert_eq!(candidate, other_dir.join("Project.plp.json"));
+
+        let same_dir_candidate = default_export_path(&source, &dir);
+        assert_ne!(same_dir_candidate, source);
+        assert_eq!(
+            same_dir_candidate.file_name().and_then(|name| name.to_str()),
+            Some("Project_export.plp.json")
+        );
+
+        std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn import_project_file_into_copies_and_validates() -> Result<(), String> {
+        let dir = temp_test_dir("import")?;
+        let source_dir = dir.join("source");
+        let library_dir = dir.join("library");
+        std::fs::create_dir_all(&source_dir).map_err(|err| err.to_string())?;
+
+        let source = source_dir.join("Roundtrip.plp.json");
+        let mut engine =
+            nle_core::EditorEngine::new_empty_named("Roundtrip").map_err(|err| err.to_string())?;
+        let expected_fps = engine.snapshot().project.timeline.fps;
+        engine
+            .save_project_atomic(&source)
+            .map_err(|err| err.to_string())?;
+
+        let first = import_project_file_into(&source, &library_dir)?;
+        assert_eq!(first.name, "Roundtrip");
+        assert_eq!(first.fps, expected_fps);
+        assert!(Path::new(&first.path).is_file());
+        assert_ne!(Path::new(&first.path), source.as_path());
+
+        let second = import_project_file_into(&source, &library_dir)?;
+        assert_ne!(first.path, second.path);
+        let count = std::fs::read_dir(&library_dir)
+            .map_err(|err| err.to_string())?
+            .count();
+        assert_eq!(count, 2);
+
+        let managed = import_project_file_into(Path::new(&first.path), &library_dir)?;
+        assert_eq!(managed.path, first.path);
+
+        std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn import_rejects_invalid_project_json_and_copy_refuses_overwrite() -> Result<(), String> {
+        let dir = temp_test_dir("invalid")?;
+        let bad = dir.join("bad.plp.json");
+        std::fs::write(&bad, "not a project").map_err(|err| err.to_string())?;
+        let library_dir = dir.join("library");
+        let error = match import_project_file_into(&bad, &library_dir) {
+            Ok(_) => return Err("invalid project JSON was accepted".to_owned()),
+            Err(error) => error,
+        };
+        assert!(error.contains("not a valid PrismLab project"));
+
+        let source = dir.join("source.json");
+        let destination = dir.join("destination.json");
+        std::fs::write(&source, "new").map_err(|err| err.to_string())?;
+        std::fs::write(&destination, "keep").map_err(|err| err.to_string())?;
+        assert!(copy_file_atomic(&source, &destination).is_err());
+        let preserved = std::fs::read_to_string(&destination).map_err(|err| err.to_string())?;
+        assert_eq!(preserved, "keep");
+
+        std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())?;
+        Ok(())
+    }
 }
