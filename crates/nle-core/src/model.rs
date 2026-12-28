@@ -369,6 +369,10 @@ pub struct Track {
     pub name: String,
     pub kind: TrackKind,
     pub muted: bool,
+    /// Audio solo state. When any audio track is soloed, only soloed (and unmuted) audio tracks
+    /// contribute to monitor/export mixes.
+    #[serde(default)]
+    pub solo: bool,
     pub locked: bool,
     pub clips: Vec<Clip>,
 }

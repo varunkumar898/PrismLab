@@ -1,3 +1,4 @@
+use crate::icons::{self, TransportIcon};
 use crate::preview::PreviewTexture;
 use crate::theme;
 use eframe::egui::{
@@ -5,10 +6,116 @@ use eframe::egui::{
     StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
 use nle_core::{
-    Action, Clip, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS, Timecode, Tool, TrackKind,
-    transform_param,
+    Action, Clip, DEFAULT_TIMELINE_START_HOUR, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS,
+    Timecode, Tool, TrackKind, transform_param,
 };
 use std::collections::HashMap;
+
+// Typography scale: one hierarchy across every Edit page panel.
+const FONT_PANEL_TITLE: f32 = 11.0_f32;
+const FONT_SECTION: f32 = 9.5_f32;
+const FONT_BODY: f32 = 10.5_f32;
+const FONT_META: f32 = 9.0_f32;
+const FONT_TC: f32 = 12.5_f32;
+
+fn panel_title(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .strong()
+            .size(FONT_PANEL_TITLE)
+            .color(theme::TEXT_PRIMARY),
+    );
+}
+
+fn section_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .strong()
+            .size(FONT_SECTION)
+            .color(theme::TEXT_SECONDARY),
+    );
+}
+
+fn meta_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(FONT_META)
+            .color(theme::TEXT_MUTED),
+    );
+}
+
+/// True when the timeline should be displayed with SMPTE 29.97 drop-frame timecode.
+fn timeline_drop_frame(snap: &EditorSnapshot) -> bool {
+    let tl = &snap.project.timeline;
+    tl.fps == 29
+        || snap
+            .project
+            .media_pool
+            .iter()
+            .filter_map(|a| a.fps_rational)
+            .any(|r| r.num == 30_000 && r.den == 1_001)
+}
+
+/// Formats a timeline frame as SMPTE timecode starting at the project's 1-hour start
+/// (`01:00:00:00`, or drop-frame `01:00:00;00` for 29.97 projects).
+fn timeline_tc(tc: Timecode, drop_frame: bool, frame: i64) -> String {
+    if drop_frame {
+        Timecode::format_drop_frame_2997(frame, DEFAULT_TIMELINE_START_HOUR)
+    } else {
+        tc.format_timeline_frames(frame, DEFAULT_TIMELINE_START_HOUR)
+    }
+}
+
+/// Returns the longest prefix of `text` that fits `max_w`, appending an ellipsis when clipped.
+fn truncate_to_width(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    max_w: f32,
+) -> String {
+    if max_w <= 2.0_f32 || text.is_empty() {
+        return String::new();
+    }
+    if painter
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+        .size()
+        .x
+        <= max_w
+    {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0_usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        let width = painter
+            .layout_no_wrap(candidate, font.clone(), Color32::WHITE)
+            .size()
+            .x;
+        if width <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        String::new()
+    } else {
+        let mut out: String = chars[..lo].iter().collect();
+        out.push('…');
+        out
+    }
+}
+
+fn track_kind_color(kind: TrackKind) -> Color32 {
+    match kind {
+        TrackKind::Video => theme::ACCENT_BLUE,
+        TrackKind::Audio => theme::ACCENT_GREEN,
+    }
+}
 
 pub struct EditPageState {
     pub left_tab: usize, // 0=Media Pool, 1=Effects, 2=Index, 3=Sound Library, 4=Keyframes
@@ -85,13 +192,16 @@ pub fn draw_edit_toolbar(
             let resp = ui
                 .selectable_label(
                     active,
-                    egui::RichText::new(*label).size(11.0_f32).color(if active {
-                        Color32::WHITE
-                    } else {
-                        theme::TEXT_SECONDARY
-                    }),
+                    egui::RichText::new(*label)
+                        .strong()
+                        .size(FONT_BODY)
+                        .color(if active {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        }),
                 )
-                .on_hover_text(format!("Toggle {label} panel"));
+                .on_hover_text(format!("Show {label} panel"));
             if resp.clicked() {
                 state.left_tab = i;
             }
@@ -107,43 +217,67 @@ pub fn draw_edit_toolbar(
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .selectable_label(state.show_inspector, "Inspector")
+                .selectable_label(
+                    state.show_inspector,
+                    egui::RichText::new("Inspector").size(FONT_BODY),
+                )
                 .on_hover_text("Toggle clip properties Inspector")
                 .clicked()
             {
                 state.show_inspector = !state.show_inspector;
             }
             if ui
-                .selectable_label(state.show_metadata, "Metadata")
+                .selectable_label(
+                    state.show_metadata,
+                    egui::RichText::new("Metadata").size(FONT_BODY),
+                )
                 .on_hover_text("Toggle metadata panel")
                 .clicked()
             {
                 state.show_metadata = !state.show_metadata;
             }
             if ui
-                .selectable_label(state.show_mixer, "Mixer")
+                .selectable_label(
+                    state.show_mixer,
+                    egui::RichText::new("Mixer").size(FONT_BODY),
+                )
                 .on_hover_text("Toggle audio mixer panel")
                 .clicked()
             {
                 state.show_mixer = !state.show_mixer;
             }
             if ui
-                .selectable_label(true, "Quick Export")
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("Quick Export")
+                            .size(FONT_BODY)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .fill(theme::BG_PANEL_RAISED)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG)),
+                )
                 .on_hover_text("Open Deliver page for export settings")
                 .clicked()
             {
-                engine.apply_action(Action::SwitchPage { page: nle_core::Page::Deliver });
+                engine.apply_action(Action::SwitchPage {
+                    page: nle_core::Page::Deliver,
+                });
             }
-            ui.label(
-                egui::RichText::new("Quick Export")
-                    .size(11.0_f32)
-                    .color(theme::TEXT_MUTED),
-            )
-            .on_hover_text("Open Deliver page for export settings");
             ui.separator();
+            let (dirty_label, dirty_color) = if snap.dirty {
+                ("Edited", theme::ACCENT_AMBER)
+            } else {
+                ("Saved", theme::TEXT_MUTED)
+            };
             ui.label(
-                egui::RichText::new(format!("{}  |  Edited", snap.project.name))
-                    .size(11.0_f32)
+                egui::RichText::new(dirty_label)
+                    .strong()
+                    .size(FONT_META)
+                    .color(dirty_color),
+            );
+            ui.label(
+                egui::RichText::new(&snap.project.name)
+                    .size(FONT_META)
                     .color(theme::TEXT_SECONDARY),
             );
         });
@@ -158,6 +292,9 @@ pub fn draw_edit_page(
 ) {
     let tl = &snap.project.timeline;
     let tc = Timecode { fps: tl.fps };
+    let drop_frame = timeline_drop_frame(snap);
+    let playhead_tc = timeline_tc(tc, drop_frame, tl.playhead_frame);
+    let total_tc = timeline_tc(tc, drop_frame, tl.total_duration_frames());
     let avail = ui.available_size();
     let tool_strip_h = 28.0_f32;
     let upper_h =
@@ -191,34 +328,38 @@ pub fn draw_edit_page(
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(bins_w - 12.0_f32, upper_h - 12.0_f32));
-                        ui.label(
-                            egui::RichText::new("Bins")
-                                .strong()
-                                .size(11.0_f32)
-                                .color(theme::TEXT_SECONDARY),
-                        );
+                        panel_title(ui, "Bins");
                         ui.separator();
-                        let _ = ui
-                            .selectable_label(true, "Master")
-                            .on_hover_text("Root project bin");
-                        ui.add_space(12.0_f32);
-                        ui.label(
-                            egui::RichText::new("Smart Bins")
-                                .strong()
-                                .size(10.5_f32)
-                                .color(theme::TEXT_SECONDARY),
-                        );
+                        // Active (root) bin row with a colored indicator dot.
+                        egui::Frame::NONE
+                            .fill(theme::BG_PANEL_RAISED)
+                            .corner_radius(CornerRadius::same(2))
+                            .inner_margin(egui::Margin::symmetric(5, 3))
+                            .show(ui, |ui| {
+                                ui.set_min_width((bins_w - 24.0_f32).max(40.0_f32));
+                                ui.horizontal(|ui| {
+                                    let (dot_rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(8.0_f32),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        dot_rect.center(),
+                                        2.8_f32,
+                                        theme::ACCENT_RED,
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("Master")
+                                            .strong()
+                                            .size(FONT_BODY)
+                                            .color(theme::TEXT_PRIMARY),
+                                    );
+                                });
+                            });
+                        ui.add_space(10.0_f32);
+                        section_label(ui, "Smart Bins");
                         ui.separator();
-                        ui.label(
-                            egui::RichText::new("Keywords")
-                                .size(10.0_f32)
-                                .color(theme::TEXT_MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new("Collections")
-                                .size(10.0_f32)
-                                .color(theme::TEXT_MUTED),
-                        );
+                        meta_label(ui, "Keywords");
+                        meta_label(ui, "Collections");
                     });
             },
         );
@@ -247,12 +388,7 @@ pub fn draw_edit_page(
                             3 => "Sound Library",
                             _ => "Keyframes",
                         };
-                        ui.label(
-                            egui::RichText::new(hdr)
-                                .strong()
-                                .size(11.0_f32)
-                                .color(theme::TEXT_SECONDARY),
-                        );
+                        panel_title(ui, hdr);
                         ui.separator();
                         egui::ScrollArea::vertical()
                             .id_salt("edit_pool_scroll")
@@ -276,21 +412,82 @@ pub fn draw_edit_page(
                                     });
                                 } else if state.left_tab == 0 {
                                     for asset in &snap.project.media_pool {
+                                        let kind = if asset.width == 0
+                                            && asset.height == 0
+                                            && asset.has_audio
+                                        {
+                                            TrackKind::Audio
+                                        } else {
+                                            TrackKind::Video
+                                        };
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(&asset.name).size(10.5_f32),
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(8.0_f32),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                dot_rect.center(),
+                                                2.6_f32,
+                                                track_kind_color(kind),
+                                            );
+                                            let name_w = (ui.available_width() - 38.0_f32).max(24.0_f32);
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new(name_w, 16.0_f32),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&asset.name)
+                                                                .size(FONT_BODY)
+                                                                .color(theme::TEXT_PRIMARY),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(&asset.name);
+                                                },
                                             );
                                             if ui
-                                                .small_button("Add")
-                                                .on_hover_text("Append asset to timeline")
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new("Add")
+                                                            .size(FONT_META)
+                                                            .color(theme::TEXT_PRIMARY),
+                                                    )
+                                                    .fill(theme::BG_PANEL_RAISED)
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        theme::BORDER_STRONG,
+                                                    )),
+                                                )
+                                                .on_hover_text("Append asset to the first unlocked matching track")
                                                 .clicked()
                                             {
-                                                let tid = if asset.name.ends_with(".wav") {
-                                                    2
-                                                } else {
-                                                    1
-                                                };
-                                                engine.append_media_asset(asset.id, tid, None);
+                                                let tid = snap
+                                                    .project
+                                                    .timeline
+                                                    .tracks
+                                                    .iter()
+                                                    .find(|t| t.kind == kind && !t.locked)
+                                                    .map(|t| t.id)
+                                                    .or_else(|| {
+                                                        let count = snap
+                                                            .project
+                                                            .timeline
+                                                            .tracks
+                                                            .iter()
+                                                            .filter(|t| t.kind == kind)
+                                                            .count()
+                                                            + 1;
+                                                        let label = if kind == TrackKind::Video {
+                                                            format!("Video {count}")
+                                                        } else {
+                                                            format!("Audio {count}")
+                                                        };
+                                                        Some(engine.add_track(&label, kind))
+                                                    });
+                                                if let Some(tid) = tid {
+                                                    engine.append_media_asset(asset.id, tid, None);
+                                                }
                                             }
                                         });
                                     }
@@ -343,27 +540,52 @@ pub fn draw_edit_page(
             Vec2::new(viewer_w, upper_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                let hdr_h = 20.0_f32;
+                let hdr_h = 22.0_f32;
                 let tr_h = 28.0_f32;
                 let scr_h = (upper_h - hdr_h - tr_h - 6.0_f32).max(100.0_f32);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("FIT")
-                            .monospace()
-                            .size(10.0_f32)
-                            .color(theme::TEXT_SECONDARY),
-                    )
-                    .on_hover_text("Viewer zoom level");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(viewer_w, hdr_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        egui::Frame::NONE
+                            .fill(theme::BG_PANEL_RAISED)
+                            .corner_radius(CornerRadius::same(2))
+                            .inner_margin(egui::Margin::symmetric(5, 1))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new("FIT")
+                                        .monospace()
+                                        .strong()
+                                        .size(FONT_META)
+                                        .color(theme::TEXT_SECONDARY),
+                                )
+                                .on_hover_text("Viewer zoom level");
+                            });
                         ui.label(
-                            egui::RichText::new(&snap.timecode)
+                            egui::RichText::new(format!("{} fps", tl.fps.max(1)))
                                 .monospace()
-                                .strong()
-                                .size(10.0_f32)
-                                .color(theme::TEXT_PRIMARY),
+                                .size(FONT_META)
+                                .color(theme::TEXT_MUTED),
                         );
-                    });
-                });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(&total_tc)
+                                    .monospace()
+                                    .size(FONT_META)
+                                    .color(theme::TEXT_MUTED),
+                            )
+                            .on_hover_text("Timeline duration timecode");
+                            ui.label(
+                                egui::RichText::new(&playhead_tc)
+                                    .monospace()
+                                    .strong()
+                                    .size(FONT_TC)
+                                    .color(theme::TEXT_PRIMARY),
+                            )
+                            .on_hover_text("Playhead timecode (SMPTE)");
+                        });
+                    },
+                );
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
@@ -387,59 +609,175 @@ pub fn draw_edit_page(
                         .flat_map(|t| t.clips.iter())
                         .find(|c| c.id == id)
                 }) {
-                    p.text(
-                        Pos2::new(rect.left() + 8.0_f32, rect.top() + 8.0_f32),
-                        Align2::LEFT_TOP,
-                        &clip.name,
-                        FontId::proportional(11.0_f32),
-                        Color32::from_rgba_unmultiplied(240, 240, 245, 210),
-                    );
+                    let font = FontId::proportional(11.0_f32);
+                    let label = truncate_to_width(&p, &clip.name, font.clone(), (rect.width() - 28.0_f32).max(20.0_f32));
+                    if !label.is_empty() {
+                        let galley = p.layout_no_wrap(label, font, Color32::from_rgb(240, 240, 245));
+                        let plate = Rect::from_min_size(
+                            Pos2::new(rect.left() + 8.0_f32, rect.top() + 8.0_f32),
+                            galley.size() + Vec2::new(12.0_f32, 6.0_f32),
+                        );
+                        p.rect_filled(
+                            plate,
+                            CornerRadius::same(2),
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 130),
+                        );
+                        p.galley(plate.min + Vec2::new(6.0_f32, 3.0_f32), galley, Color32::WHITE);
+                    }
                 } else if tl.tracks.iter().all(|t| t.clips.is_empty()) {
                     p.text(
                         rect.center(),
                         Align2::CENTER_CENTER,
                         "Drop video, image, or audio onto timeline",
-                        FontId::proportional(11.5_f32),
+                        FontId::proportional(11.0_f32),
                         theme::TEXT_MUTED,
                     );
                 }
-                ui.horizontal(|ui| {
-                    if ui
-                        .small_button("|<")
-                        .on_hover_text("Timeline Start (Home)")
+                ui.allocate_ui_with_layout(
+                    Vec2::new(viewer_w, tr_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0_f32;
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::JumpStart,
+                            "Timeline Start (Home)",
+                            false,
+                        )
                         .clicked()
-                    {
-                        engine.apply_action(Action::JumpBoundary { to_end: false });
-                    }
-                    if ui
-                        .small_button("<")
-                        .on_hover_text("Step Back 1 Frame (Left)")
+                        {
+                            engine.apply_action(Action::JumpBoundary { to_end: false });
+                        }
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::StepBack,
+                            "Step Back 1 Frame (Left)",
+                            false,
+                        )
                         .clicked()
-                    {
-                        engine.apply_action(Action::StepFrame { delta: -1 });
-                    }
-                    if ui
-                        .small_button(if snap.playing { "||" } else { ">" })
-                        .on_hover_text("Play / Pause (Space)")
+                        {
+                            engine.apply_action(Action::StepFrame { delta: -1 });
+                        }
+                        if viewer_transport_button(ui, ViewerTransport::Stop, "Stop (K)", false)
+                            .clicked()
+                        {
+                            engine.apply_action(Action::ShuttleStop);
+                        }
+                        let play_icon = if snap.playing {
+                            ViewerTransport::Pause
+                        } else {
+                            ViewerTransport::Play
+                        };
+                        if viewer_transport_button(
+                            ui,
+                            play_icon,
+                            if snap.playing {
+                                "Pause (Space)"
+                            } else {
+                                "Play (Space)"
+                            },
+                            snap.playing,
+                        )
                         .clicked()
-                    {
-                        engine.apply_action(Action::TogglePlayPause);
-                    }
-                    if ui
-                        .small_button(">")
-                        .on_hover_text("Step Forward 1 Frame (Right)")
+                        {
+                            engine.apply_action(Action::TogglePlayPause);
+                        }
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::StepForward,
+                            "Step Forward 1 Frame (Right)",
+                            false,
+                        )
                         .clicked()
-                    {
-                        engine.apply_action(Action::StepFrame { delta: 1 });
-                    }
-                    if ui
-                        .small_button(">|")
-                        .on_hover_text("Timeline End (End)")
+                        {
+                            engine.apply_action(Action::StepFrame { delta: 1 });
+                        }
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::JumpEnd,
+                            "Timeline End (End)",
+                            false,
+                        )
                         .clicked()
-                    {
-                        engine.apply_action(Action::JumpBoundary { to_end: true });
-                    }
-                });
+                        {
+                            engine.apply_action(Action::JumpBoundary { to_end: true });
+                        }
+                        let looping = engine.is_looping();
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::Loop,
+                            if looping {
+                                "Loop playback ON"
+                            } else {
+                                "Loop playback OFF"
+                            },
+                            looping,
+                        )
+                        .clicked()
+                        {
+                            engine.set_loop(!looping);
+                        }
+                        ui.separator();
+                        let in_mark = tl.mark_in;
+                        let out_mark = tl.mark_out;
+                        let in_tip = format!(
+                            "Mark In (I){}",
+                            in_mark.map_or_else(String::new, |f| format!(
+                                " · currently {}",
+                                timeline_tc(tc, drop_frame, f)
+                            ))
+                        );
+                        let out_tip = format!(
+                            "Mark Out (O){}",
+                            out_mark.map_or_else(String::new, |f| format!(
+                                " · currently {}",
+                                timeline_tc(tc, drop_frame, f)
+                            ))
+                        );
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::MarkIn,
+                            &in_tip,
+                            in_mark.is_some(),
+                        )
+                        .clicked()
+                        {
+                            engine.apply_action(Action::MarkIn);
+                        }
+                        if viewer_transport_button(
+                            ui,
+                            ViewerTransport::MarkOut,
+                            &out_tip,
+                            out_mark.is_some(),
+                        )
+                        .clicked()
+                        {
+                            engine.apply_action(Action::MarkOut);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let out_txt = out_mark.map_or_else(
+                                || "--:--:--:--".to_owned(),
+                                |f| timeline_tc(tc, drop_frame, f),
+                            );
+                            let in_txt = in_mark.map_or_else(
+                                || "--:--:--:--".to_owned(),
+                                |f| timeline_tc(tc, drop_frame, f),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("OUT {out_txt}"))
+                                    .monospace()
+                                    .size(FONT_META)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("IN {in_txt}"))
+                                    .monospace()
+                                    .size(FONT_META)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        });
+                    },
+                );
             },
         );
 
@@ -459,15 +797,24 @@ pub fn draw_edit_page(
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_min_size(Vec2::new(insp_w - 12.0_f32, upper_h - 12.0_f32));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0_f32;
                                 for (i, t) in ["Video", "Audio", "FX", "Trans", "Image", "File"]
                                     .iter()
                                     .enumerate()
                                 {
+                                    let active = state.inspector_tab == i;
                                     if ui
                                         .selectable_label(
-                                            state.inspector_tab == i,
-                                            egui::RichText::new(*t).size(9.5_f32),
+                                            active,
+                                            egui::RichText::new(*t)
+                                                .strong()
+                                                .size(FONT_SECTION)
+                                                .color(if active {
+                                                    Color32::WHITE
+                                                } else {
+                                                    theme::TEXT_SECONDARY
+                                                }),
                                         )
                                         .on_hover_text(format!("{t} Inspector tab"))
                                         .clicked()
@@ -487,45 +834,59 @@ pub fn draw_edit_page(
                                 })
                                 .cloned()
                             {
-                                ui.label(egui::RichText::new(&clip.name).strong().size(11.0_f32));
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Start: {}f  Dur: {}f  In: {}f",
-                                        clip.start_frame,
-                                        clip.duration_frames,
-                                        clip.source_in_frame
-                                    ))
-                                    .monospace()
-                                    .size(10.0_f32)
-                                    .color(theme::TEXT_MUTED),
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&clip.name)
+                                            .strong()
+                                            .size(FONT_PANEL_TITLE)
+                                            .color(theme::TEXT_PRIMARY),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&clip.name);
+                                let start_tc = timeline_tc(tc, drop_frame, clip.start_frame);
+                                let dur_tc = tc.format_frames(clip.duration_frames.max(0));
+                                let src_in_tc = tc.format_frames(clip.source_in_frame.max(0));
+                                let timing_tip = format!(
+                                    "Start {start_tc} ({}f) · Duration {dur_tc} ({}f) · Source In {src_in_tc} ({}f)",
+                                    clip.start_frame, clip.duration_frames, clip.source_in_frame
                                 );
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!("Start {start_tc}  ·  Dur {dur_tc}"))
+                                            .monospace()
+                                            .size(FONT_META)
+                                            .color(theme::TEXT_SECONDARY),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&timing_tip);
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "Source In {src_in_tc}  ·  {} f",
+                                            clip.duration_frames
+                                        ))
+                                        .monospace()
+                                        .size(FONT_META)
+                                        .color(theme::TEXT_MUTED),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&timing_tip);
+                                ui.add_space(2.0_f32);
                                 ui.horizontal(|ui| {
-                                    if ui
-                                        .small_button("L -1f")
-                                        .on_hover_text("Trim left edge back 1 frame")
-                                        .clicked()
-                                    {
+                                    ui.spacing_mut().item_spacing.x = 3.0_f32;
+                                    if compact_button(ui, "L -1f", "Trim left edge back 1 frame").clicked() {
                                         engine.trim_clip(clip.id, "left", -1);
                                     }
-                                    if ui
-                                        .small_button("L +1f")
-                                        .on_hover_text("Trim left edge forward 1 frame")
-                                        .clicked()
-                                    {
+                                    if compact_button(ui, "L +1f", "Trim left edge forward 1 frame").clicked() {
                                         engine.trim_clip(clip.id, "left", 1);
                                     }
-                                    if ui
-                                        .small_button("R -1f")
-                                        .on_hover_text("Trim right edge back 1 frame")
-                                        .clicked()
-                                    {
+                                    if compact_button(ui, "R -1f", "Trim right edge back 1 frame").clicked() {
                                         engine.trim_clip(clip.id, "right", -1);
                                     }
-                                    if ui
-                                        .small_button("R +1f")
-                                        .on_hover_text("Trim right edge forward 1 frame")
-                                        .clicked()
-                                    {
+                                    if compact_button(ui, "R +1f", "Trim right edge forward 1 frame").clicked() {
                                         engine.trim_clip(clip.id, "right", 1);
                                     }
                                 });
@@ -636,12 +997,42 @@ pub fn draw_edit_page(
                                     engine.update_selected_transform_at_playhead(tr);
                                 }
                             } else {
-                                ui.add_space(40.0_f32);
+                                ui.add_space(32.0_f32);
                                 ui.vertical_centered(|ui| {
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(26.0_f32),
+                                        Sense::hover(),
+                                    );
+                                    let ip = ui.painter();
+                                    let frame_rect = Rect::from_center_size(
+                                        icon_rect.center(),
+                                        Vec2::new(22.0_f32, 15.0_f32),
+                                    );
+                                    ip.rect_stroke(
+                                        frame_rect,
+                                        CornerRadius::same(2),
+                                        Stroke::new(1.1_f32, theme::TEXT_MUTED),
+                                        StrokeKind::Inside,
+                                    );
+                                    ip.line_segment(
+                                        [
+                                            Pos2::new(frame_rect.left() + 3.0_f32, frame_rect.center().y),
+                                            Pos2::new(frame_rect.right() - 3.0_f32, frame_rect.center().y),
+                                        ],
+                                        Stroke::new(0.9_f32, theme::TEXT_MUTED),
+                                    );
                                     ui.label(
                                         egui::RichText::new("Nothing to inspect")
-                                            .size(12.5_f32)
-                                            .color(theme::TEXT_MUTED),
+                                            .strong()
+                                            .size(FONT_PANEL_TITLE)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Select a timeline clip to edit grade, transform, and keyframes.",
+                                        )
+                                        .size(FONT_META)
+                                        .color(theme::TEXT_MUTED),
                                     );
                                 });
                             }
@@ -665,94 +1056,75 @@ pub fn draw_edit_page(
         .show(ui, |ui| {
             ui.set_min_size(Vec2::new(avail.x - 16.0_f32, tool_strip_h - 6.0_f32));
             ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(snap.active_tool == Tool::Select, "Select [A]")
-                    .on_hover_text("Normal selection mode (A)")
-                    .clicked()
+                ui.spacing_mut().item_spacing.x = 4.0_f32;
+                if tool_toggle(
+                    ui,
+                    "Select [A]",
+                    snap.active_tool == Tool::Select,
+                    "Normal selection mode (A)",
+                )
+                .clicked()
                 {
                     engine.apply_action(Action::SelectTool { tool: Tool::Select });
                 }
-                if ui
-                    .selectable_label(snap.active_tool == Tool::Blade, "Blade [B]")
-                    .on_hover_text("Blade / razor edit mode (B)")
-                    .clicked()
+                if tool_toggle(
+                    ui,
+                    "Blade [B]",
+                    snap.active_tool == Tool::Blade,
+                    "Blade / razor edit mode (B)",
+                )
+                .clicked()
                 {
                     engine.apply_action(Action::SelectTool { tool: Tool::Blade });
                 }
                 ui.separator();
-                if ui
-                    .small_button("Split")
-                    .on_hover_text("Split clips at playhead (Ctrl+B)")
-                    .clicked()
-                {
+                if tool_button(ui, "Split", "Split clips at playhead (Ctrl+B)").clicked() {
                     engine.apply_action(Action::SplitAtPlayhead);
                 }
-                if ui
-                    .small_button("Lift")
-                    .on_hover_text("Lift delete selected clip (Delete)")
-                    .clicked()
-                {
+                if tool_button(ui, "Lift", "Lift delete selected clip (Delete)").clicked() {
                     engine.apply_action(Action::DeleteClip { ripple: false });
                 }
-                if ui
-                    .small_button("Ripple")
-                    .on_hover_text("Ripple delete selected clip (Backspace)")
-                    .clicked()
-                {
+                if tool_button(ui, "Ripple", "Ripple delete selected clip (Backspace)").clicked() {
                     engine.apply_action(Action::DeleteClip { ripple: true });
                 }
                 ui.separator();
                 let snapping = engine.is_snapping();
-                if ui
-                    .selectable_label(snapping, "Snap")
-                    .on_hover_text("Snap to edit points, markers, and playhead")
-                    .clicked()
+                if tool_toggle(
+                    ui,
+                    "Snap",
+                    snapping,
+                    "Snap to edit points, markers, and playhead",
+                )
+                .clicked()
                 {
                     engine.set_snapping(!snapping);
                 }
                 let linked = engine.is_linked_selection();
-                if ui
-                    .selectable_label(linked, "Link")
-                    .on_hover_text("Keep linked video and audio clips paired")
-                    .clicked()
+                if tool_toggle(
+                    ui,
+                    "Link",
+                    linked,
+                    "Keep linked video and audio clips paired",
+                )
+                .clicked()
                 {
                     engine.set_linked_selection(!linked);
                 }
                 ui.separator();
-                if ui
-                    .small_button("Marker")
-                    .on_hover_text("Add marker at playhead (M)")
-                    .clicked()
-                {
+                if tool_button(ui, "Marker", "Add marker at playhead (M)").clicked() {
                     engine.apply_action(Action::AddMarker);
                 }
-                if ui
-                    .small_button("In")
-                    .on_hover_text("Mark In point (I)")
-                    .clicked()
-                {
+                if tool_button(ui, "In", "Mark In point (I)").clicked() {
                     engine.apply_action(Action::MarkIn);
                 }
-                if ui
-                    .small_button("Out")
-                    .on_hover_text("Mark Out point (O)")
-                    .clicked()
-                {
+                if tool_button(ui, "Out", "Mark Out point (O)").clicked() {
                     engine.apply_action(Action::MarkOut);
                 }
-                if ui
-                    .small_button("Clear")
-                    .on_hover_text("Clear In/Out marks")
-                    .clicked()
-                {
+                if tool_button(ui, "Clear", "Clear In/Out marks").clicked() {
                     engine.apply_action(Action::ClearMarks);
                 }
                 ui.separator();
-                if ui
-                    .small_button("+V")
-                    .on_hover_text("Add Video track")
-                    .clicked()
-                {
+                if tool_button(ui, "+V", "Add Video track").clicked() {
                     let count = tl
                         .tracks
                         .iter()
@@ -761,11 +1133,7 @@ pub fn draw_edit_page(
                         + 1;
                     let _ = engine.add_track(&format!("Video {count}"), TrackKind::Video);
                 }
-                if ui
-                    .small_button("+A")
-                    .on_hover_text("Add Audio track")
-                    .clicked()
-                {
+                if tool_button(ui, "+A", "Add Audio track").clicked() {
                     let count = tl
                         .tracks
                         .iter()
@@ -776,13 +1144,13 @@ pub fn draw_edit_page(
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(
-                            tc.format_timeline_frames(tl.playhead_frame, nle_core::DEFAULT_TIMELINE_START_HOUR),
-                        )
-                        .monospace()
-                        .size(11.0_f32)
-                        .color(theme::TEXT_PRIMARY),
-                    );
+                        egui::RichText::new(&playhead_tc)
+                            .monospace()
+                            .strong()
+                            .size(FONT_BODY)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .on_hover_text("Playhead timecode (SMPTE)");
                     ui.add(
                         egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32)
                             .show_value(false)
@@ -820,31 +1188,55 @@ pub fn draw_edit_page(
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_min_size(Vec2::new(param_w - 12.0_f32, lower_h - 12.0_f32));
-                            ui.label(
-                                egui::RichText::new("Parameters")
-                                    .strong()
-                                    .size(11.0_f32)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
+                            panel_title(ui, "Parameters");
                             ui.separator();
-                            ui.label(
-                                egui::RichText::new(format!("FPS: {}", tl.fps))
-                                    .monospace()
-                                    .size(10.0_f32)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("Tracks: {}", tl.tracks.len()))
-                                    .monospace()
-                                    .size(10.0_f32)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("Markers: {}", tl.markers.len()))
-                                    .monospace()
-                                    .size(10.0_f32)
-                                    .color(theme::TEXT_MUTED),
-                            );
+                            param_row(ui, "Playhead", &playhead_tc);
+                            param_row(ui, "Duration", &total_tc);
+                            param_row(ui, "FPS", &format!("{}", tl.fps.max(1)));
+                            param_row(ui, "Tracks", &tl.tracks.len().to_string());
+                            param_row(ui, "Markers", &tl.markers.len().to_string());
+                            if !tl.markers.is_empty() {
+                                ui.add_space(4.0_f32);
+                                section_label(ui, "Markers");
+                                ui.separator();
+                                let mut jumped: Option<i64> = None;
+                                for marker in &tl.markers {
+                                    let dot_color = theme::parse_hex_color(
+                                        &marker.color_hex,
+                                        theme::ACCENT_AMBER,
+                                    );
+                                    let marker_tc = timeline_tc(tc, drop_frame, marker.frame);
+                                    let tip = format!("{} · {marker_tc}", marker.label);
+                                    ui.horizontal(|ui| {
+                                        let (dot_rect, _) = ui.allocate_exact_size(
+                                            Vec2::splat(9.0_f32),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(
+                                            dot_rect.center(),
+                                            3.0_f32,
+                                            dot_color,
+                                        );
+                                        let resp = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&marker.label)
+                                                        .size(FONT_META)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                )
+                                                .sense(Sense::click())
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&tip);
+                                        if resp.clicked() {
+                                            jumped = Some(marker.frame);
+                                        }
+                                    });
+                                }
+                                if let Some(frame) = jumped {
+                                    engine.set_playhead(frame);
+                                }
+                            }
                         });
                 },
             );
@@ -868,25 +1260,32 @@ pub fn draw_edit_page(
                     StrokeKind::Inside,
                 );
 
-                let hdr_w = 132.0_f32;
+                let hdr_w = 140.0_f32;
+                let ruler_h = 30.0_f32;
+                let corner_rect = Rect::from_min_size(rect.min, Vec2::new(hdr_w, ruler_h));
+                let header_col = Rect::from_min_size(
+                    Pos2::new(rect.left(), rect.top()),
+                    Vec2::new(hdr_w, rect.height()),
+                );
+                p.rect_filled(header_col, CornerRadius::ZERO, theme::BG_PANEL);
+                p.rect_filled(corner_rect, CornerRadius::ZERO, theme::BG_HEADER);
+                // Playhead timecode readout in the header corner.
+                p.text(
+                    Pos2::new(rect.left() + 10.0_f32, corner_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &playhead_tc,
+                    FontId::monospace(FONT_TC),
+                    theme::TEXT_PRIMARY,
+                );
+                p.circle_filled(
+                    Pos2::new(rect.left() + hdr_w - 12.0_f32, corner_rect.center().y),
+                    3.0_f32,
+                    theme::ACCENT_RED,
+                );
                 p.line_segment(
                     [
                         Pos2::new(rect.left() + hdr_w, rect.top()),
                         Pos2::new(rect.left() + hdr_w, rect.bottom()),
-                    ],
-                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
-                );
-                p.text(
-                    Pos2::new(rect.left() + hdr_w * 0.5_f32, rect.top() + 20.0_f32),
-                    Align2::CENTER_CENTER,
-                    tc.format_frames(tl.playhead_frame),
-                    FontId::monospace(13.5_f32),
-                    theme::TEXT_PRIMARY,
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(rect.left() + hdr_w, rect.top() + 28.0_f32),
-                        Pos2::new(rect.right(), rect.top() + 28.0_f32),
                     ],
                     Stroke::new(1.0_f32, theme::BORDER_STRONG),
                 );
@@ -897,7 +1296,15 @@ pub fn draw_edit_page(
                 let lane_w = (rect.width() - hdr_w).max(100.0_f32);
                 let ruler_rect = Rect::from_min_size(
                     Pos2::new(lane_left, rect.top()),
-                    Vec2::new(lane_w, 28.0_f32),
+                    Vec2::new(lane_w, ruler_h),
+                );
+                p.rect_filled(ruler_rect, CornerRadius::ZERO, theme::BG_HEADER);
+                p.line_segment(
+                    [
+                        Pos2::new(rect.left(), rect.top() + ruler_h),
+                        Pos2::new(rect.right(), rect.top() + ruler_h),
+                    ],
+                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
                 );
                 let ruler_resp = ui.interact(
                     ruler_rect,
@@ -912,44 +1319,81 @@ pub fn draw_edit_page(
                     scrub_frame = Some((ratio * total_frames).round() as i64);
                 }
 
-                // Ruler timecode ticks
+                // Ruler timecode ticks in SMPTE timeline-start timecode.
                 let fps = i64::from(tl.fps.max(1));
                 let step_secs = (total_frames / fps as f32 / 8.0_f32).ceil().max(1.0_f32) as i64;
                 let major_step = step_secs * fps;
                 let mut tf = 0_i64;
                 while tf <= total_frames as i64 {
                     let tx = lane_left + (tf as f32 / total_frames) * lane_w;
+                    if tx > lane_left + lane_w - 2.0_f32 {
+                        break;
+                    }
                     p.line_segment(
                         [
-                            Pos2::new(tx, ruler_rect.bottom() - 8.0_f32),
+                            Pos2::new(tx, ruler_rect.bottom() - 9.0_f32),
                             Pos2::new(tx, ruler_rect.bottom()),
                         ],
                         Stroke::new(1.0_f32, theme::TEXT_MUTED),
                     );
-                    p.text(
-                        Pos2::new(tx + 3.0_f32, ruler_rect.top() + 5.0_f32),
-                        Align2::LEFT_TOP,
-                        tc.format_frames(tf),
-                        FontId::monospace(8.5_f32),
-                        theme::TEXT_MUTED,
-                    );
+                    let mid = tf + (major_step / 2).max(1);
+                    if mid <= total_frames as i64 {
+                        let mx = lane_left + (mid as f32 / total_frames) * lane_w;
+                        p.line_segment(
+                            [
+                                Pos2::new(mx, ruler_rect.bottom() - 5.0_f32),
+                                Pos2::new(mx, ruler_rect.bottom()),
+                            ],
+                            Stroke::new(0.8_f32, theme::BORDER_STRONG),
+                        );
+                    }
+                    if tx + 62.0_f32 <= lane_left + lane_w {
+                        p.text(
+                            Pos2::new(tx + 3.0_f32, ruler_rect.top() + 6.0_f32),
+                            Align2::LEFT_TOP,
+                            timeline_tc(tc, drop_frame, tf),
+                            FontId::monospace(8.5_f32),
+                            theme::TEXT_MUTED,
+                        );
+                    }
                     tf += major_step;
                 }
+                // Marker dots along the ruler.
+                for marker in &tl.markers {
+                    if marker.frame < 0 || marker.frame as f32 > total_frames {
+                        continue;
+                    }
+                    let mx = lane_left + (marker.frame as f32 / total_frames) * lane_w;
+                    let mcol = theme::parse_hex_color(&marker.color_hex, theme::ACCENT_AMBER);
+                    p.circle_filled(Pos2::new(mx, ruler_rect.top() + 6.0_f32), 3.2_f32, mcol);
+                }
 
-                let row_h = ((lower_h - 32.0_f32) / tl.tracks.len().max(1) as f32).max(38.0_f32);
+                let row_top = rect.top() + ruler_h + 1.0_f32;
+                let row_h = ((lower_h - ruler_h - 2.0_f32) / tl.tracks.len().max(1) as f32)
+                    .max(42.0_f32);
                 let mut clicked_clip: Option<u64> = None;
+                let mut blade_frame: Option<i64> = None;
                 let mut toggle_mute: Option<u64> = None;
                 let mut toggle_lock: Option<u64> = None;
+                let mut toggle_solo: Option<u64> = None;
                 let mut move_op: Option<(u64, i64)> = None;
                 let mut new_thumbs_this_frame = 0_usize;
+                let mut video_idx = 0_usize;
+                let mut audio_idx = 0_usize;
 
                 for (ti, track) in tl.tracks.iter().enumerate() {
-                    let ry = rect.top() + 30.0_f32 + (ti as f32) * row_h;
-                    let stripe = if track.kind == TrackKind::Video {
-                        theme::ACCENT_RED
-                    } else {
-                        theme::ACCENT_GREEN
+                    let kind_num = match track.kind {
+                        TrackKind::Video => {
+                            video_idx += 1;
+                            video_idx
+                        }
+                        TrackKind::Audio => {
+                            audio_idx += 1;
+                            audio_idx
+                        }
                     };
+                    let ry = row_top + (ti as f32) * row_h;
+                    let stripe = track_kind_color(track.kind);
                     p.rect_filled(
                         Rect::from_min_size(
                             Pos2::new(rect.left(), ry),
@@ -959,97 +1403,147 @@ pub fn draw_edit_page(
                         stripe,
                     );
                     let badge = if track.kind == TrackKind::Video {
-                        format!("V{}", ti + 1)
+                        format!("V{kind_num}")
                     } else {
-                        format!("A{}", ti + 1)
+                        format!("A{kind_num}")
                     };
+                    // Kind pill badge.
+                    let pill = Rect::from_min_size(
+                        Pos2::new(rect.left() + 9.0_f32, ry + 6.0_f32),
+                        Vec2::new(24.0_f32, 15.0_f32),
+                    );
+                    p.rect_filled(
+                        pill,
+                        CornerRadius::same(2),
+                        Color32::from_rgba_unmultiplied(stripe.r(), stripe.g(), stripe.b(), 52),
+                    );
+                    p.rect_stroke(
+                        pill,
+                        CornerRadius::same(2),
+                        Stroke::new(1.0_f32, stripe),
+                        StrokeKind::Inside,
+                    );
                     p.text(
-                        Pos2::new(rect.left() + 8.0_f32, ry + 11.0_f32),
-                        Align2::LEFT_CENTER,
+                        pill.center(),
+                        Align2::CENTER_CENTER,
                         badge,
-                        FontId::monospace(9.5_f32),
+                        FontId::monospace(9.0_f32),
                         Color32::WHITE,
                     );
+                    let name_font = FontId::proportional(FONT_BODY);
+                    let name =
+                        truncate_to_width(&p, &track.name, name_font.clone(), hdr_w - 44.0_f32);
                     p.text(
-                        Pos2::new(rect.left() + 28.0_f32, ry + 11.0_f32),
+                        Pos2::new(rect.left() + 39.0_f32, pill.center().y),
                         Align2::LEFT_CENTER,
-                        &track.name,
-                        FontId::proportional(10.0_f32),
-                        theme::TEXT_SECONDARY,
-                    );
-                    p.text(
-                        Pos2::new(rect.left() + 8.0_f32, ry + row_h - 9.0_f32),
-                        Align2::LEFT_CENTER,
-                        format!(
-                            "{} Clip{}",
-                            track.clips.len(),
-                            if track.clips.len() == 1 { "" } else { "s" }
-                        ),
-                        FontId::proportional(8.5_f32),
-                        theme::TEXT_MUTED,
-                    );
-                    let lock_rect = Rect::from_min_size(
-                        Pos2::new(rect.left() + 74.0_f32, ry + row_h - 17.0_f32),
-                        Vec2::new(22.0_f32, 14.0_f32),
-                    );
-                    let mute_rect = Rect::from_min_size(
-                        Pos2::new(rect.left() + 100.0_f32, ry + row_h - 17.0_f32),
-                        Vec2::new(22.0_f32, 14.0_f32),
-                    );
-                    p.rect_filled(
-                        lock_rect,
-                        CornerRadius::same(2),
-                        if track.locked {
-                            theme::ACCENT_AMBER
-                        } else {
-                            theme::BG_PANEL_RAISED
-                        },
-                    );
-                    p.text(
-                        lock_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "L",
-                        FontId::proportional(8.5_f32),
-                        Color32::WHITE,
-                    );
-                    p.rect_filled(
-                        mute_rect,
-                        CornerRadius::same(2),
+                        name,
+                        name_font,
                         if track.muted {
-                            theme::ACCENT_RED
+                            theme::TEXT_MUTED
                         } else {
-                            theme::BG_PANEL_RAISED
+                            theme::TEXT_PRIMARY
                         },
                     );
-                    p.text(
-                        mute_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "M",
-                        FontId::proportional(8.5_f32),
-                        Color32::WHITE,
+
+                    // Round interactive control dots: Lock, Mute, and (audio only) Solo.
+                    let dots_y = ry + row_h - 14.0_f32;
+                    let solo_slot = track.kind == TrackKind::Audio;
+                    let lock_center = Pos2::new(
+                        rect.left()
+                            + hdr_w
+                            - if solo_slot { 70.0_f32 } else { 46.0_f32 },
+                        dots_y,
                     );
-                    if ui
-                        .interact(
-                            lock_rect,
-                            ui.id().with(("edit_lk", track.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text("Lock/unlock track")
-                        .clicked()
+                    let mute_center = Pos2::new(
+                        rect.left()
+                            + hdr_w
+                            - if solo_slot { 46.0_f32 } else { 22.0_f32 },
+                        dots_y,
+                    );
+                    let lock_hit = Rect::from_center_size(lock_center, Vec2::splat(18.0_f32));
+                    let mute_hit = Rect::from_center_size(mute_center, Vec2::splat(18.0_f32));
+                    if round_dot_control(
+                        ui,
+                        ui.id().with(("edit_track_lock", track.id)),
+                        lock_hit,
+                        track.locked,
+                        theme::ACCENT_AMBER,
+                        4.2_f32,
+                        if track.locked {
+                            "Track locked — click to unlock"
+                        } else {
+                            "Lock track (blocks edits)"
+                        },
+                    )
+                    .clicked()
                     {
                         toggle_lock = Some(track.id);
                     }
-                    if ui
-                        .interact(
-                            mute_rect,
-                            ui.id().with(("edit_mt", track.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text("Mute/unmute track")
-                        .clicked()
+                    if round_dot_control(
+                        ui,
+                        ui.id().with(("edit_track_mute", track.id)),
+                        mute_hit,
+                        track.muted,
+                        theme::ACCENT_RED,
+                        4.2_f32,
+                        if track.muted {
+                            "Track muted — click to unmute"
+                        } else {
+                            "Mute track"
+                        },
+                    )
+                    .clicked()
                     {
                         toggle_mute = Some(track.id);
                     }
+                    if solo_slot {
+                        let solo_center = Pos2::new(rect.left() + hdr_w - 22.0_f32, dots_y);
+                        let solo_hit =
+                            Rect::from_center_size(solo_center, Vec2::splat(18.0_f32));
+                        if round_dot_control(
+                            ui,
+                            ui.id().with(("edit_track_solo", track.id)),
+                            solo_hit,
+                            track.solo,
+                            theme::ACCENT_CYAN,
+                            4.2_f32,
+                            if track.solo {
+                                "Track soloed — click to unsolo"
+                            } else {
+                                "Solo audio track (only soloed tracks monitor/export)"
+                            },
+                        )
+                        .clicked()
+                        {
+                            toggle_solo = Some(track.id);
+                        }
+                    }
+                    let clips_txt = format!(
+                        "{} clip{}",
+                        track.clips.len(),
+                        if track.clips.len() == 1 { "" } else { "s" }
+                    );
+                    let clips_txt = if track.locked {
+                        format!("{clips_txt} · Locked")
+                    } else if track.muted {
+                        format!("{clips_txt} · Muted")
+                    } else if track.solo {
+                        format!("{clips_txt} · Solo")
+                    } else {
+                        clips_txt
+                    };
+                    let meta_font = FontId::proportional(8.5_f32);
+                    let meta_w =
+                        hdr_w - 16.0_f32 - if solo_slot { 84.0_f32 } else { 60.0_f32 };
+                    let clips_txt =
+                        truncate_to_width(&p, &clips_txt, meta_font.clone(), meta_w.max(20.0_f32));
+                    p.text(
+                        Pos2::new(rect.left() + 10.0_f32, dots_y),
+                        Align2::LEFT_CENTER,
+                        clips_txt,
+                        meta_font,
+                        theme::TEXT_MUTED,
+                    );
                     p.line_segment(
                         [
                             Pos2::new(rect.left(), ry + row_h),
@@ -1083,10 +1577,19 @@ pub fn draw_edit_page(
                             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 55)),
                         );
 
-                        // Paint real video filmstrip thumbnails inside the clip capsule.
+                        let bar_h = 15.0_f32;
+                        let bar_rect = Rect::from_min_size(
+                            Pos2::new(crect.left(), crect.bottom() - bar_h),
+                            Vec2::new(cw, bar_h),
+                        );
+                        let art_top = crect.top() + 2.0_f32;
+                        let art_bot = (bar_rect.top() - 1.0_f32).max(art_top + 4.0_f32);
+                        let art_h = art_bot - art_top;
+
+                        // Paint real video filmstrip thumbnails above the clip title bar.
                         if track.kind == TrackKind::Video
                             && let Some(asset_id) = clip.asset_id
-                            && crect.height() >= 18.0_f32
+                            && art_h >= 10.0_f32
                         {
                             let (src_w, src_h) = snap
                                 .project
@@ -1100,11 +1603,13 @@ pub fn draw_edit_page(
                             } else {
                                 16.0_f32 / 9.0_f32
                             };
-                            let thumb_h = (crect.height() - 14.0_f32).max(14.0_f32);
+                            let thumb_h = art_h;
                             let thumb_w = (thumb_h * aspect).max(18.0_f32);
-                            let req_h = 54_u32;
+                            let req_h =
+                                (thumb_h * 2.0_f32).round().clamp(24.0_f32, 96.0_f32) as u32;
                             let req_w = ((req_h as f32 * aspect).round() as u32).clamp(24, 160);
                             let tiles = ((crect.width() / thumb_w).ceil() as usize).clamp(1, 12);
+                            let clip_painter = p.with_clip_rect(crect);
                             for tile in 0..tiles {
                                 let tx = crect.left() + (tile as f32) * thumb_w;
                                 if tx >= crect.right() {
@@ -1112,7 +1617,7 @@ pub fn draw_edit_page(
                                 }
                                 let tw = (crect.right() - tx).min(thumb_w);
                                 let trect = Rect::from_min_size(
-                                    Pos2::new(tx, crect.top() + 13.0_f32),
+                                    Pos2::new(tx, art_top),
                                     Vec2::new(tw, thumb_h),
                                 );
                                 let rel = if tiles <= 1 {
@@ -1149,7 +1654,7 @@ pub fn draw_edit_page(
                                 }
                                 if let Some(tex) = state.thumb_cache.get(&cache_key) {
                                     let u_max = (tw / thumb_w).clamp(0.0_f32, 1.0_f32);
-                                    p.image(
+                                    clip_painter.image(
                                         tex.id(),
                                         trect,
                                         Rect::from_min_max(
@@ -1161,67 +1666,89 @@ pub fn draw_edit_page(
                                 }
                             }
                         } else if track.kind == TrackKind::Audio
+                            && art_h >= 6.0_f32
                             && !snap.waveform_samples.is_empty()
                         {
-                            // Draw real decoded PCM waveform bars inside the green audio clip capsule.
-                            let top = crect.top() + 14.0_f32;
-                            let bot = crect.bottom() - 2.0_f32;
-                            let mid = (top + bot) * 0.5_f32;
-                            let half_max = ((bot - top) * 0.48_f32).max(2.0_f32);
+                            // Draw real decoded PCM waveform bars above the clip title bar.
+                            let mid = (art_top + art_bot) * 0.5_f32;
+                            let half_max = (art_h * 0.46_f32).max(1.5_f32);
                             let bars = ((crect.width() / 2.5_f32) as usize)
                                 .clamp(1, snap.waveform_samples.len());
                             let step = crect.width() / bars as f32;
+                            let clip_painter = p.with_clip_rect(crect);
                             for i in 0..bars {
                                 let sample_idx = i * snap.waveform_samples.len() / bars.max(1);
                                 let peak =
                                     snap.waveform_samples[sample_idx].clamp(0.0_f32, 1.0_f32);
                                 let h = (peak * half_max).max(0.5_f32);
                                 let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
-                                p.line_segment(
+                                clip_painter.line_segment(
                                     [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
                                     Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
                                 );
                             }
                         }
 
-                        // Bottom title bar with vector chain-link & FX sparkle badges + duration.
-                        let bar_rect = Rect::from_min_size(
-                            Pos2::new(crect.left(), crect.bottom() - 14.0_f32),
-                            Vec2::new(cw, 14.0_f32),
-                        );
+                        // Bottom title bar: fixed-slot vector badges, truncated name, right-aligned duration.
                         p.rect_filled(
                             bar_rect,
                             CornerRadius::same(2),
                             Color32::from_rgba_unmultiplied(0, 0, 0, 185),
                         );
-                        let mut text_x = bar_rect.left() + 4.0_f32;
-                        if clip.linked_clip_id.is_some() && cw >= 28.0_f32 {
-                            crate::icons::draw_badge_link(
+                        let mut slot_x = bar_rect.left() + 4.0_f32;
+                        let badge_cy = bar_rect.center().y;
+                        if clip.linked_clip_id.is_some() && cw >= 34.0_f32 {
+                            icons::draw_badge_link(
                                 &p,
-                                Pos2::new(text_x + 5.0_f32, bar_rect.center().y),
+                                Pos2::new(slot_x + 6.0_f32, badge_cy),
                                 9.0_f32,
                                 Color32::from_rgb(220, 224, 232),
                             );
-                            text_x += 13.0_f32;
+                            slot_x += 12.0_f32;
                         }
-                        if !clip.keyframes.is_empty() && cw >= 42.0_f32 {
-                            crate::icons::draw_badge_fx(
+                        if !clip.keyframes.is_empty() && cw >= 46.0_f32 {
+                            icons::draw_badge_fx(
                                 &p,
-                                Pos2::new(text_x + 4.0_f32, bar_rect.center().y),
+                                Pos2::new(slot_x + 6.0_f32, badge_cy),
                                 8.5_f32,
                                 theme::ACCENT_CYAN,
                             );
-                            text_x += 11.0_f32;
+                            slot_x += 12.0_f32;
                         }
-                        let secs = (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
-                        let label = format!("{}  {:02}:{:02}", clip.name, secs / 60, secs % 60);
-                        p.text(
-                            Pos2::new(text_x, bar_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            label,
-                            FontId::proportional(8.8_f32),
-                            Color32::WHITE,
-                        );
+                        let dur_font = FontId::monospace(8.5_f32);
+                        let secs =
+                            (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
+                        let dur_label = format!("{:02}:{:02}", secs / 60, secs % 60);
+                        let dur_w = p
+                            .layout_no_wrap(dur_label.clone(), dur_font.clone(), Color32::WHITE)
+                            .size()
+                            .x;
+                        let show_dur = cw >= 88.0_f32;
+                        let name_right = if show_dur {
+                            let dur_x = bar_rect.right() - 4.0_f32 - dur_w;
+                            p.text(
+                                Pos2::new(dur_x, badge_cy),
+                                Align2::LEFT_CENTER,
+                                &dur_label,
+                                dur_font,
+                                Color32::from_rgb(190, 192, 200),
+                            );
+                            dur_x - 4.0_f32
+                        } else {
+                            bar_rect.right() - 4.0_f32
+                        };
+                        let name_font = FontId::proportional(9.0_f32);
+                        let name_w = (name_right - slot_x).max(0.0_f32);
+                        let label = truncate_to_width(&p, &clip.name, name_font.clone(), name_w);
+                        if !label.is_empty() {
+                            p.text(
+                                Pos2::new(slot_x, badge_cy),
+                                Align2::LEFT_CENTER,
+                                label,
+                                name_font,
+                                Color32::WHITE,
+                            );
+                        }
                         if snap.selected_clip_id == Some(clip.id) {
                             p.rect_stroke(
                                 crect,
@@ -1242,10 +1769,22 @@ pub fn draw_edit_page(
                             ui.id().with(("edit_clip", clip.id)),
                             Sense::click_and_drag(),
                         );
-                        if cresp.clicked() {
-                            clicked_clip = Some(clip.id);
+                        if cresp.hovered() && snap.active_tool == Tool::Blade {
+                            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
                         }
-                        if cresp.dragged() {
+                        if cresp.clicked() {
+                            if snap.active_tool == Tool::Blade {
+                                if let Some(pos) = cresp.interact_pointer_pos() {
+                                    let ratio =
+                                        ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
+                                    blade_frame =
+                                        Some((ratio * total_frames).round() as i64);
+                                }
+                            } else {
+                                clicked_clip = Some(clip.id);
+                            }
+                        }
+                        if cresp.dragged() && !track.locked {
                             let df = (cresp.drag_delta().x / lane_w) * total_frames;
                             let raw_start = (clip.start_frame + df.round() as i64).max(0);
                             let snapped = engine.snap_frame(raw_start, 4);
@@ -1261,20 +1800,32 @@ pub fn draw_edit_page(
                     let tx = lane_left + (tr.frame as f32 / total_frames) * lane_w;
                     let tw = ((tr.duration_frames as f32 / total_frames) * lane_w).max(6.0_f32);
                     let trect = Rect::from_center_size(
-                        Pos2::new(tx, rect.top() + 36.0_f32),
+                        Pos2::new(tx, row_top + 6.0_f32),
                         Vec2::new(tw, 10.0_f32),
                     );
                     p.rect_filled(trect, CornerRadius::same(1), theme::ACCENT_AMBER);
                 }
 
-                let ph_x = lane_left + (tl.playhead_frame as f32 / total_frames) * lane_w;
+                let ph_x = lane_left
+                    + ((tl.playhead_frame as f32 / total_frames) * lane_w)
+                        .clamp(0.0_f32, lane_w);
                 p.line_segment(
-                    [Pos2::new(ph_x, rect.top()), Pos2::new(ph_x, rect.bottom())],
+                    [
+                        Pos2::new(ph_x, rect.top() + ruler_h),
+                        Pos2::new(ph_x, rect.bottom()),
+                    ],
                     Stroke::new(1.5_f32, Color32::WHITE),
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(ph_x, rect.top() + 4.0_f32),
+                        Pos2::new(ph_x, rect.top() + ruler_h),
+                    ],
+                    Stroke::new(1.5_f32, theme::ACCENT_RED),
                 );
                 p.rect_filled(
                     Rect::from_center_size(
-                        Pos2::new(ph_x, rect.top() + 5.0_f32),
+                        Pos2::new(ph_x, rect.top() + ruler_h - 1.0_f32),
                         Vec2::new(9.0_f32, 10.0_f32),
                     ),
                     CornerRadius::same(1),
@@ -1284,6 +1835,10 @@ pub fn draw_edit_page(
                 if let Some(frame) = scrub_frame {
                     engine.scrub_playhead(frame, 0.0);
                 }
+                if let Some(frame) = blade_frame {
+                    engine.set_playhead(frame);
+                    engine.apply_action(Action::SplitAtPlayhead);
+                }
                 if let Some(cid) = clicked_clip {
                     engine.select_clip(Some(cid));
                 }
@@ -1292,6 +1847,9 @@ pub fn draw_edit_page(
                 }
                 if let Some(tid) = toggle_lock {
                     engine.toggle_track_lock(tid);
+                }
+                if let Some(tid) = toggle_solo {
+                    engine.toggle_track_solo(tid);
                 }
                 if let Some((cid, new_start)) = move_op {
                     engine.move_clip(cid, new_start, None);
@@ -1311,44 +1869,156 @@ pub fn draw_edit_page(
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_min_size(Vec2::new(mixer_w - 12.0_f32, lower_h - 12.0_f32));
-                            ui.label(
-                                egui::RichText::new("Mixer  ·  FX → DY → EQ")
-                                    .strong()
-                                    .size(10.0_f32)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
+                            section_label(ui, "Mixer  ·  FX → DY → EQ");
                             ui.separator();
-                            let audio_tracks: Vec<(u64, String, bool)> = snap
+                            let audio_tracks: Vec<(u64, String, bool, bool)> = snap
                                 .project
                                 .timeline
                                 .tracks
                                 .iter()
                                 .filter(|t| t.kind == TrackKind::Audio)
-                                .map(|t| (t.id, t.name.clone(), t.muted))
+                                .map(|t| (t.id, t.name.clone(), t.muted, t.solo))
                                 .collect();
-                            for (tid, tname, muted) in audio_tracks {
+                            let any_solo = audio_tracks.iter().any(|(_, _, _, solo)| *solo);
+                            egui::ScrollArea::vertical()
+                                .id_salt("edit_mixer_scroll")
+                                .max_height((lower_h - 72.0_f32).max(60.0_f32))
+                                .show(ui, |ui| {
+                                    for (tid, tname, muted, solo) in audio_tracks {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0_f32;
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(8.0_f32),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                dot_rect.center(),
+                                                2.7_f32,
+                                                theme::ACCENT_GREEN,
+                                            );
+                                            let name_w =
+                                                (ui.available_width() - 46.0_f32).max(24.0_f32);
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new(name_w, 16.0_f32),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&tname)
+                                                                .size(FONT_BODY)
+                                                                .color(if muted {
+                                                                    theme::TEXT_MUTED
+                                                                } else if any_solo && !solo {
+                                                                    theme::TEXT_SECONDARY
+                                                                } else {
+                                                                    theme::TEXT_PRIMARY
+                                                                }),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(&tname);
+                                                },
+                                            );
+                                            if mixer_dot_toggle(
+                                                ui,
+                                                ui.id().with(("edit_mix_solo", tid)),
+                                                solo,
+                                                theme::ACCENT_CYAN,
+                                                if solo {
+                                                    "Soloed — click to unsolo"
+                                                } else {
+                                                    "Solo track"
+                                                },
+                                            )
+                                            .clicked()
+                                            {
+                                                engine.toggle_track_solo(tid);
+                                            }
+                                            if mixer_dot_toggle(
+                                                ui,
+                                                ui.id().with(("edit_mix_mute", tid)),
+                                                muted,
+                                                theme::ACCENT_RED,
+                                                if muted {
+                                                    "Muted — click to unmute"
+                                                } else {
+                                                    "Mute track"
+                                                },
+                                            )
+                                            .clicked()
+                                            {
+                                                engine.toggle_track_mute(tid);
+                                            }
+                                        });
+                                        ui.add_space(2.0_f32);
+                                    }
+                                });
+                            ui.separator();
+                            let (ml, mr) = (
+                                snap.meter_levels.0.clamp(0.0_f32, 1.0_f32),
+                                snap.meter_levels.1.clamp(0.0_f32, 1.0_f32),
+                            );
+                            let meter_w = (mixer_w - 54.0_f32).max(40.0_f32);
+                            for (label, level) in [("L", ml), ("R", mr)] {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(&tname).size(9.5_f32).color(theme::TEXT_PRIMARY));
-                                    if ui
-                                        .selectable_label(muted, egui::RichText::new("M").size(9.0_f32))
-                                        .on_hover_text("Mute track")
-                                        .clicked()
-                                    {
-                                        engine.toggle_track_mute(tid);
+                                    ui.label(
+                                        egui::RichText::new(label)
+                                            .monospace()
+                                            .size(FONT_META)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                    let (brect, _) = ui.allocate_exact_size(
+                                        Vec2::new(meter_w, 8.0_f32),
+                                        Sense::hover(),
+                                    );
+                                    let mp = ui.painter();
+                                    mp.rect_filled(brect, CornerRadius::same(1), theme::BG_LANE);
+                                    mp.rect_stroke(
+                                        brect,
+                                        CornerRadius::same(1),
+                                        Stroke::new(1.0_f32, theme::BORDER),
+                                        StrokeKind::Inside,
+                                    );
+                                    let filled = brect.width() * level;
+                                    if filled > 0.5_f32 {
+                                        let col = if level > 0.9_f32 {
+                                            theme::ACCENT_RED
+                                        } else if level > 0.7_f32 {
+                                            theme::ACCENT_AMBER
+                                        } else {
+                                            theme::ACCENT_GREEN
+                                        };
+                                        mp.rect_filled(
+                                            Rect::from_min_size(
+                                                brect.min,
+                                                Vec2::new(filled, brect.height()),
+                                            ),
+                                            CornerRadius::same(1),
+                                            col,
+                                        );
                                     }
                                 });
                             }
-                            ui.separator();
-                            let (ml, mr) = snap.meter_levels;
+                            let to_db = |v: f32| {
+                                if v <= 0.0001_f32 {
+                                    "-∞".to_owned()
+                                } else {
+                                    format!("{:.1}", 20.0_f32 * v.log10())
+                                }
+                            };
                             ui.label(
-                                egui::RichText::new(format!("L {:.2}   R {:.2}", ml, mr))
-                                    .monospace()
-                                    .size(9.5_f32)
-                                    .color(if ml > 0.01 || mr > 0.01 {
-                                        theme::ACCENT_GREEN
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }),
+                                egui::RichText::new(format!(
+                                    "L {} dB   R {} dB",
+                                    to_db(ml),
+                                    to_db(mr)
+                                ))
+                                .monospace()
+                                .size(FONT_META)
+                                .color(if ml > 0.01_f32 || mr > 0.01_f32 {
+                                    theme::ACCENT_GREEN
+                                } else {
+                                    theme::TEXT_MUTED
+                                }),
                             );
                         });
                 },
@@ -1584,4 +2254,354 @@ fn draw_h_splitter(ui: &mut egui::Ui, width: f32, mut on_drag: impl FnMut(f32)) 
     if resp.dragged() {
         on_drag(resp.drag_delta().y);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewerTransport {
+    JumpStart,
+    StepBack,
+    Stop,
+    Play,
+    Pause,
+    StepForward,
+    JumpEnd,
+    Loop,
+    MarkIn,
+    MarkOut,
+}
+
+fn draw_viewer_transport_icon(
+    painter: &egui::Painter,
+    icon: ViewerTransport,
+    center: Pos2,
+    size: f32,
+    color: Color32,
+) {
+    let r = size * 0.38_f32;
+    let stroke = Stroke::new(1.2_f32, color);
+    match icon {
+        ViewerTransport::JumpStart => {
+            icons::draw_transport_icon(painter, TransportIcon::JumpStart, center, size, color);
+        }
+        ViewerTransport::Stop => {
+            icons::draw_transport_icon(painter, TransportIcon::Stop, center, size, color);
+        }
+        ViewerTransport::Play => {
+            icons::draw_transport_icon(painter, TransportIcon::Play, center, size, color);
+        }
+        ViewerTransport::Pause => {
+            icons::draw_transport_icon(painter, TransportIcon::Pause, center, size, color);
+        }
+        ViewerTransport::JumpEnd => {
+            icons::draw_transport_icon(painter, TransportIcon::JumpEnd, center, size, color);
+        }
+        ViewerTransport::StepBack => {
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(center.x - r * 0.85_f32, center.y),
+                    Vec2::new(1.8_f32, r * 1.9_f32),
+                ),
+                CornerRadius::ZERO,
+                color,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x + r * 0.75_f32, center.y - r * 0.85_f32),
+                    Pos2::new(center.x - r * 0.45_f32, center.y),
+                    Pos2::new(center.x + r * 0.75_f32, center.y + r * 0.85_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        ViewerTransport::StepForward => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x - r * 0.75_f32, center.y - r * 0.85_f32),
+                    Pos2::new(center.x + r * 0.45_f32, center.y),
+                    Pos2::new(center.x - r * 0.75_f32, center.y + r * 0.85_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(center.x + r * 0.85_f32, center.y),
+                    Vec2::new(1.8_f32, r * 1.9_f32),
+                ),
+                CornerRadius::ZERO,
+                color,
+            );
+        }
+        ViewerTransport::Loop => {
+            let rect = Rect::from_center_size(center, Vec2::new(r * 2.25_f32, r * 1.35_f32));
+            painter.rect_stroke(rect, CornerRadius::same(3), stroke, StrokeKind::Inside);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x + r * 0.75_f32, rect.top() - r * 0.25_f32),
+                    Pos2::new(center.x + r * 0.3_f32, rect.top() + r * 0.02_f32),
+                    Pos2::new(center.x + r * 0.78_f32, rect.top() + r * 0.32_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        ViewerTransport::MarkIn => {
+            let top = center.y - r * 0.88_f32;
+            let bottom = center.y + r * 0.88_f32;
+            let x = center.x - r * 0.22_f32;
+            painter.line_segment(
+                [Pos2::new(x - r * 0.18_f32, top), Pos2::new(x + r * 0.55_f32, top)],
+                stroke,
+            );
+            painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.18_f32, bottom),
+                    Pos2::new(x + r * 0.55_f32, bottom),
+                ],
+                stroke,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x + r * 0.25_f32, center.y),
+                    Pos2::new(center.x + r * 0.85_f32, center.y - r * 0.45_f32),
+                    Pos2::new(center.x + r * 0.85_f32, center.y + r * 0.45_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        ViewerTransport::MarkOut => {
+            let top = center.y - r * 0.88_f32;
+            let bottom = center.y + r * 0.88_f32;
+            let x = center.x + r * 0.22_f32;
+            painter.line_segment(
+                [Pos2::new(x - r * 0.55_f32, top), Pos2::new(x + r * 0.18_f32, top)],
+                stroke,
+            );
+            painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.55_f32, bottom),
+                    Pos2::new(x + r * 0.18_f32, bottom),
+                ],
+                stroke,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(center.x - r * 0.25_f32, center.y),
+                    Pos2::new(center.x - r * 0.85_f32, center.y - r * 0.45_f32),
+                    Pos2::new(center.x - r * 0.85_f32, center.y + r * 0.45_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+    }
+}
+
+fn viewer_transport_button(
+    ui: &mut egui::Ui,
+    icon: ViewerTransport,
+    tooltip: &str,
+    active: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0_f32, 21.0_f32), Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    let hovered = resp.hovered();
+    let active_col = match icon {
+        ViewerTransport::Loop | ViewerTransport::MarkIn | ViewerTransport::MarkOut => {
+            theme::ACCENT_AMBER
+        }
+        _ => theme::ACCENT_GREEN,
+    };
+    let fill = if active || hovered {
+        theme::BG_PANEL_RAISED
+    } else {
+        theme::BG_BAR
+    };
+    let border = if active {
+        theme::ACCENT_RED
+    } else if hovered {
+        theme::BORDER_STRONG
+    } else {
+        theme::BORDER
+    };
+    let color = if active {
+        active_col
+    } else if hovered {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, CornerRadius::same(2), fill);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    draw_viewer_transport_icon(&p, icon, rect.center(), 12.0_f32, color);
+    if active {
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 2.0_f32, rect.bottom()),
+                Pos2::new(rect.right() - 2.0_f32, rect.bottom()),
+            ],
+            Stroke::new(1.5_f32, active_col),
+        );
+    }
+    resp
+}
+
+fn tool_button(ui: &mut egui::Ui, label: &str, tooltip: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size(FONT_BODY)
+                .color(theme::TEXT_PRIMARY),
+        )
+        .fill(theme::BG_PANEL)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
+        .corner_radius(CornerRadius::same(2)),
+    )
+    .on_hover_text(tooltip)
+}
+
+fn tool_toggle(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -> egui::Response {
+    let fill = if active {
+        theme::BG_PANEL_RAISED
+    } else {
+        theme::BG_PANEL
+    };
+    let border = if active {
+        theme::ACCENT_RED
+    } else {
+        theme::BORDER_STRONG
+    };
+    let color = if active {
+        Color32::WHITE
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let resp = ui
+        .add(
+            egui::Button::new(
+                egui::RichText::new(label)
+                    .strong()
+                    .size(FONT_BODY)
+                    .color(color),
+            )
+            .fill(fill)
+            .stroke(Stroke::new(1.0_f32, border))
+            .corner_radius(CornerRadius::same(2)),
+        )
+        .on_hover_text(tooltip);
+    if active {
+        ui.painter().line_segment(
+            [
+                Pos2::new(resp.rect.left() + 3.0_f32, resp.rect.bottom() - 1.0_f32),
+                Pos2::new(resp.rect.right() - 3.0_f32, resp.rect.bottom() - 1.0_f32),
+            ],
+            Stroke::new(1.5_f32, theme::ACCENT_RED),
+        );
+    }
+    resp
+}
+
+fn compact_button(ui: &mut egui::Ui, label: &str, tooltip: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(label)
+                .monospace()
+                .size(FONT_META)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .fill(theme::BG_PANEL)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
+        .corner_radius(CornerRadius::same(2)),
+    )
+    .on_hover_text(tooltip)
+}
+
+fn param_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .size(FONT_META)
+                .color(theme::TEXT_MUTED),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(value)
+                        .monospace()
+                        .size(FONT_META)
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+        });
+    });
+}
+
+/// Interactive round dot control used by track headers and the mixer.
+fn round_dot_control(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    hit_rect: Rect,
+    active: bool,
+    color: Color32,
+    radius: f32,
+    tooltip: &str,
+) -> egui::Response {
+    let resp = ui.interact(hit_rect, id, Sense::click()).on_hover_text(tooltip);
+    let p = ui.painter();
+    let c = hit_rect.center();
+    if active {
+        p.circle_filled(c, radius, color);
+        p.circle_stroke(
+            c,
+            radius,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+        );
+    } else {
+        p.circle_filled(c, radius, theme::BG_PANEL_RAISED);
+        p.circle_stroke(
+            c,
+            radius,
+            Stroke::new(
+                1.0_f32,
+                if resp.hovered() {
+                    theme::TEXT_SECONDARY
+                } else {
+                    theme::BORDER_STRONG
+                },
+            ),
+        );
+    }
+    if resp.hovered() {
+        p.circle_stroke(
+            c,
+            radius + 1.5_f32,
+            Stroke::new(
+                0.8_f32,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 45),
+            ),
+        );
+    }
+    resp
+}
+
+fn mixer_dot_toggle(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    active: bool,
+    color: Color32,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0_f32, 16.0_f32), Sense::hover());
+    round_dot_control(ui, id, rect, active, color, 4.2_f32, tooltip)
 }
