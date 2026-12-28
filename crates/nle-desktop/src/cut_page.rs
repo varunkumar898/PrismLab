@@ -356,6 +356,15 @@ pub fn draw_cut_page(
                     Stroke::new(1.0_f32, theme::BORDER),
                     StrokeKind::Inside,
                 );
+                // Broadcast Monitor safe-area guides (90% action-safe, 80% title-safe) + crosshair.
+                let guide_col = Color32::from_rgba_unmultiplied(220, 224, 232, 62);
+                let action_safe = rect.shrink2(Vec2::new(rect.width() * 0.05_f32, rect.height() * 0.05_f32));
+                let title_safe = rect.shrink2(Vec2::new(rect.width() * 0.10_f32, rect.height() * 0.10_f32));
+                p.rect_stroke(action_safe, CornerRadius::ZERO, Stroke::new(1.0_f32, guide_col), StrokeKind::Inside);
+                p.rect_stroke(title_safe, CornerRadius::ZERO, Stroke::new(0.8_f32, guide_col), StrokeKind::Inside);
+                let c = rect.center();
+                p.line_segment([Pos2::new(c.x - 6.0_f32, c.y), Pos2::new(c.x + 6.0_f32, c.y)], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(80, 200, 120, 140)));
+                p.line_segment([Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(80, 200, 120, 140)));
                 let mode_tag = match state.viewer_mode {
                     0 => "SOURCE CLIP",
                     1 => "SOURCE TAPE",
@@ -365,6 +374,41 @@ pub fn draw_cut_page(
                     Pos2::new(rect.left() + 8.0_f32, rect.top() + 6.0_f32),
                     Align2::LEFT_TOP,
                     mode_tag,
+                    FontId::monospace(8.5_f32),
+                    theme::TEXT_SECONDARY,
+                );
+                let tc_ov = if snap.timeline_timecode.is_empty() {
+                    &snap.timecode
+                } else {
+                    &snap.timeline_timecode
+                };
+                let tc_badge = Rect::from_min_size(
+                    Pos2::new(rect.right() - 82.0_f32, rect.top() + 5.0_f32),
+                    Vec2::new(76.0_f32, 16.0_f32),
+                );
+                p.rect_filled(tc_badge, CornerRadius::same(2), Color32::from_rgba_unmultiplied(0, 0, 0, 165));
+                p.text(
+                    tc_badge.center(),
+                    Align2::CENTER_CENTER,
+                    tc_ov,
+                    FontId::monospace(9.5_f32),
+                    Color32::WHITE,
+                );
+                p.text(
+                    Pos2::new(rect.left() + 8.0_f32, rect.bottom() - 6.0_f32),
+                    Align2::LEFT_BOTTOM,
+                    format!("{pw}x{ph}"),
+                    FontId::monospace(8.5_f32),
+                    theme::TEXT_SECONDARY,
+                );
+                p.text(
+                    Pos2::new(rect.right() - 8.0_f32, rect.bottom() - 6.0_f32),
+                    Align2::RIGHT_BOTTOM,
+                    if engine.color_pipeline().working_space == nle_core::WorkingSpace::LinearRec709 {
+                        "[REC 709]"
+                    } else {
+                        "[ACEScg]"
+                    },
                     FontId::monospace(8.5_f32),
                     theme::TEXT_SECONDARY,
                 );
@@ -786,22 +830,23 @@ pub fn draw_cut_page(
         }
     }
 
-    // White stationary-feel detail playhead cap
+    // Crisp amber/orange detail playhead with diamond cap (matching studio mockup)
     let d_ph_x = d_lane.left() + ((tl.playhead_frame - win_start) as f32 / win_span) * lane_w;
     p_d.line_segment(
         [
-            Pos2::new(d_ph_x, d_lane.top() + 8.0_f32),
+            Pos2::new(d_ph_x, d_lane.top() + 9.0_f32),
             Pos2::new(d_ph_x, d_lane.bottom()),
         ],
-        Stroke::new(1.5_f32, Color32::WHITE),
+        Stroke::new(1.8_f32, theme::ACCENT_AMBER),
     );
     p_d.add(Shape::convex_polygon(
         vec![
-            Pos2::new(d_ph_x - 5.0_f32, d_lane.top() + 1.0_f32),
-            Pos2::new(d_ph_x + 5.0_f32, d_lane.top() + 1.0_f32),
-            Pos2::new(d_ph_x, d_lane.top() + 9.0_f32),
+            Pos2::new(d_ph_x, d_lane.top()),
+            Pos2::new(d_ph_x + 5.5_f32, d_lane.top() + 5.0_f32),
+            Pos2::new(d_ph_x, d_lane.top() + 10.0_f32),
+            Pos2::new(d_ph_x - 5.5_f32, d_lane.top() + 5.0_f32),
         ],
-        Color32::WHITE,
+        theme::ACCENT_AMBER,
         Stroke::NONE,
     ));
 
