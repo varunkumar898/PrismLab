@@ -93,7 +93,14 @@ pub fn draw_cut_toolbar(
             if ui.selectable_label(state.show_mixer, "Mixer").clicked() {
                 state.show_mixer = !state.show_mixer;
             }
-            let _ = ui.selectable_label(false, "Full Screen");
+            if ui
+                .selectable_label(false, "Full Screen")
+                .on_hover_text("Toggle fullscreen monitor view")
+                .clicked()
+            {
+                let is_fs = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!is_fs));
+            }
             if ui.small_button("Quick Export").on_hover_text("Open Deliver page to export").clicked() {
                 engine.apply_action(Action::SwitchPage { page: nle_core::Page::Deliver });
             }

@@ -273,7 +273,8 @@ pub fn draw_fusion_page(
         ui.allocate_ui_with_layout(Vec2::new(center_w, avail.y), egui::Layout::top_down(egui::Align::Min), |ui| {
             let vw = (center_w - 6.0_f32) * 0.5_f32;
             let frame_idx = snap.project.timeline.playhead_frame;
-            let input_img = engine.preview_frame(320, 180);
+            let (pw, ph) = engine.preview_dimensions(1920, 1080);
+            let input_img = engine.preview_frame(pw, ph);
             let output_img = state.evaluate_if_needed(graph, engine, snap.revision, frame_idx);
             let graph_fp = graph.fingerprint();
             let (eval_status, eval_ok) = state
