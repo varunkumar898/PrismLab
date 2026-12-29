@@ -1913,104 +1913,191 @@ pub fn draw_cut_page(
                     theme::TEXT_MUTED,
                 );
 
-                // Parameter rows (Transform group matching the real Cut dope-sheet)
-                let params: [(&str, Color32); 5] = [
-                    ("Zoom X", Color32::from_rgb(70, 152, 232)),
-                    ("Zoom Y", Color32::from_rgb(220, 74, 68)),
-                    ("Position X", Color32::from_rgb(228, 200, 62)),
-                    ("Position Y", Color32::from_rgb(168, 96, 224)),
-                    ("Rotation Angle", Color32::from_rgb(232, 128, 56)),
-                ];
-                let rows_h = (params_h - hdr_h - 4.0_f32).max(row_h * params.len() as f32 + 16.0_f32);
-                let (body_r, _) =
-                    ui.allocate_exact_size(Vec2::new(panel_w, rows_h), Sense::hover());
-                let bp = ui.painter_at(body_r);
-                bp.rect_filled(body_r, CornerRadius::ZERO, theme::BG_LANE);
-                bp.line_segment(
-                    [
-                        Pos2::new(body_r.left() + left_w, body_r.top()),
-                        Pos2::new(body_r.left() + left_w, body_r.bottom()),
-                    ],
-                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
-                );
-                // Group header "Transform"
-                bp.text(
-                    Pos2::new(body_r.left() + 12.0_f32, body_r.top() + 8.0_f32),
-                    Align2::LEFT_CENTER,
-                    "v  Transform",
-                    FontId::proportional(9.5_f32),
-                    theme::TEXT_PRIMARY,
-                );
-                bp.text(
-                    Pos2::new(body_r.left() + left_w - 10.0_f32, body_r.top() + 8.0_f32),
-                    Align2::RIGHT_CENTER,
-                    "< ◇ >",
-                    FontId::monospace(8.5_f32),
-                    theme::TEXT_MUTED,
-                );
-
-                for (pi, (name, dot_col)) in params.iter().enumerate() {
-                    let ry = body_r.top() + 16.0_f32 + pi as f32 * row_h;
-                    if pi % 2 == 1 {
-                        bp.rect_filled(
-                            Rect::from_min_size(
-                                Pos2::new(body_r.left(), ry),
-                                Vec2::new(panel_w, row_h),
-                            ),
-                            CornerRadius::ZERO,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 5),
-                        );
-                    }
-                    bp.line_segment(
-                        [
-                            Pos2::new(body_r.left(), ry + row_h),
-                            Pos2::new(body_r.right(), ry + row_h),
+                // Full scrollable multi-group Parameters dope-sheet (matching real Cut layout)
+                let groups: [(&str, &[(&str, Color32)]); 7] = [
+                    (
+                        "Transform",
+                        &[
+                            ("Zoom X", Color32::from_rgb(70, 152, 232)),
+                            ("Zoom Y", Color32::from_rgb(220, 74, 68)),
+                            ("Position X", Color32::from_rgb(228, 200, 62)),
+                            ("Position Y", Color32::from_rgb(168, 96, 224)),
+                            ("Rotation Angle", Color32::from_rgb(232, 128, 56)),
+                            ("Anchor Point X", Color32::from_rgb(90, 186, 178)),
+                            ("Anchor Point Y", Color32::from_rgb(90, 186, 178)),
+                            ("Pitch", Color32::from_rgb(122, 170, 220)),
+                            ("Yaw", Color32::from_rgb(122, 170, 220)),
+                            ("Flip X", Color32::from_rgb(156, 160, 172)),
+                            ("Flip Y", Color32::from_rgb(156, 160, 172)),
                         ],
-                        Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(70, 74, 86, 80)),
-                    );
-                    bp.circle_filled(
-                        Pos2::new(body_r.left() + 26.0_f32, ry + row_h * 0.5_f32),
-                        3.2_f32,
-                        *dot_col,
-                    );
-                    bp.text(
-                        Pos2::new(body_r.left() + 36.0_f32, ry + row_h * 0.5_f32),
-                        Align2::LEFT_CENTER,
-                        *name,
-                        FontId::proportional(9.5_f32),
-                        theme::TEXT_SECONDARY,
-                    );
-                    bp.text(
-                        Pos2::new(body_r.left() + left_w - 10.0_f32, ry + row_h * 0.5_f32),
-                        Align2::RIGHT_CENTER,
-                        "< ◇ >",
-                        FontId::monospace(8.0_f32),
-                        theme::TEXT_MUTED,
-                    );
-                }
+                    ),
+                    (
+                        "Crop",
+                        &[
+                            ("Crop Left", Color32::from_rgb(232, 176, 62)),
+                            ("Crop Right", Color32::from_rgb(232, 176, 62)),
+                            ("Crop Top", Color32::from_rgb(232, 176, 62)),
+                            ("Crop Bottom", Color32::from_rgb(232, 176, 62)),
+                            ("Softness", Color32::from_rgb(214, 198, 96)),
+                            ("Retain Image Pos", Color32::from_rgb(156, 160, 172)),
+                        ],
+                    ),
+                    (
+                        "Composite",
+                        &[
+                            ("Composite Mode", Color32::from_rgb(156, 160, 172)),
+                            ("Opacity", Color32::from_rgb(228, 228, 236)),
+                        ],
+                    ),
+                    (
+                        "Lens Correction",
+                        &[("Distortion", Color32::from_rgb(86, 174, 212))],
+                    ),
+                    (
+                        "Dynamic Zoom",
+                        &[
+                            ("Ease", Color32::from_rgb(186, 122, 220)),
+                            ("Start", Color32::from_rgb(76, 186, 122)),
+                            ("End", Color32::from_rgb(220, 74, 68)),
+                        ],
+                    ),
+                    (
+                        "Speed & Retime",
+                        &[
+                            ("Speed %", Color32::from_rgb(86, 174, 212)),
+                            ("Retime Frame", Color32::from_rgb(232, 146, 62)),
+                            ("Retime Speed", Color32::from_rgb(232, 146, 62)),
+                        ],
+                    ),
+                    (
+                        "Audio",
+                        &[
+                            ("Volume", Color32::from_rgb(76, 196, 118)),
+                            ("Pan", Color32::from_rgb(86, 174, 212)),
+                            ("Pitch (Semitones)", Color32::from_rgb(232, 186, 62)),
+                            ("Pitch (Cents)", Color32::from_rgb(232, 186, 62)),
+                        ],
+                    ),
+                ];
 
-                // Red playhead line aligned to timeline window
-                let ph_ratio = ((tl.playhead_frame - win_start) as f32 / win_span)
-                    .clamp(0.0_f32, 1.0_f32);
-                let ph_x = body_r.left() + left_w + ph_ratio * lane_w;
-                bp.line_segment(
-                    [
-                        Pos2::new(ph_x, body_r.top()),
-                        Pos2::new(ph_x, body_r.bottom()),
-                    ],
-                    Stroke::new(1.5_f32, theme::ACCENT_RED),
-                );
-                bp.add(Shape::convex_polygon(
-                    vec![
-                        Pos2::new(ph_x - 4.5_f32, body_r.top()),
-                        Pos2::new(ph_x + 4.5_f32, body_r.top()),
-                        Pos2::new(ph_x + 4.5_f32, body_r.top() + 5.0_f32),
-                        Pos2::new(ph_x, body_r.top() + 9.0_f32),
-                        Pos2::new(ph_x - 4.5_f32, body_r.top() + 5.0_f32),
-                    ],
-                    theme::ACCENT_RED,
-                    Stroke::NONE,
-                ));
+                let scroll_h = (params_h - hdr_h - 4.0_f32).max(row_h * 5.0_f32 + 16.0_f32);
+                let total_rows: usize = groups.iter().map(|(_, items)| 1 + items.len()).sum();
+                let content_h = (total_rows as f32 * row_h).max(scroll_h);
+                egui::ScrollArea::vertical()
+                    .id_salt("cut_params_scroll")
+                    .max_height(scroll_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let (body_r, _) =
+                            ui.allocate_exact_size(Vec2::new(panel_w, content_h), Sense::hover());
+                        let bp = ui.painter_at(body_r);
+                        bp.rect_filled(body_r, CornerRadius::ZERO, theme::BG_LANE);
+                        bp.line_segment(
+                            [
+                                Pos2::new(body_r.left() + left_w, body_r.top()),
+                                Pos2::new(body_r.left() + left_w, body_r.bottom()),
+                            ],
+                            Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                        );
+
+                        let mut row_idx = 0_usize;
+                        for (grp_name, items) in groups {
+                            let gy = body_r.top() + row_idx as f32 * row_h;
+                            bp.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(body_r.left(), gy),
+                                    Vec2::new(panel_w, row_h),
+                                ),
+                                CornerRadius::ZERO,
+                                Color32::from_rgb(24, 25, 31),
+                            );
+                            bp.text(
+                                Pos2::new(body_r.left() + 10.0_f32, gy + row_h * 0.5_f32),
+                                Align2::LEFT_CENTER,
+                                format!("v  {grp_name}"),
+                                FontId::proportional(9.5_f32),
+                                theme::TEXT_PRIMARY,
+                            );
+                            bp.text(
+                                Pos2::new(body_r.left() + left_w - 10.0_f32, gy + row_h * 0.5_f32),
+                                Align2::RIGHT_CENTER,
+                                "< ◇ >",
+                                FontId::monospace(8.0_f32),
+                                theme::TEXT_MUTED,
+                            );
+                            row_idx += 1;
+
+                            for (name, dot_col) in items {
+                                let ry = body_r.top() + row_idx as f32 * row_h;
+                                if row_idx % 2 == 1 {
+                                    bp.rect_filled(
+                                        Rect::from_min_size(
+                                            Pos2::new(body_r.left(), ry),
+                                            Vec2::new(panel_w, row_h),
+                                        ),
+                                        CornerRadius::ZERO,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 4),
+                                    );
+                                }
+                                bp.line_segment(
+                                    [
+                                        Pos2::new(body_r.left(), ry + row_h),
+                                        Pos2::new(body_r.right(), ry + row_h),
+                                    ],
+                                    Stroke::new(
+                                        0.5_f32,
+                                        Color32::from_rgba_unmultiplied(70, 74, 86, 70),
+                                    ),
+                                );
+                                bp.circle_filled(
+                                    Pos2::new(body_r.left() + 24.0_f32, ry + row_h * 0.5_f32),
+                                    3.0_f32,
+                                    *dot_col,
+                                );
+                                bp.text(
+                                    Pos2::new(body_r.left() + 34.0_f32, ry + row_h * 0.5_f32),
+                                    Align2::LEFT_CENTER,
+                                    *name,
+                                    FontId::proportional(9.2_f32),
+                                    theme::TEXT_SECONDARY,
+                                );
+                                bp.text(
+                                    Pos2::new(
+                                        body_r.left() + left_w - 10.0_f32,
+                                        ry + row_h * 0.5_f32,
+                                    ),
+                                    Align2::RIGHT_CENTER,
+                                    "< ◇ >",
+                                    FontId::monospace(7.8_f32),
+                                    theme::TEXT_MUTED,
+                                );
+                                row_idx += 1;
+                            }
+                        }
+
+                        // Red playhead line aligned to timeline window
+                        let ph_ratio = ((tl.playhead_frame - win_start) as f32 / win_span)
+                            .clamp(0.0_f32, 1.0_f32);
+                        let ph_x = body_r.left() + left_w + ph_ratio * lane_w;
+                        bp.line_segment(
+                            [
+                                Pos2::new(ph_x, body_r.top()),
+                                Pos2::new(ph_x, body_r.bottom()),
+                            ],
+                            Stroke::new(1.5_f32, theme::ACCENT_RED),
+                        );
+                        bp.add(Shape::convex_polygon(
+                            vec![
+                                Pos2::new(ph_x - 4.5_f32, body_r.top()),
+                                Pos2::new(ph_x + 4.5_f32, body_r.top()),
+                                Pos2::new(ph_x + 4.5_f32, body_r.top() + 5.0_f32),
+                                Pos2::new(ph_x, body_r.top() + 9.0_f32),
+                                Pos2::new(ph_x - 4.5_f32, body_r.top() + 5.0_f32),
+                            ],
+                            theme::ACCENT_RED,
+                            Stroke::NONE,
+                        ));
+                    });
             });
     }
 }
