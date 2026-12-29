@@ -1151,39 +1151,77 @@ pub fn draw_cut_page(
             ui.set_min_size(Vec2::new(avail.x - 16.0_f32, strip_h - 8.0_f32));
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Timeline - Master Sequence")
+                    egui::RichText::new("Master Seq")
                         .strong()
-                        .size(10.5_f32)
+                        .size(10.0_f32)
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.separator();
-                // Fast Cut Smart Edit Buttons
+                // Full Cut smart-edit button cluster
                 if ui
                     .small_button("Smart Insert")
                     .on_hover_text("Insert clip at playhead or nearest cut")
                     .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
                 {
-                    if let Some(asset) = snap.project.media_pool.first() {
-                        engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
-                    }
+                    engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
                 if ui
                     .small_button("Append")
                     .on_hover_text("Append clip to end of timeline")
                     .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
                 {
-                    if let Some(asset) = snap.project.media_pool.first() {
-                        engine.append_media_asset(asset.id, 1, None);
-                    }
+                    engine.append_media_asset(asset.id, 1, None);
+                }
+                if ui
+                    .small_button("Ripple Ovr")
+                    .on_hover_text("Ripple Overwrite clip at playhead")
+                    .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
+                {
+                    engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
+                }
+                if ui
+                    .small_button("Close Up")
+                    .on_hover_text("Insert zoomed close-up on upper video track")
+                    .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
+                {
+                    engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
                 }
                 if ui
                     .small_button("Place on Top")
                     .on_hover_text("Place clip on upper video track at playhead")
                     .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
                 {
-                    if let Some(asset) = snap.project.media_pool.first() {
-                        engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
-                    }
+                    engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
+                }
+                if ui
+                    .small_button("Src Ovr")
+                    .on_hover_text("Source Overwrite synced clip")
+                    .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
+                {
+                    engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
+                }
+                ui.separator();
+                if ui
+                    .small_button("V-Only")
+                    .on_hover_text("Insert video stream only")
+                    .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
+                {
+                    engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
+                }
+                if ui
+                    .small_button("A-Only")
+                    .on_hover_text("Insert audio stream only")
+                    .clicked()
+                    && let Some(asset) = snap.project.media_pool.first()
+                {
+                    engine.append_media_asset(asset.id, 3, Some(tl.playhead_frame));
                 }
                 ui.separator();
                 if ui
@@ -1344,6 +1382,33 @@ pub fn draw_cut_page(
         FontId::monospace(8.5_f32),
         theme::TEXT_MUTED,
     );
+
+    // SMPTE tick ruler along top of Overview strip
+    {
+        let ruler_h = 14.0_f32;
+        p_m.rect_filled(
+            Rect::from_min_size(m_lane.min, Vec2::new(lane_w, ruler_h)),
+            CornerRadius::ZERO,
+            Color32::from_rgb(20, 21, 26),
+        );
+        let major_step = (total_frames / 6.0_f32).max(24.0_f32) as i64;
+        let mut f = 0_i64;
+        while f <= total_frames as i64 {
+            let x = m_lane.left() + (f as f32 / total_frames) * lane_w;
+            p_m.line_segment(
+                [Pos2::new(x, m_lane.top()), Pos2::new(x, m_lane.top() + 8.0_f32)],
+                Stroke::new(1.0_f32, theme::BORDER_STRONG),
+            );
+            p_m.text(
+                Pos2::new(x + 3.0_f32, m_lane.top() + 2.0_f32),
+                Align2::LEFT_TOP,
+                tc.format_timeline_frames(f, nle_core::DEFAULT_TIMELINE_START_HOUR),
+                FontId::monospace(7.2_f32),
+                theme::TEXT_MUTED,
+            );
+            f += major_step;
+        }
+    }
 
     let m_resp = ui.interact(
         m_lane,
@@ -1746,7 +1811,7 @@ pub fn draw_cut_page(
                     ("Position Y", Color32::from_rgb(168, 96, 224)),
                     ("Rotation Angle", Color32::from_rgb(232, 128, 56)),
                 ];
-                let rows_h = row_h * params.len() as f32 + 16.0_f32;
+                let rows_h = (params_h - hdr_h - 4.0_f32).max(row_h * params.len() as f32 + 16.0_f32);
                 let (body_r, _) =
                     ui.allocate_exact_size(Vec2::new(panel_w, rows_h), Sense::hover());
                 let bp = ui.painter_at(body_r);
