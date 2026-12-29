@@ -489,34 +489,105 @@ pub fn draw_edit_page(
                                 } else if state.left_tab == 4 {
                                     draw_keyframes_panel(ui, snap, engine);
                                 } else {
-                                    let items: &[&str] = match state.left_tab {
-                                        1 => &[
-                                            "Cross Dissolve",
-                                            "Dip to Color",
-                                            "Gaussian Blur",
-                                            "Color Balance",
-                                            "Masking",
-                                        ],
-                                        2 => &[
-                                            "Tracks",
-                                            "Markers",
-                                            "Flags",
-                                            "Keyframes",
-                                        ],
-                                        3 => &[
-                                            "Local SFX Library",
-                                            "Audio Transitions",
-                                            "Fairlight FX",
-                                            "Favorites",
-                                        ],
-                                        _ => &["Add KF", "Rem KF", "Param"],
-                                    };
-                                    for item in items {
-                                        ui.label(
-                                            egui::RichText::new(*item)
-                                                .size(10.5_f32)
-                                                .color(theme::TEXT_SECONDARY),
+                                    let draw_fx_card = |ui: &mut egui::Ui, label: &str, col: Color32, tag: &str| {
+                                        let w = (ui.available_width() - 4.0_f32).max(110.0_f32);
+                                        let h = 24.0_f32;
+                                        let (cr, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+                                        let cp = ui.painter_at(cr);
+                                        cp.rect_filled(cr, CornerRadius::same(3), theme::BG_PANEL_RAISED);
+                                        cp.rect_stroke(
+                                            cr,
+                                            CornerRadius::same(3),
+                                            Stroke::new(
+                                                if resp.hovered() { 1.3_f32 } else { 0.8_f32 },
+                                                if resp.hovered() { theme::ACCENT_RED } else { theme::BORDER },
+                                            ),
+                                            StrokeKind::Inside,
                                         );
+                                        let thumb = Rect::from_min_size(cr.min + Vec2::new(2.0_f32, 2.0_f32), Vec2::new(24.0_f32, h - 4.0_f32));
+                                        cp.rect_filled(thumb, CornerRadius::same(2), Color32::from_rgb(16, 17, 21));
+                                        cp.rect_stroke(thumb, CornerRadius::same(2), Stroke::new(0.6_f32, col.gamma_multiply(0.55_f32)), StrokeKind::Inside);
+                                        cp.text(thumb.center(), Align2::CENTER_CENTER, tag, FontId::monospace(7.5_f32), col);
+                                        let short: String = label.chars().take(22).collect();
+                                        cp.text(
+                                            Pos2::new(thumb.right() + 6.0_f32, cr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            short,
+                                            FontId::proportional(9.8_f32),
+                                            if resp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                                        );
+                                        resp.on_hover_text(label);
+                                    };
+
+                                    match state.left_tab {
+                                        1 => {
+                                            type EditFxSection<'a> = (&'a str, &'a str, Color32, Vec<&'a str>);
+                                            let sections: Vec<EditFxSection<'_>> = vec![
+                                                ("Video Transitions", "VT", theme::ACCENT_AMBER, vec!["Cross Dissolve", "Smooth Cut", "Dip to Color", "Non-Additive", "Blur Dissolve", "Edge Wipe", "Push Left", "Iris Circle", "Eye Iris", "Diamond Iris"]),
+                                                ("Audio Transitions", "AT", theme::ACCENT_GREEN, vec!["Cross Fade 0dB", "Cross Fade +3dB", "Cross Fade -3dB"]),
+                                                ("Titles", "Aa", theme::ACCENT_CYAN, vec!["Text", "Text+ Studio", "Lower Third", "Fade On Lower Third", "Flip Over", "Glass Title", "Gradient Outline", "Headline", "Scrolling Credits"]),
+                                                ("Subtitles", "CC", Color32::WHITE, vec!["Black on White", "Black on White Rounded", "Black on Yellow Shear", "Simple White", "Simple Yellow", "White on Blue Shear", "White on Red Rounded", "White with Shadow"]),
+                                                ("FX Blur", "FX", theme::ACCENT_CYAN, vec!["Box Blur", "CineFocus", "Directional Blur", "Gaussian Blur", "Lens Blur", "Mosaic Blur", "Radial Blur", "Zoom Blur"]),
+                                                ("FX Color", "CL", theme::ACCENT_ORANGE, vec!["Color Space Transform", "Chromatic Adaptation", "Color Compressor", "Contrast Pop", "Dehaze", "Despill", "False Color", "Gamut Limiter", "Gamut Mapping"]),
+                                                ("All FX Families", "RF", theme::ACCENT_ORANGE, nle_core::RESOLVE_FX_FAMILIES.to_vec()),
+                                            ];
+                                            for (title, tag, col, items) in sections {
+                                                egui::CollapsingHeader::new(
+                                                    egui::RichText::new(title)
+                                                        .strong()
+                                                        .size(10.0_f32)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                )
+                                                .default_open(title == "Video Transitions" || title == "FX Blur")
+                                                .show(ui, |ui| {
+                                                    for item in items {
+                                                        draw_fx_card(ui, item, col, tag);
+                                                        ui.add_space(2.0_f32);
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        2 => {
+                                            egui::CollapsingHeader::new(
+                                                egui::RichText::new(format!("Tracks ({})", tl.tracks.len()))
+                                                    .strong()
+                                                    .size(10.0_f32),
+                                            )
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                for trk in &tl.tracks {
+                                                    let tag = if trk.kind == TrackKind::Audio { "A" } else { "V" };
+                                                    let col = if trk.kind == TrackKind::Audio { theme::ACCENT_GREEN } else { theme::CLIP_VIDEO_BLUE };
+                                                    draw_fx_card(ui, &format!("{} ({} clips)", trk.name, trk.clips.len()), col, tag);
+                                                    ui.add_space(2.0_f32);
+                                                }
+                                            });
+                                            egui::CollapsingHeader::new(
+                                                egui::RichText::new(format!("Markers ({})", tl.markers.len()))
+                                                    .strong()
+                                                    .size(10.0_f32),
+                                            )
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                for mk in &tl.markers {
+                                                    draw_fx_card(ui, &format!("{} · {}f", mk.label, mk.frame), theme::ACCENT_CYAN, "M");
+                                                    ui.add_space(2.0_f32);
+                                                }
+                                                if tl.markers.is_empty() {
+                                                    ui.label(egui::RichText::new("No markers yet (press M)").size(9.5_f32).color(theme::TEXT_MUTED));
+                                                }
+                                            });
+                                        }
+                                        3 => {
+                                            for fx in nle_core::FAIRLIGHT_FX_CATALOG {
+                                                draw_fx_card(ui, fx, theme::ACCENT_GREEN, "AF");
+                                                ui.add_space(2.0_f32);
+                                            }
+                                        }
+                                        _ => {
+                                            draw_fx_card(ui, "Add Keyframe", theme::ACCENT_AMBER, "KF");
+                                            draw_fx_card(ui, "Remove Keyframe", theme::ACCENT_RED, "KF");
+                                        }
                                     }
                                 }
                             });
@@ -819,6 +890,85 @@ pub fn draw_edit_page(
                                 }
                             });
                             ui.separator();
+                            if state.show_metadata {
+                                egui::Frame::NONE
+                                    .fill(theme::BG_PANEL_RAISED)
+                                    .stroke(Stroke::new(1.0_f32, theme::ACCENT_CYAN))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::same(6))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new("Metadata")
+                                                .strong()
+                                                .size(FONT_SECTION)
+                                                .color(theme::ACCENT_CYAN),
+                                        );
+                                        if let Some(clip) = snap.selected_clip_id.and_then(|id| {
+                                            tl.tracks
+                                                .iter()
+                                                .flat_map(|t| t.clips.iter())
+                                                .find(|c| c.id == id)
+                                        }) {
+                                            ui.label(
+                                                egui::RichText::new(format!("Clip: {}", clip.name))
+                                                    .size(FONT_META)
+                                                    .color(theme::TEXT_PRIMARY),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "In: {} · Dur: {}f · {} fps",
+                                                    tc.format_timeline_frames(
+                                                        clip.start_frame,
+                                                        nle_core::DEFAULT_TIMELINE_START_HOUR
+                                                    ),
+                                                    clip.duration_frames,
+                                                    tl.fps
+                                                ))
+                                                .monospace()
+                                                .size(FONT_META)
+                                                .color(theme::TEXT_SECONDARY),
+                                            );
+                                            if let Some(asset) = snap
+                                                .project
+                                                .media_pool
+                                                .iter()
+                                                .find(|a| Some(a.id) == clip.asset_id)
+                                            {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{}×{} · {}",
+                                                        asset.width,
+                                                        asset.height,
+                                                        asset
+                                                            .path
+                                                            .as_ref()
+                                                            .map(|p| p.display().to_string())
+                                                            .unwrap_or_else(|| "virtual".to_owned())
+                                                    ))
+                                                    .monospace()
+                                                    .size(FONT_META)
+                                                    .color(theme::TEXT_MUTED),
+                                                );
+                                            }
+                                        } else {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Project: {} · {} fps · {} clips",
+                                                    snap.project.name,
+                                                    tl.fps,
+                                                    tl.tracks
+                                                        .iter()
+                                                        .map(|t| t.clips.len())
+                                                        .sum::<usize>()
+                                                ))
+                                                .monospace()
+                                                .size(FONT_META)
+                                                .color(theme::TEXT_SECONDARY),
+                                            );
+                                        }
+                                    });
+                                ui.add_space(4.0_f32);
+                            }
                             if let Some(clip) = snap
                                 .selected_clip_id
                                 .and_then(|id| {
