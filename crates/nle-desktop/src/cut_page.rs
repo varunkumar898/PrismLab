@@ -1039,10 +1039,14 @@ pub fn draw_cut_page(
                 if draw_tbtn(ui, crate::icons::TransportIcon::JumpStart, "Jump to timeline start (Home)", false) {
                     engine.apply_action(Action::JumpBoundary { to_end: false });
                 }
-                if draw_tbtn(ui, crate::icons::TransportIcon::Stop, "Stop", !snap.playing) {
-                    if snap.playing {
-                        engine.apply_action(Action::TogglePlayPause);
-                    }
+                if draw_tbtn(
+                    ui,
+                    crate::icons::TransportIcon::Stop,
+                    "Stop",
+                    !snap.playing,
+                ) && snap.playing
+                {
+                    engine.apply_action(Action::TogglePlayPause);
                 }
                 if draw_tbtn(
                     ui,
