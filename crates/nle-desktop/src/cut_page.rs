@@ -477,7 +477,8 @@ pub fn draw_cut_page(
                                         resp.on_hover_text(label);
                                     };
 
-                                    let sections: Vec<(&str, Vec<(&str, Color32, &str)>)> = match state.active_left_tab {
+                                    type CardSection<'a> = (&'a str, Vec<(&'a str, Color32, &'a str)>);
+                                    let sections: Vec<CardSection<'_>> = match state.active_left_tab {
                                         1 => vec![(
                                             "Sync Bin Angles",
                                             vec![
