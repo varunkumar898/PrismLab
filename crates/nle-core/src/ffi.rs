@@ -5,9 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::io::BufReader;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::io::BufReader;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 pub const MAX_PLANES: usize = 4;
@@ -386,7 +386,8 @@ impl MediaDecoder for SyntheticFrameDecoder {
             }
             PixelFormat::Nv12 => {
                 data.fill(128);
-                if let Some(y_plane) = data.get_mut(..(desc.width as usize * desc.height as usize)) {
+                if let Some(y_plane) = data.get_mut(..(desc.width as usize * desc.height as usize))
+                {
                     y_plane.fill(16_u8.saturating_add(level / 2));
                 }
             }
@@ -426,7 +427,8 @@ impl MediaDecoder for SyntheticFrameDecoder {
         let sample_rate = (self.info.sample_rate_hz as f32).max(1.0);
         let mut samples = Vec::with_capacity(count);
         for i in 0..count {
-            let t = (pts_frame as f32 * self.samples_per_frame() as f32 + (i / channels) as f32) / sample_rate;
+            let t = (pts_frame as f32 * self.samples_per_frame() as f32 + (i / channels) as f32)
+                / sample_rate;
             samples.push((t * 440.0_f32 * std::f32::consts::TAU).sin() * 0.25);
         }
         Some(AudioSamples {
@@ -484,13 +486,7 @@ impl MediaDecoder for FfmpegSubprocessAdapter {
                 .args(["-v", "error", "-ss", &format!("{seconds:.6}"), "-i"])
                 .arg(&self.path)
                 .args([
-                    "-map",
-                    "0:v:0",
-                    "-f",
-                    "rawvideo",
-                    "-pix_fmt",
-                    "rgba",
-                    "pipe:1",
+                    "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
                 ])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
@@ -597,9 +593,10 @@ fn json_str<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 }
 
 fn json_u64(value: &serde_json::Value, key: &str) -> Option<u64> {
-    value
-        .get(key)
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+    value.get(key).and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    })
 }
 
 /// Parses `ffprobe -print_format json -show_format -show_streams` output without any external crates.
@@ -611,8 +608,12 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaProbe, MediaError> {
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| MediaError::ProbeFailed("ffprobe output has no streams array".to_owned()))?;
     let format = root.get("format").unwrap_or(&serde_json::Value::Null);
-    let video = streams.iter().find(|s| json_str(s, "codec_type") == Some("video"));
-    let audio = streams.iter().find(|s| json_str(s, "codec_type") == Some("audio"));
+    let video = streams
+        .iter()
+        .find(|s| json_str(s, "codec_type") == Some("video"));
+    let audio = streams
+        .iter()
+        .find(|s| json_str(s, "codec_type") == Some("audio"));
 
     let mut width = 0_u32;
     let mut height = 0_u32;
@@ -669,8 +670,12 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaProbe, MediaError> {
     let mut channels = 0_u16;
     let mut audio_codec = None;
     if let Some(a) = audio {
-        sample_rate_hz = json_u64(a, "sample_rate").unwrap_or(0).min(u64::from(u32::MAX)) as u32;
-        channels = json_u64(a, "channels").unwrap_or(0).min(u64::from(u16::MAX)) as u16;
+        sample_rate_hz = json_u64(a, "sample_rate")
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32;
+        channels = json_u64(a, "channels")
+            .unwrap_or(0)
+            .min(u64::from(u16::MAX)) as u16;
         audio_codec = Some(json_str(a, "codec_name").unwrap_or("unknown").to_owned());
     }
     if duration_frames <= 0 && audio.is_some() {
@@ -711,7 +716,9 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaProbe, MediaError> {
         video_profile,
         pixel_format,
         audio_codec,
-        format_name: json_str(format, "format_name").unwrap_or("unknown").to_owned(),
+        format_name: json_str(format, "format_name")
+            .unwrap_or("unknown")
+            .to_owned(),
         has_video: video.is_some(),
         has_audio: audio.is_some(),
     })
@@ -906,7 +913,9 @@ impl FfmpegSubprocessAdapter {
     /// and export muxing on every platform (no native codec bindings required).
     pub fn decode_all_audio(&mut self) -> Result<AudioSamples, MediaError> {
         if !self.has_audio {
-            return Err(MediaError::DecodeFailed("source has no audio stream".to_owned()));
+            return Err(MediaError::DecodeFailed(
+                "source has no audio stream".to_owned(),
+            ));
         }
         if self.ffmpeg.as_os_str().is_empty() {
             return Err(MediaError::ToolUnavailable("ffmpeg"));
@@ -984,6 +993,9 @@ impl FfmpegSubprocessAdapter {
 /// Reads at most `limit + 1` bytes from a reader so callers can enforce bounded subprocess output.
 pub fn read_bounded<R: Read>(mut reader: R, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = Vec::new();
-    reader.by_ref().take(limit.saturating_add(1) as u64).read_to_end(&mut buf)?;
+    reader
+        .by_ref()
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut buf)?;
     Ok(buf)
 }

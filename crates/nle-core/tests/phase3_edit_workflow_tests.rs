@@ -18,9 +18,24 @@ fn phase3_three_clip_edit_with_music_title_save_reopen_and_undo() {
     let c3 = dir.join("shot3.png");
     let music = dir.join("music.wav");
 
-    save_image_file(&c1, &RgbaImage::new(64, 36, [200, 50, 50, 255]), ImageFormat::Png).unwrap();
-    save_image_file(&c2, &RgbaImage::new(64, 36, [50, 200, 80, 255]), ImageFormat::Png).unwrap();
-    save_image_file(&c3, &RgbaImage::new(64, 36, [50, 90, 210, 255]), ImageFormat::Png).unwrap();
+    save_image_file(
+        &c1,
+        &RgbaImage::new(64, 36, [200, 50, 50, 255]),
+        ImageFormat::Png,
+    )
+    .unwrap();
+    save_image_file(
+        &c2,
+        &RgbaImage::new(64, 36, [50, 200, 80, 255]),
+        ImageFormat::Png,
+    )
+    .unwrap();
+    save_image_file(
+        &c3,
+        &RgbaImage::new(64, 36, [50, 90, 210, 255]),
+        ImageFormat::Png,
+    )
+    .unwrap();
     let wav = encode_wav_pcm16(&generate_tone(220.0, 48_000, 1.0, 0.4)).unwrap();
     std::fs::write(&music, wav).unwrap();
 
@@ -83,7 +98,15 @@ fn phase3_three_clip_edit_with_music_title_save_reopen_and_undo() {
         assert!(undos < 100, "undo stack should be bounded");
     }
     assert!(undos >= 8, "expected every edit step to be undoable");
-    assert!(engine.snapshot().project.timeline.tracks.iter().all(|t| t.clips.is_empty()));
+    assert!(
+        engine
+            .snapshot()
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .all(|t| t.clips.is_empty())
+    );
 
     // Verify crash-recovery autosave loads cleanly when autosave exists.
     let _ = std::fs::remove_dir_all(&dir);

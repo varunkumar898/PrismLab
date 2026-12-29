@@ -8,7 +8,7 @@
 
 use crate::audio::{AudioError, AudioOutput};
 use windows::Win32::Media::Audio::{
-    CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEHDR, WAVEFORMATEX, WAVEOUTCAPSW,
+    CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WAVEOUTCAPSW,
     waveOutClose, waveOutGetDevCapsW, waveOutGetNumDevs, waveOutGetPosition, waveOutOpen,
     waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
 };
@@ -102,21 +102,20 @@ impl WinAudioOutput {
 
         let mut caps = WAVEOUTCAPSW::default();
         let caps_size = u32::try_from(std::mem::size_of::<WAVEOUTCAPSW>()).unwrap_or(0);
-        let device_name = if unsafe { waveOutGetDevCapsW(WAVE_MAPPER as usize, &mut caps, caps_size) }
-            == 0
-        {
-            // `WAVEOUTCAPSW` is packed: copy the name array out before borrowing it.
-            let pname = caps.szPname;
-            let end = pname.iter().position(|&c| c == 0).unwrap_or(pname.len());
-            let name = String::from_utf16_lossy(&pname[..end]).trim().to_owned();
-            if name.is_empty() {
-                "Default audio output".to_owned()
+        let device_name =
+            if unsafe { waveOutGetDevCapsW(WAVE_MAPPER as usize, &mut caps, caps_size) } == 0 {
+                // `WAVEOUTCAPSW` is packed: copy the name array out before borrowing it.
+                let pname = caps.szPname;
+                let end = pname.iter().position(|&c| c == 0).unwrap_or(pname.len());
+                let name = String::from_utf16_lossy(&pname[..end]).trim().to_owned();
+                if name.is_empty() {
+                    "Default audio output".to_owned()
+                } else {
+                    name
+                }
             } else {
-                name
-            }
-        } else {
-            "Default audio output".to_owned()
-        };
+                "Default audio output".to_owned()
+            };
 
         let max_frames_per_slot = (sample_rate as usize / 100).max(64);
         let slot_bytes = max_frames_per_slot * bytes_per_frame;

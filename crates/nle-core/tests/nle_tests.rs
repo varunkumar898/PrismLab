@@ -32,7 +32,9 @@ fn resolve_style_page_and_transport_shortcuts() {
     );
     assert_eq!(
         resolve_shortcut(&key("8", false, true, false)),
-        Some(Action::SwitchPage { page: Page::Deliver })
+        Some(Action::SwitchPage {
+            page: Page::Deliver
+        })
     );
     assert_eq!(
         resolve_shortcut(&key(" ", false, false, false)),
@@ -275,7 +277,11 @@ fn phase1_validation_source_clamp_reject_track_undo_and_autosave() -> Result<(),
     assert!(recovered.is_some());
 
     let mut fresh = EditorEngine::new_empty()?;
-    assert!(fresh.recover_latest_autosave(&tmp_dir.join("autosave"))?.is_some());
+    assert!(
+        fresh
+            .recover_latest_autosave(&tmp_dir.join("autosave"))?
+            .is_some()
+    );
     assert_eq!(fresh.snapshot().project.name, "CleanRoom_Studio_Demo");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
@@ -292,7 +298,10 @@ fn synthetic_ffi_decoder_produces_expected_descriptors() {
         MediaStreamInfo {
             width: 3840,
             height: 2160,
-            fps: RationalFps { num: 24_000, den: 1_001 },
+            fps: RationalFps {
+                num: 24_000,
+                den: 1_001,
+            },
             duration_frames: 100,
             sample_rate_hz: 48_000,
             channels: 2,
@@ -351,9 +360,21 @@ fn synthetic_ffi_decoder_produces_expected_descriptors() {
 fn phase2_keyframe_autosort_pcm_peaks_and_relinking() -> Result<(), CoreError> {
     // Out-of-order inserts must stay sorted automatically.
     let mut idx = KeyframeIndex::default();
-    idx.push(KeyframeEntry { pts_frame: 96, byte_offset: 300, size_bytes: 50 });
-    idx.push(KeyframeEntry { pts_frame: 0, byte_offset: 0, size_bytes: 50 });
-    idx.push(KeyframeEntry { pts_frame: 48, byte_offset: 150, size_bytes: 50 });
+    idx.push(KeyframeEntry {
+        pts_frame: 96,
+        byte_offset: 300,
+        size_bytes: 50,
+    });
+    idx.push(KeyframeEntry {
+        pts_frame: 0,
+        byte_offset: 0,
+        size_bytes: 50,
+    });
+    idx.push(KeyframeEntry {
+        pts_frame: 48,
+        byte_offset: 150,
+        size_bytes: 50,
+    });
     assert_eq!(idx.lookup_floor(50).map(|e| e.pts_frame), Some(48));
     assert_eq!(idx.lookup_floor(0).map(|e| e.pts_frame), Some(0));
 
@@ -368,7 +389,10 @@ fn phase2_keyframe_autosort_pcm_peaks_and_relinking() -> Result<(), CoreError> {
     std::fs::create_dir_all(&dir)?;
     let moved = dir.join("clip_a.mov");
     std::fs::write(&moved, b"stub")?;
-    let found = relink_media_path(std::path::Path::new("/nonexistent/clip_a.mov"), std::slice::from_ref(&dir));
+    let found = relink_media_path(
+        std::path::Path::new("/nonexistent/clip_a.mov"),
+        std::slice::from_ref(&dir),
+    );
     assert_eq!(found, Some(moved));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
@@ -378,29 +402,92 @@ fn phase2_keyframe_autosort_pcm_peaks_and_relinking() -> Result<(), CoreError> {
 fn streaming_cache_keyframe_index_and_lossless_policy() {
     // 1. Bounded LRU frame cache evicts oldest entry strictly within byte budget.
     let mut cache = FrameCache::new(1024);
-    cache.insert(FrameKey { asset_id: 1, pts_frame: 0 }, vec![1; 512]);
-    cache.insert(FrameKey { asset_id: 1, pts_frame: 1 }, vec![2; 512]);
-    assert!(cache.get(&FrameKey { asset_id: 1, pts_frame: 0 }).is_some());
+    cache.insert(
+        FrameKey {
+            asset_id: 1,
+            pts_frame: 0,
+        },
+        vec![1; 512],
+    );
+    cache.insert(
+        FrameKey {
+            asset_id: 1,
+            pts_frame: 1,
+        },
+        vec![2; 512],
+    );
+    assert!(
+        cache
+            .get(&FrameKey {
+                asset_id: 1,
+                pts_frame: 0
+            })
+            .is_some()
+    );
     // Inserting frame 2 must evict frame 1 (least recently used), keeping frame 0.
-    cache.insert(FrameKey { asset_id: 1, pts_frame: 2 }, vec![3; 512]);
-    assert!(cache.get(&FrameKey { asset_id: 1, pts_frame: 0 }).is_some());
-    assert!(cache.get(&FrameKey { asset_id: 1, pts_frame: 1 }).is_none());
+    cache.insert(
+        FrameKey {
+            asset_id: 1,
+            pts_frame: 2,
+        },
+        vec![3; 512],
+    );
+    assert!(
+        cache
+            .get(&FrameKey {
+                asset_id: 1,
+                pts_frame: 0
+            })
+            .is_some()
+    );
+    assert!(
+        cache
+            .get(&FrameKey {
+                asset_id: 1,
+                pts_frame: 1
+            })
+            .is_none()
+    );
     assert_eq!(cache.stats().evictions, 1);
 
     // 2. Keyframe GOP index performs O(log n) floor lookup.
     let mut idx = KeyframeIndex::default();
-    idx.push(KeyframeEntry { pts_frame: 0, byte_offset: 0, size_bytes: 1000 });
-    idx.push(KeyframeEntry { pts_frame: 48, byte_offset: 50_000, size_bytes: 1200 });
-    idx.push(KeyframeEntry { pts_frame: 96, byte_offset: 120_000, size_bytes: 1100 });
+    idx.push(KeyframeEntry {
+        pts_frame: 0,
+        byte_offset: 0,
+        size_bytes: 1000,
+    });
+    idx.push(KeyframeEntry {
+        pts_frame: 48,
+        byte_offset: 50_000,
+        size_bytes: 1200,
+    });
+    idx.push(KeyframeEntry {
+        pts_frame: 96,
+        byte_offset: 120_000,
+        size_bytes: 1100,
+    });
     idx.sort();
     assert_eq!(idx.lookup_floor(70).map(|e| e.pts_frame), Some(48));
     assert_eq!(idx.lookup_floor(96).map(|e| e.pts_frame), Some(96));
 
     // 3. Container signature detection.
-    assert_eq!(detect_container(b"\x00\x00\x00\x18ftypqt  "), ContainerFormat::Mov);
-    assert_eq!(detect_container(b"\x00\x00\x00\x18ftypisom"), ContainerFormat::Mp4);
-    assert_eq!(detect_container(&[0x1A, 0x45, 0xDF, 0xA3]), ContainerFormat::Mkv);
-    assert_eq!(detect_container(b"RIFF\x00\x00\x00\x00WAVE"), ContainerFormat::Wav);
+    assert_eq!(
+        detect_container(b"\x00\x00\x00\x18ftypqt  "),
+        ContainerFormat::Mov
+    );
+    assert_eq!(
+        detect_container(b"\x00\x00\x00\x18ftypisom"),
+        ContainerFormat::Mp4
+    );
+    assert_eq!(
+        detect_container(&[0x1A, 0x45, 0xDF, 0xA3]),
+        ContainerFormat::Mkv
+    );
+    assert_eq!(
+        detect_container(b"RIFF\x00\x00\x00\x00WAVE"),
+        ContainerFormat::Wav
+    );
 
     // 4. Lossless-first render policy decision across 10-bit/12-bit media.
     let src_10bit = StreamProfile {
@@ -415,6 +502,12 @@ fn streaming_cache_keyframe_index_and_lossless_policy() {
         bit_depth: BitDepth::Bit12,
         ..src_10bit.clone()
     };
-    assert_eq!(select_render_policy(&src_10bit, &src_10bit, false), RenderPolicy::SmartStreamCopy);
-    assert_eq!(select_render_policy(&src_10bit, &dst_12bit, true), RenderPolicy::LosslessTranscode);
+    assert_eq!(
+        select_render_policy(&src_10bit, &src_10bit, false),
+        RenderPolicy::SmartStreamCopy
+    );
+    assert_eq!(
+        select_render_policy(&src_10bit, &dst_12bit, true),
+        RenderPolicy::LosslessTranscode
+    );
 }

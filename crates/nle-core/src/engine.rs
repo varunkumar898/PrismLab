@@ -7,8 +7,8 @@ use crate::ffi::{ColorInfo, FfmpegSubprocessAdapter, RationalFps};
 use crate::images::ImageFormat;
 use crate::model::{
     Clip, ClipTransform, ColorGrade, DEFAULT_TIMELINE_START_HOUR, KEYFRAME_PARAMS, Marker,
-    MediaAsset, Page, Project, Timecode, Timeline, Tool, Track, TrackKind, Transition,
-    ViewerFocus, next_available_id, transform_param, validate_project,
+    MediaAsset, Page, Project, Timecode, Timeline, Tool, Track, TrackKind, Transition, ViewerFocus,
+    next_available_id, transform_param, validate_project,
 };
 use crate::plugins::{PluginRegistry, PluginRequest, PluginResponse};
 use crate::shortcuts::Action;
@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::sync::{Arc, RwLock};
 
 /// Lightweight revision-based view of editor state avoiding full-project clones per UI frame.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -793,7 +793,8 @@ impl EditorEngine {
         }
         match collect_folder_media_paths(&cleaned) {
             Ok(paths) if paths.is_empty() => {
-                self.last_status = format!("No supported media files found in {}", cleaned.display());
+                self.last_status =
+                    format!("No supported media files found in {}", cleaned.display());
                 false
             }
             Ok(paths) => self.start_import_paths(paths, append_to_timeline),
@@ -990,9 +991,7 @@ impl EditorEngine {
         if pcm.is_empty() {
             return vec![0.0; bins];
         }
-        let peaks = self
-            .pool
-            .install(|| crate::audio::pcm_peaks_f32(pcm, bins));
+        let peaks = self.pool.install(|| crate::audio::pcm_peaks_f32(pcm, bins));
         if peaks.len() == bins {
             peaks
         } else {
@@ -1301,9 +1300,9 @@ impl EditorEngine {
             .rev()
             .filter(|t| t.kind == TrackKind::Video && !t.muted)
             .find_map(|t| {
-                t.clips.iter().find(|c| {
-                    playhead >= c.start_frame && playhead < c.end_frame()
-                })
+                t.clips
+                    .iter()
+                    .find(|c| playhead >= c.start_frame && playhead < c.end_frame())
             })
             .cloned();
         let Some(clip) = active else {
@@ -1545,7 +1544,11 @@ impl EditorEngine {
                             clip.keyframes = clip
                                 .keyframes
                                 .drain(..)
-                                .filter_map(|(p, f, v)| f.checked_sub(applied).filter(|nf| *nf >= 0).map(|nf| (p, nf, v)))
+                                .filter_map(|(p, f, v)| {
+                                    f.checked_sub(applied)
+                                        .filter(|nf| *nf >= 0)
+                                        .map(|nf| (p, nf, v))
+                                })
                                 .collect();
                             changed = true;
                         }
@@ -1565,7 +1568,12 @@ impl EditorEngine {
                 }
                 if changed && linked_enabled {
                     if let Some(lid) = clip.linked_clip_id {
-                        linked_target = Some((lid, clip.start_frame, clip.duration_frames, clip.source_in_frame));
+                        linked_target = Some((
+                            lid,
+                            clip.start_frame,
+                            clip.duration_frames,
+                            clip.source_in_frame,
+                        ));
                     }
                 }
                 break;
@@ -1606,14 +1614,20 @@ impl EditorEngine {
             self.mark_mutated();
             self.last_status = format!("Trimmed clip #{clip_id} {edge} edge by {delta:+}f");
         } else {
-            self.last_status = format!("Trim ignored on clip #{clip_id} (locked, source bound, or invalid edge)");
+            self.last_status =
+                format!("Trim ignored on clip #{clip_id} (locked, source bound, or invalid edge)");
         }
         changed
     }
 
     /// Moves a clip to a new start frame and optionally onto a different unlocked track.
     /// Rejects invalid or locked `target_track_id` explicitly (returns `false`, no silent fallback).
-    pub fn move_clip(&mut self, clip_id: u64, new_start_frame: i64, target_track_id: Option<u64>) -> bool {
+    pub fn move_clip(
+        &mut self,
+        clip_id: u64,
+        new_start_frame: i64,
+        target_track_id: Option<u64>,
+    ) -> bool {
         let dest_idx_opt = match target_track_id {
             Some(tid) => {
                 match self
@@ -1625,7 +1639,8 @@ impl EditorEngine {
                 {
                     Some(idx) => Some(idx),
                     None => {
-                        self.last_status = format!("Destination track #{tid} does not exist or is locked");
+                        self.last_status =
+                            format!("Destination track #{tid} does not exist or is locked");
                         return false;
                     }
                 }
@@ -1731,8 +1746,18 @@ impl EditorEngine {
     }
 
     /// Appends a Media Pool asset to an unlocked track (at `start_frame` or track end).
-    pub fn append_media_asset(&mut self, asset_id: u64, track_id: u64, start_frame: Option<i64>) -> Option<u64> {
-        let asset = self.project.media_pool.iter().find(|a| a.id == asset_id)?.clone();
+    pub fn append_media_asset(
+        &mut self,
+        asset_id: u64,
+        track_id: u64,
+        start_frame: Option<i64>,
+    ) -> Option<u64> {
+        let asset = self
+            .project
+            .media_pool
+            .iter()
+            .find(|a| a.id == asset_id)?
+            .clone();
         let prev = self.project.timeline.clone();
         let new_id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -1744,9 +1769,8 @@ impl EditorEngine {
             .iter_mut()
             .find(|t| t.id == track_id && !t.locked)?;
 
-        let place_at = start_frame.unwrap_or_else(|| {
-            track.clips.iter().map(Clip::end_frame).max().unwrap_or(0)
-        });
+        let place_at = start_frame
+            .unwrap_or_else(|| track.clips.iter().map(Clip::end_frame).max().unwrap_or(0));
         let color = match track.kind {
             TrackKind::Video => "#3e4c5c",
             TrackKind::Audio => "#2e7d5b",
@@ -1830,7 +1854,11 @@ impl EditorEngine {
         self.selected_clip_id = Some(new_id);
         self.waveform_samples = self.compute_waveform_summary(64);
         self.mark_mutated();
-        self.last_status = format!("Added {} (#{new_id}) at frame {}", asset.name, place_at.max(0));
+        self.last_status = format!(
+            "Added {} (#{new_id}) at frame {}",
+            asset.name,
+            place_at.max(0)
+        );
         Some(new_id)
     }
 
@@ -1932,9 +1960,8 @@ impl EditorEngine {
                 } else {
                     clip.keyframes.push((param.to_owned(), frame, value));
                 }
-                clip.keyframes.sort_by(|a, b| {
-                    a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
-                });
+                clip.keyframes
+                    .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
                 updated = true;
                 break;
             }
@@ -1942,9 +1969,11 @@ impl EditorEngine {
         if updated {
             self.history.push(prev);
             self.mark_mutated();
-            self.last_status = format!("Keyframe '{param}' at {frame}f = {value:.2} on clip #{clip_id}");
+            self.last_status =
+                format!("Keyframe '{param}' at {frame}f = {value:.2} on clip #{clip_id}");
         } else {
-            self.last_status = format!("Keyframe '{param}' not set: clip #{clip_id} not found or locked");
+            self.last_status =
+                format!("Keyframe '{param}' not set: clip #{clip_id} not found or locked");
         }
         updated
     }
@@ -1959,7 +1988,8 @@ impl EditorEngine {
             }
             if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
                 let before = clip.keyframes.len();
-                clip.keyframes.retain(|(p, f, _)| !(p == param && *f == frame));
+                clip.keyframes
+                    .retain(|(p, f, _)| !(p == param && *f == frame));
                 removed = clip.keyframes.len() != before;
                 break;
             }
@@ -1977,7 +2007,8 @@ impl EditorEngine {
     /// outside the clip; the local frame is clamped to the clip range otherwise.
     pub fn set_selected_keyframe(&mut self, param: &str, value: f32) -> bool {
         let Some((clip_id, local)) = self.selected_keyframe_target() else {
-            self.last_status = "Select a clip and place the playhead inside it to add a keyframe".to_owned();
+            self.last_status =
+                "Select a clip and place the playhead inside it to add a keyframe".to_owned();
             return false;
         };
         self.set_clip_keyframe(clip_id, param, local, value)
@@ -1988,7 +2019,8 @@ impl EditorEngine {
     /// Returns the new state (`true` = keyframe present after the call).
     pub fn toggle_selected_keyframe(&mut self, param: &str, value: f32) -> bool {
         let Some((clip_id, local)) = self.selected_keyframe_target() else {
-            self.last_status = "Select a clip and place the playhead inside it to add a keyframe".to_owned();
+            self.last_status =
+                "Select a clip and place the playhead inside it to add a keyframe".to_owned();
             return false;
         };
         let exists = self
@@ -2111,8 +2143,18 @@ impl EditorEngine {
     }
 
     /// Inserts an asset at `at_frame`, shifting downstream clips right to make room (Task 3.3).
-    pub fn insert_media_asset(&mut self, asset_id: u64, track_id: u64, at_frame: i64) -> Option<u64> {
-        let asset = self.project.media_pool.iter().find(|a| a.id == asset_id)?.clone();
+    pub fn insert_media_asset(
+        &mut self,
+        asset_id: u64,
+        track_id: u64,
+        at_frame: i64,
+    ) -> Option<u64> {
+        let asset = self
+            .project
+            .media_pool
+            .iter()
+            .find(|a| a.id == asset_id)?
+            .clone();
         let dur = asset.duration_frames.max(1);
         let at = at_frame.max(0);
         let prev = self.project.timeline.clone();
@@ -2137,8 +2179,18 @@ impl EditorEngine {
     }
 
     /// Overwrites overlapping clips on `track_id` at `at_frame` (Task 3.3).
-    pub fn overwrite_media_asset(&mut self, asset_id: u64, track_id: u64, at_frame: i64) -> Option<u64> {
-        let asset = self.project.media_pool.iter().find(|a| a.id == asset_id)?.clone();
+    pub fn overwrite_media_asset(
+        &mut self,
+        asset_id: u64,
+        track_id: u64,
+        at_frame: i64,
+    ) -> Option<u64> {
+        let asset = self
+            .project
+            .media_pool
+            .iter()
+            .find(|a| a.id == asset_id)?
+            .clone();
         let start = at_frame.max(0);
         let end = start.saturating_add(asset.duration_frames.max(1));
         let prev = self.project.timeline.clone();
@@ -2148,7 +2200,9 @@ impl EditorEngine {
             .tracks
             .iter_mut()
             .find(|t| t.id == track_id && !t.locked)?;
-        track.clips.retain(|c| c.end_frame() <= start || c.start_frame >= end);
+        track
+            .clips
+            .retain(|c| c.end_frame() <= start || c.start_frame >= end);
         let placed = self.append_media_asset(asset_id, track_id, Some(start));
         if placed.is_some() {
             let _ = self.history.undo(&self.project.timeline);
@@ -2209,12 +2263,13 @@ impl EditorEngine {
                 if applied != 0 {
                     track.clips[l].duration_frames =
                         track.clips[l].duration_frames.saturating_add(applied);
-                    track.clips[r].start_frame =
-                        track.clips[r].start_frame.saturating_add(applied);
+                    track.clips[r].start_frame = track.clips[r].start_frame.saturating_add(applied);
                     track.clips[r].duration_frames =
                         track.clips[r].duration_frames.saturating_sub(applied);
-                    track.clips[r].source_in_frame =
-                        track.clips[r].source_in_frame.saturating_add(applied).max(0);
+                    track.clips[r].source_in_frame = track.clips[r]
+                        .source_in_frame
+                        .saturating_add(applied)
+                        .max(0);
                     changed = true;
                 }
                 break;
@@ -2375,7 +2430,9 @@ impl EditorEngine {
             .active_timeline_idx
             .min(self.project.extra_timelines.len());
         let closed = self.project.timeline.name.clone();
-        let next_idx = cur_idx.saturating_sub(1).min(self.project.extra_timelines.len() - 1);
+        let next_idx = cur_idx
+            .saturating_sub(1)
+            .min(self.project.extra_timelines.len() - 1);
         let next_tl = self.project.extra_timelines.remove(next_idx);
         self.project.timeline = next_tl;
         self.project.active_timeline_idx = next_idx;
@@ -2490,7 +2547,13 @@ impl EditorEngine {
 
     /// Reorders a track to `new_index` (Task 3.4, undoable).
     pub fn reorder_track(&mut self, track_id: u64, new_index: usize) -> bool {
-        let Some(pos) = self.project.timeline.tracks.iter().position(|t| t.id == track_id) else {
+        let Some(pos) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .position(|t| t.id == track_id)
+        else {
             return false;
         };
         let target = new_index.min(self.project.timeline.tracks.len().saturating_sub(1));
@@ -2630,11 +2693,21 @@ impl EditorEngine {
         let names = self.import_media_paths(paths);
         let mut appended = 0_usize;
         for name in &names {
-            let Some(asset) = self.project.media_pool.iter().find(|a| &a.name == name).cloned() else {
+            let Some(asset) = self
+                .project
+                .media_pool
+                .iter()
+                .find(|a| &a.name == name)
+                .cloned()
+            else {
                 continue;
             };
             let want_audio = asset.has_audio && asset.width == 0 && asset.height == 0;
-            let kind = if want_audio { TrackKind::Audio } else { TrackKind::Video };
+            let kind = if want_audio {
+                TrackKind::Audio
+            } else {
+                TrackKind::Video
+            };
             let track_id = self
                 .project
                 .timeline
@@ -2785,7 +2858,10 @@ impl EditorEngine {
     }
 
     /// Writes an atomic autosave snapshot when there are unsaved changes.
-    pub fn autosave_to(&mut self, autosave_dir: &Path) -> Result<Option<std::path::PathBuf>, CoreError> {
+    pub fn autosave_to(
+        &mut self,
+        autosave_dir: &Path,
+    ) -> Result<Option<std::path::PathBuf>, CoreError> {
         if !self.dirty {
             return Ok(None);
         }
@@ -2800,7 +2876,10 @@ impl EditorEngine {
     }
 
     /// Loads the newest valid autosave recovery file in `autosave_dir`, if present.
-    pub fn recover_latest_autosave(&mut self, autosave_dir: &Path) -> Result<Option<std::path::PathBuf>, CoreError> {
+    pub fn recover_latest_autosave(
+        &mut self,
+        autosave_dir: &Path,
+    ) -> Result<Option<std::path::PathBuf>, CoreError> {
         if !autosave_dir.is_dir() {
             return Ok(None);
         }
@@ -2857,7 +2936,11 @@ impl EditorEngine {
         match action {
             Action::SwitchPage { page } => {
                 self.active_page = page;
-                self.last_status = format!("Switched to {} page ({})", page.label(), page.shortcut_hint());
+                self.last_status = format!(
+                    "Switched to {} page ({})",
+                    page.label(),
+                    page.shortcut_hint()
+                );
             }
             Action::TogglePlayPause => {
                 if self.playing {
@@ -2908,7 +2991,8 @@ impl EditorEngine {
                 self.shuttle_speed = 0;
                 let target = self.project.timeline.playhead_frame + delta;
                 self.set_playhead(target);
-                self.last_status = format!("Stepped to frame {}", self.project.timeline.playhead_frame);
+                self.last_status =
+                    format!("Stepped to frame {}", self.project.timeline.playhead_frame);
             }
             Action::JumpEditPoint { forward } => {
                 let cur = self.project.timeline.playhead_frame;
@@ -2956,7 +3040,9 @@ impl EditorEngine {
                 self.last_status = format!("Mark Out set at frame {f}");
             }
             Action::ClearMarks => {
-                if self.project.timeline.mark_in.is_some() || self.project.timeline.mark_out.is_some() {
+                if self.project.timeline.mark_in.is_some()
+                    || self.project.timeline.mark_out.is_some()
+                {
                     let prev = self.project.timeline.clone();
                     self.project.timeline.mark_in = None;
                     self.project.timeline.mark_out = None;
@@ -3328,13 +3414,26 @@ fn media_extension_supported(path: &Path) -> bool {
         || AUDIO_EXTENSIONS.contains(&ext.as_str())
         || matches!(
             ext.as_str(),
-            "mov" | "mp4" | "m4v" | "mkv" | "mxf" | "avi" | "webm" | "ts" | "mts" | "m2ts" | "r3d" | "braw"
+            "mov"
+                | "mp4"
+                | "m4v"
+                | "mkv"
+                | "mxf"
+                | "avi"
+                | "webm"
+                | "ts"
+                | "mts"
+                | "m2ts"
+                | "r3d"
+                | "braw"
         )
 }
 
 fn clean_input_path(path: &Path) -> PathBuf {
-    path.to_str()
-        .map_or_else(|| path.to_path_buf(), |s| PathBuf::from(s.trim().trim_matches('"')))
+    path.to_str().map_or_else(
+        || path.to_path_buf(),
+        |s| PathBuf::from(s.trim().trim_matches('"')),
+    )
 }
 
 fn collect_folder_media_paths(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -3374,7 +3473,11 @@ fn format_import_status(imported: &[String], errors: &[(PathBuf, String)]) -> St
     let summary = if errors.is_empty() {
         String::new()
     } else if let Some((path, err)) = errors.first() {
-        format!(" ({} failed — first: {}: {err})", errors.len(), path.display())
+        format!(
+            " ({} failed — first: {}: {err})",
+            errors.len(),
+            path.display()
+        )
     } else {
         String::new()
     };
@@ -3385,7 +3488,12 @@ fn format_import_status(imported: &[String], errors: &[(PathBuf, String)]) -> St
     )
 }
 
-fn probe_to_asset(id: u64, name: String, path: &Path, probe: &crate::ffi::MediaProbe) -> MediaAsset {
+fn probe_to_asset(
+    id: u64,
+    name: String,
+    path: &Path,
+    probe: &crate::ffi::MediaProbe,
+) -> MediaAsset {
     let stream = &probe.stream;
     let fps = (stream.fps.as_f64().round() as u32).clamp(1, 240);
     let width = stream.width.min(16_384);
@@ -3425,7 +3533,11 @@ fn probe_to_asset(id: u64, name: String, path: &Path, probe: &crate::ffi::MediaP
             range: stream.range,
         }),
         has_audio: probe.has_audio,
-        sample_rate_hz: if probe.has_audio { stream.sample_rate_hz } else { 0 },
+        sample_rate_hz: if probe.has_audio {
+            stream.sample_rate_hz
+        } else {
+            0
+        },
         channels: if probe.has_audio { stream.channels } else { 0 },
         proxy_path: None,
     }
@@ -3459,7 +3571,9 @@ fn probe_media_asset(path: &Path, id: u64) -> Result<MediaAsset, String> {
     }
     if let Some(format) = ImageFormat::from_extension(&ext) {
         if format == ImageFormat::Raw {
-            return Err("Camera RAW needs a native demosaic library and is not supported yet".to_owned());
+            return Err(
+                "Camera RAW needs a native demosaic library and is not supported yet".to_owned(),
+            );
         }
         let (w, h) = image::image_dimensions(path).map_err(|e| e.to_string())?;
         return Ok(MediaAsset {

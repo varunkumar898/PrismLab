@@ -3,6 +3,7 @@
 //! audit), asset library records/versions/search/tags/presets/thumbnails/manifest persistence,
 //! plus fuzz-style parser hardening over manifests, asset libraries and base64 payloads.
 
+use nle_core::EditorEngine;
 use nle_core::assets::{
     AssetError, AssetKind, AssetLibrary, AssetRecord, AssetVersion, MAX_ASSET_VERSIONS,
     MAX_LIBRARY_BYTES,
@@ -15,7 +16,6 @@ use nle_core::plugins::{
     PluginRegistry, PluginRequest, base64_decode, base64_encode, discover_plugins,
     sample_plugin_manifest, sample_worker_filename,
 };
-use nle_core::EditorEngine;
 use proptest::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,13 @@ fn write_worker_bundle(
     Ok(bundle)
 }
 
-fn manifest_json(id: &str, name: &str, license: &str, entry: Option<&str>, timeout_ms: Option<u64>) -> String {
+fn manifest_json(
+    id: &str,
+    name: &str,
+    license: &str,
+    entry: Option<&str>,
+    timeout_ms: Option<u64>,
+) -> String {
     serde_json::json!({
         "id": id,
         "name": name,
@@ -108,15 +114,17 @@ fn plugin_manifest_validation_timeout_and_license_audit() {
     assert_eq!(DEFAULT_PLUGIN_TIMEOUT, Duration::from_secs(5));
 
     // Defaults: empty capabilities, default version, optional entry/timeout.
-    let minimal: PluginManifest = serde_json::from_str(
-        r#"{"id":"com.min","name":"Minimal","vendor":"V","version":"1.0.0"}"#,
-    )
-    .unwrap_or_else(|_| base_manifest());
+    let minimal: PluginManifest =
+        serde_json::from_str(r#"{"id":"com.min","name":"Minimal","vendor":"V","version":"1.0.0"}"#)
+            .unwrap_or_else(|_| base_manifest());
     assert!(minimal.capabilities.is_empty());
     assert_eq!(minimal.entry, None);
     assert_eq!(minimal.timeout_ms, None);
     assert!(minimal.validate().is_ok());
-    assert!(minimal.license_needs_review(), "missing license requires review");
+    assert!(
+        minimal.license_needs_review(),
+        "missing license requires review"
+    );
 
     // Valid manifest passes, semantic-version variants with pre-release/build metadata pass.
     let base = base_manifest();
@@ -124,28 +132,82 @@ fn plugin_manifest_validation_timeout_and_license_audit() {
     for version in ["0.0.0", "1.0.0-beta", "1.0.0+build.7", "01.02.03"] {
         let mut m = base.clone();
         m.version = version.to_owned();
-        assert!(m.validate().is_ok(), "version '{version}' should be accepted");
+        assert!(
+            m.validate().is_ok(),
+            "version '{version}' should be accepted"
+        );
     }
 
     // Identity fields are required and bounded.
     for (mutate, label) in [
-        (Box::new(|m: &mut PluginManifest| m.id.clear()) as Box<dyn Fn(&mut PluginManifest)>, "empty id"),
-        (Box::new(|m: &mut PluginManifest| m.id = "   ".to_owned()), "blank id"),
-        (Box::new(|m: &mut PluginManifest| m.id = "i".repeat(257)), "long id"),
-        (Box::new(|m: &mut PluginManifest| m.name.clear()), "empty name"),
-        (Box::new(|m: &mut PluginManifest| m.name = "n".repeat(257)), "long name"),
-        (Box::new(|m: &mut PluginManifest| m.vendor.clear()), "empty vendor"),
-        (Box::new(|m: &mut PluginManifest| m.version = "1.0".to_owned()), "two-part version"),
-        (Box::new(|m: &mut PluginManifest| m.version = "1.0.0.0".to_owned()), "four-part version"),
-        (Box::new(|m: &mut PluginManifest| m.version = "v1.0.0".to_owned()), "prefixed version"),
-        (Box::new(|m: &mut PluginManifest| m.version = "1.x.0".to_owned()), "non-numeric version"),
-        (Box::new(|m: &mut PluginManifest| m.version.clear()), "empty version"),
-        (Box::new(|m: &mut PluginManifest| m.capabilities = vec!["cap".to_owned(); 129]), "too many capabilities"),
-        (Box::new(|m: &mut PluginManifest| m.entry = Some("../escape.exe".to_owned())), "parent traversal"),
-        (Box::new(|m: &mut PluginManifest| m.entry = Some("bin/../../escape.exe".to_owned())), "nested traversal"),
-        (Box::new(|m: &mut PluginManifest| m.entry = Some(String::new())), "empty entry"),
-        (Box::new(|m: &mut PluginManifest| m.entry = Some("   ".to_owned())), "blank entry"),
-        (Box::new(|m: &mut PluginManifest| m.entry = Some("bin/work\0er.exe".to_owned())), "nul entry"),
+        (
+            Box::new(|m: &mut PluginManifest| m.id.clear()) as Box<dyn Fn(&mut PluginManifest)>,
+            "empty id",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.id = "   ".to_owned()),
+            "blank id",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.id = "i".repeat(257)),
+            "long id",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.name.clear()),
+            "empty name",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.name = "n".repeat(257)),
+            "long name",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.vendor.clear()),
+            "empty vendor",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.version = "1.0".to_owned()),
+            "two-part version",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.version = "1.0.0.0".to_owned()),
+            "four-part version",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.version = "v1.0.0".to_owned()),
+            "prefixed version",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.version = "1.x.0".to_owned()),
+            "non-numeric version",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.version.clear()),
+            "empty version",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.capabilities = vec!["cap".to_owned(); 129]),
+            "too many capabilities",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.entry = Some("../escape.exe".to_owned())),
+            "parent traversal",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.entry = Some("bin/../../escape.exe".to_owned())),
+            "nested traversal",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.entry = Some(String::new())),
+            "empty entry",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.entry = Some("   ".to_owned())),
+            "blank entry",
+        ),
+        (
+            Box::new(|m: &mut PluginManifest| m.entry = Some("bin/work\0er.exe".to_owned())),
+            "nul entry",
+        ),
         (
             Box::new(|m: &mut PluginManifest| {
                 m.entry = Some(if cfg!(windows) {
@@ -207,20 +269,35 @@ fn plugin_manifest_validation_timeout_and_license_audit() {
     ] {
         let mut m = base.clone();
         m.license = license.to_owned();
-        assert_eq!(m.license_needs_review(), needs_review, "license '{license}'");
+        assert_eq!(
+            m.license_needs_review(),
+            needs_review,
+            "license '{license}'"
+        );
     }
 
     // Errors render readable messages.
     let err = PluginError::InvalidManifest("bad".to_owned());
     assert!(err.to_string().contains("invalid plugin manifest"));
-    assert!(PluginError::Timeout(Duration::from_millis(250))
-        .to_string()
-        .contains("timed out"));
-    assert!(PluginError::Crashed(Some(9)).to_string().contains("exit code 9"));
+    assert!(
+        PluginError::Timeout(Duration::from_millis(250))
+            .to_string()
+            .contains("timed out")
+    );
+    assert!(
+        PluginError::Crashed(Some(9))
+            .to_string()
+            .contains("exit code 9")
+    );
     assert!(PluginError::Crashed(None).to_string().contains("signal"));
-    assert!(PluginError::TooLarge { bytes: 10, limit: 5 }
+    assert!(
+        PluginError::TooLarge {
+            bytes: 10,
+            limit: 5
+        }
         .to_string()
-        .contains("limit 5"));
+        .contains("limit 5")
+    );
 }
 
 #[test]
@@ -242,18 +319,35 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     fs::create_dir_all(scan.join("Worker.prismlab-plugin"))?;
     fs::write(
         scan.join("Worker.prismlab-plugin").join("manifest.json"),
-        manifest_json("com.example.worker", "Worker FX", "MIT", Some("worker.exe"), None),
+        manifest_json(
+            "com.example.worker",
+            "Worker FX",
+            "MIT",
+            Some("worker.exe"),
+            None,
+        ),
     )?;
-    fs::write(scan.join("Worker.prismlab-plugin").join("worker.exe"), b"stub")?;
+    fs::write(
+        scan.join("Worker.prismlab-plugin").join("worker.exe"),
+        b"stub",
+    )?;
     // Plain directory with manifest.json and a bundle with a nested Contents/manifest.json.
     fs::create_dir_all(scan.join("ManifestDir"))?;
     fs::write(
         scan.join("ManifestDir").join("manifest.json"),
-        manifest_json("com.example.manifestdir", "Manifest Dir", "Apache-2.0", None, None),
+        manifest_json(
+            "com.example.manifestdir",
+            "Manifest Dir",
+            "Apache-2.0",
+            None,
+            None,
+        ),
     )?;
     fs::create_dir_all(scan.join("ContentsBundle.prismlab-plugin").join("Contents"))?;
     fs::write(
-        scan.join("ContentsBundle.prismlab-plugin").join("Contents").join("manifest.json"),
+        scan.join("ContentsBundle.prismlab-plugin")
+            .join("Contents")
+            .join("manifest.json"),
         manifest_json("com.example.contents", "Contents Bundle", "MIT", None, None),
     )?;
     // VST3 bundle with an open manifest carrying a proprietary license.
@@ -279,7 +373,10 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     )?;
     // Malformed manifest -> fallback entry carrying the parse error.
     fs::create_dir_all(scan.join("Bad.prismlab-plugin"))?;
-    fs::write(scan.join("Bad.prismlab-plugin").join("manifest.json"), "{ not json")?;
+    fs::write(
+        scan.join("Bad.prismlab-plugin").join("manifest.json"),
+        "{ not json",
+    )?;
     // Oversized manifest -> fallback entry with a size-limit error.
     fs::create_dir_all(scan.join("Huge.prismlab-plugin"))?;
     fs::write(
@@ -289,7 +386,8 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     // Manifest that fails validation (bad semver) -> fallback entry.
     fs::create_dir_all(scan.join("BadVersion.prismlab-plugin"))?;
     fs::write(
-        scan.join("BadVersion.prismlab-plugin").join("manifest.json"),
+        scan.join("BadVersion.prismlab-plugin")
+            .join("manifest.json"),
         r#"{"id":"com.bad.version","name":"Bad Version","version":"1.x","vendor":"V","license":"MIT"}"#,
     )?;
 
@@ -321,8 +419,14 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     let worker = find("com.example.worker").ok_or("worker entry missing")?;
     assert_eq!(worker.format, PluginFormat::PrismLabWorker);
     assert_eq!(worker.format.label(), "PrismLab Worker");
-    assert!(worker.enabled, "entry-declaring worker enables at discovery");
-    assert_eq!(worker.worker_program(), Some(worker.path.join("worker.exe")));
+    assert!(
+        worker.enabled,
+        "entry-declaring worker enables at discovery"
+    );
+    assert_eq!(
+        worker.worker_program(),
+        Some(worker.path.join("worker.exe"))
+    );
     assert_eq!(worker.last_error, None);
 
     let manifest_dir = find("com.example.manifestdir").ok_or("manifest dir entry missing")?;
@@ -336,7 +440,10 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     assert_eq!(proprietary.format, PluginFormat::Vst3);
     assert_eq!(proprietary.manifest.name, "Acme Pro");
     assert_eq!(proprietary.manifest.version, "2.5.0");
-    assert_eq!(proprietary.manifest.effective_timeout(), Duration::from_millis(1500));
+    assert_eq!(
+        proprietary.manifest.effective_timeout(),
+        Duration::from_millis(1500)
+    );
     assert!(!proprietary.enabled);
 
     let implicit = find("Implicit.prismlab-plugin").ok_or("implicit id fallback missing")?;
@@ -355,7 +462,10 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
         assert_eq!(entry.manifest.vendor, "Unknown");
         assert_eq!(entry.manifest.entry, None);
         let error = entry.last_error.as_deref().unwrap_or("");
-        assert!(error.contains(needle), "fallback {fallback_id} error '{error}' should contain '{needle}'");
+        assert!(
+            error.contains(needle),
+            "fallback {fallback_id} error '{error}' should contain '{needle}'"
+        );
     }
     assert!(find("ofx-fake-ofx-bundle").is_some());
     assert!(!entries.iter().any(|e| e.manifest.name == "RandomFolder"));
@@ -366,37 +476,80 @@ fn plugin_discovery_detects_formats_fallbacks_dedupes_and_preserves_enabled_stat
     registry.refresh();
     assert_eq!(registry.entries.len(), entries.len());
     let warnings = registry.license_warnings();
-    assert!(warnings.iter().any(|w| w.contains("ofx-fake-ofx-bundle") && w.contains("<no license declared>")));
-    assert!(warnings.iter().any(|w| w.contains("Acme Pro (com.acme.proprietary)") && w.contains("license Proprietary requires review")));
-    assert!(warnings.iter().any(|w| w.contains("Invalid plugin bundle (Bad.prismlab-plugin)")));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("ofx-fake-ofx-bundle") && w.contains("<no license declared>"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("Acme Pro (com.acme.proprietary)")
+                && w.contains("license Proprietary requires review"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("Invalid plugin bundle (Bad.prismlab-plugin)"))
+    );
     assert!(!warnings.iter().any(|w| w.contains("com.example.worker")));
-    assert!(!warnings.iter().any(|w| w.contains("com.acme") && w.contains("MIT")));
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.contains("com.acme") && w.contains("MIT"))
+    );
     let licenses = registry.license_list();
     assert!(licenses.contains(&("Worker FX".to_owned(), "1.0.0".to_owned(), "MIT".to_owned())));
-    assert!(licenses.contains(&("Verb.vst3".to_owned(), "0.0.0".to_owned(), "<none>".to_owned())));
-    assert!(licenses.contains(&("Acme Pro".to_owned(), "2.5.0".to_owned(), "Proprietary".to_owned())));
+    assert!(licenses.contains(&(
+        "Verb.vst3".to_owned(),
+        "0.0.0".to_owned(),
+        "<none>".to_owned()
+    )));
+    assert!(licenses.contains(&(
+        "Acme Pro".to_owned(),
+        "2.5.0".to_owned(),
+        "Proprietary".to_owned()
+    )));
 
     // Enable/disable rules: no entry worker can be toggled, invalid/fallback entries cannot.
     assert!(!registry.set_enabled("Bad.prismlab-plugin", true));
     assert!(!registry.set_enabled("unknown.id", true));
     assert!(registry.set_enabled("com.acme.proprietary", true));
-    assert_eq!(registry.get("com.acme.proprietary").map(|e| e.enabled), Some(true));
+    assert_eq!(
+        registry.get("com.acme.proprietary").map(|e| e.enabled),
+        Some(true)
+    );
     assert!(registry.set_enabled("com.example.worker", false));
-    assert_eq!(registry.get("com.example.worker").map(|e| e.enabled), Some(false));
+    assert_eq!(
+        registry.get("com.example.worker").map(|e| e.enabled),
+        Some(false)
+    );
 
     // Refresh preserves disabled state for known ids with entries...
     registry.refresh();
-    assert_eq!(registry.get("com.example.worker").map(|e| e.enabled), Some(false));
+    assert_eq!(
+        registry.get("com.example.worker").map(|e| e.enabled),
+        Some(false)
+    );
     // ...re-enables when it was enabled and still has an entry...
     assert!(registry.set_enabled("com.example.worker", true));
     registry.refresh();
-    assert_eq!(registry.get("com.example.worker").map(|e| e.enabled), Some(true));
+    assert_eq!(
+        registry.get("com.example.worker").map(|e| e.enabled),
+        Some(true)
+    );
     // ...and never keeps a native bundle enabled across refresh because it has no isolated entry.
     registry.refresh();
     assert!(registry.set_enabled("ofx-fake-ofx-bundle", true));
-    assert_eq!(registry.get("ofx-fake-ofx-bundle").map(|e| e.enabled), Some(true));
+    assert_eq!(
+        registry.get("ofx-fake-ofx-bundle").map(|e| e.enabled),
+        Some(true)
+    );
     registry.refresh();
-    assert_eq!(registry.get("ofx-fake-ofx-bundle").map(|e| e.enabled), Some(false));
+    assert_eq!(
+        registry.get("ofx-fake-ofx-bundle").map(|e| e.enabled),
+        Some(false)
+    );
 
     // Deduplication across search directories: the first search directory wins.
     let dup_a = root.join("dup_a");
@@ -428,11 +581,18 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     let root = temp_dir("invoke")?;
 
     // ---- Primary registry: sample worker bundle copied from the built binary ----
-    let bundle = write_worker_bundle(&root, "sample.prismlab-plugin", &sample_manifest_text(), true)?;
+    let bundle = write_worker_bundle(
+        &root,
+        "sample.prismlab-plugin",
+        &sample_manifest_text(),
+        true,
+    )?;
     assert!(bundle.join(sample_worker_filename()).is_file());
     let mut registry = PluginRegistry::new(vec![root.clone()]);
     registry.refresh();
-    let entry = registry.get(SAMPLE_ID).ok_or("sample worker was not discovered")?;
+    let entry = registry
+        .get(SAMPLE_ID)
+        .ok_or("sample worker was not discovered")?;
     assert_eq!(entry.format, PluginFormat::PrismLabWorker);
     assert!(entry.enabled);
     assert_eq!(entry.last_error, None);
@@ -449,13 +609,22 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     assert_eq!(echo.error, None);
     assert_eq!(echo.payload, echo_payload);
     // bounds shares the echo implementation; missing payload defaults to null.
-    let bounds = registry.invoke(SAMPLE_ID, &PluginRequest::new("bounds", serde_json::Value::Null))?;
+    let bounds = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("bounds", serde_json::Value::Null),
+    )?;
     assert_eq!(bounds.payload, serde_json::Value::Null);
 
     // pixel: inverts RGB, preserves alpha, clamps channels to 0..=255.
-    let pixel = registry.invoke(SAMPLE_ID, &PluginRequest::new("pixel", serde_json::json!([10, 20, 30, 200])))?;
+    let pixel = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("pixel", serde_json::json!([10, 20, 30, 200])),
+    )?;
     assert_eq!(pixel.payload, serde_json::json!([245, 235, 225, 200]));
-    let clamped = registry.invoke(SAMPLE_ID, &PluginRequest::new("pixel", serde_json::json!([0, 300, -5, 128])))?;
+    let clamped = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("pixel", serde_json::json!([0, 300, -5, 128])),
+    )?;
     // 300 clamps to 255 -> 0; missing/invalid (-5) reads as 0 -> 255.
     assert_eq!(clamped.payload, serde_json::json!([255, 0, 255, 128]));
 
@@ -484,9 +653,19 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     let second_bytes = base64_decode(second.payload["rgba_base64"].as_str().unwrap_or(""))?;
     assert_eq!(second_bytes, rgba);
     // Missing or malformed RGBA payloads are rejected by the worker (and quarantine the plugin).
-    let missing = registry.invoke(SAMPLE_ID, &PluginRequest::new("invert", serde_json::json!({})));
-    assert!(matches!(missing, Err(PluginError::Rejected(ref m)) if m.contains("missing rgba_base64")));
-    assert!(registry.get(SAMPLE_ID).and_then(|e| e.last_error.as_deref()).is_some());
+    let missing = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("invert", serde_json::json!({})),
+    );
+    assert!(
+        matches!(missing, Err(PluginError::Rejected(ref m)) if m.contains("missing rgba_base64"))
+    );
+    assert!(
+        registry
+            .get(SAMPLE_ID)
+            .and_then(|e| e.last_error.as_deref())
+            .is_some()
+    );
     // While quarantined, further invocations are rejected without spawning.
     let quarantined = registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!(1)));
     assert!(matches!(quarantined, Err(PluginError::Rejected(ref m)) if m.contains("quarantined")));
@@ -494,10 +673,16 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     assert!(!registry.clear_error("com.example.missing"));
 
     // fail op: worker reports ok=false -> structured Rejected error, plugin quarantined.
-    let failed = registry.invoke(SAMPLE_ID, &PluginRequest::new("fail", serde_json::Value::Null));
+    let failed = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("fail", serde_json::Value::Null),
+    );
     match failed {
         Err(PluginError::Rejected(message)) => {
-            assert!(message.contains("sample plugin rejected the request"), "{message}");
+            assert!(
+                message.contains("sample plugin rejected the request"),
+                "{message}"
+            );
         }
         other => return Err(format!("expected Rejected for fail op, got {other:?}").into()),
     }
@@ -505,27 +690,47 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
         .get(SAMPLE_ID)
         .and_then(|e| e.last_error.clone())
         .unwrap_or_default();
-    assert!(error_text.contains("sample plugin rejected"), "{error_text}");
+    assert!(
+        error_text.contains("sample plugin rejected"),
+        "{error_text}"
+    );
     assert!(registry.clear_error(SAMPLE_ID));
 
     // Unknown op is rejected by the worker.
-    let unknown_op = registry.invoke(SAMPLE_ID, &PluginRequest::new("bogus", serde_json::Value::Null));
-    assert!(matches!(unknown_op, Err(PluginError::Rejected(ref m)) if m.contains("unknown op 'bogus'")));
+    let unknown_op = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("bogus", serde_json::Value::Null),
+    );
+    assert!(
+        matches!(unknown_op, Err(PluginError::Rejected(ref m)) if m.contains("unknown op 'bogus'"))
+    );
     assert!(registry.clear_error(SAMPLE_ID));
 
     // crash op: non-zero exit is contained as Crashed and the plugin stays quarantined.
-    let crashed = registry.invoke(SAMPLE_ID, &PluginRequest::new("crash", serde_json::Value::Null));
-    assert!(matches!(crashed, Err(PluginError::Crashed(Some(17)))), "got {crashed:?}");
+    let crashed = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("crash", serde_json::Value::Null),
+    );
+    assert!(
+        matches!(crashed, Err(PluginError::Crashed(Some(17)))),
+        "got {crashed:?}"
+    );
     let crash_error = registry
         .get(SAMPLE_ID)
         .and_then(|e| e.last_error.clone())
         .unwrap_or_default();
     assert!(crash_error.contains("crashed"), "{crash_error}");
-    let after_crash = registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!("x")));
+    let after_crash = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("echo", serde_json::json!("x")),
+    );
     assert!(matches!(after_crash, Err(PluginError::Rejected(_))));
     assert!(registry.clear_error(SAMPLE_ID));
     // The host remains fully usable after containment.
-    let recovered = registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!("alive")))?;
+    let recovered = registry.invoke(
+        SAMPLE_ID,
+        &PluginRequest::new("echo", serde_json::json!("alive")),
+    )?;
     assert_eq!(recovered.payload, serde_json::json!("alive"));
 
     // Disabled plugins reject invocation; re-enabling restores it.
@@ -533,12 +738,18 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     let disabled = registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!(1)));
     assert!(matches!(disabled, Err(PluginError::Rejected(ref m)) if m.contains("disabled")));
     assert!(registry.set_enabled(SAMPLE_ID, true));
-    let enabled_again = registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!(2)))?;
+    let enabled_again =
+        registry.invoke(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!(2)))?;
     assert_eq!(enabled_again.payload, serde_json::json!(2));
 
     // Unknown plugin id is rejected.
-    let unknown_plugin = registry.invoke("com.example.missing", &PluginRequest::new("echo", serde_json::json!(1)));
-    assert!(matches!(unknown_plugin, Err(PluginError::Rejected(ref m)) if m.contains("not installed")));
+    let unknown_plugin = registry.invoke(
+        "com.example.missing",
+        &PluginRequest::new("echo", serde_json::json!(1)),
+    );
+    assert!(
+        matches!(unknown_plugin, Err(PluginError::Rejected(ref m)) if m.contains("not installed"))
+    );
 
     // Native bundle without worker entry cannot be invoked.
     let native_dir = root.join("Native.ofx.bundle");
@@ -547,30 +758,50 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     let native_id = "ofx-native-ofx-bundle";
     assert!(registry.set_enabled(native_id, true));
     let no_worker = registry.invoke(native_id, &PluginRequest::new("echo", serde_json::json!(1)));
-    assert!(matches!(no_worker, Err(PluginError::Rejected(ref m)) if m.contains("no isolated worker entry")));
+    assert!(
+        matches!(no_worker, Err(PluginError::Rejected(ref m)) if m.contains("no isolated worker entry"))
+    );
 
     // ---- Missing worker program: discovery marks enabled, set_enabled validates and quarantines ----
     let missing_dir = root.join("missing");
     write_worker_bundle(
         &missing_dir,
         "absent.prismlab-plugin",
-        &manifest_json("com.example.absent", "Absent Worker", "MIT", Some(&sample_worker_filename()), None),
+        &manifest_json(
+            "com.example.absent",
+            "Absent Worker",
+            "MIT",
+            Some(&sample_worker_filename()),
+            None,
+        ),
         false,
     )?;
     let mut missing_registry = PluginRegistry::new(vec![missing_dir.clone()]);
     missing_registry.refresh();
     let absent_id = "com.example.absent";
-    assert_eq!(missing_registry.get(absent_id).map(|e| e.enabled), Some(true));
-    assert!(!missing_registry.set_enabled(absent_id, true), "missing worker must fail validation");
+    assert_eq!(
+        missing_registry.get(absent_id).map(|e| e.enabled),
+        Some(true)
+    );
+    assert!(
+        !missing_registry.set_enabled(absent_id, true),
+        "missing worker must fail validation"
+    );
     let absent_error = missing_registry
         .get(absent_id)
         .and_then(|e| e.last_error.clone())
         .unwrap_or_default();
     assert!(absent_error.contains("was not found"), "{absent_error}");
-    assert!(!missing_registry.set_enabled(absent_id, false), "quarantined entries cannot be toggled");
+    assert!(
+        !missing_registry.set_enabled(absent_id, false),
+        "quarantined entries cannot be toggled"
+    );
     assert!(missing_registry.clear_error(absent_id));
     assert!(missing_registry.set_enabled(absent_id, false));
-    assert_eq!(missing_registry.get(absent_id).map(|e| e.enabled), Some(false));
+    assert_eq!(
+        missing_registry.get(absent_id).map(|e| e.enabled),
+        Some(false)
+    );
     // program that does not exist is reported by the low-level helper without spawning.
     let direct = nle_core::plugins::invoke_worker(
         &missing_dir.join("nope.exe"),
@@ -598,21 +829,32 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
     slow_registry.refresh();
     let slow_id = "com.example.slow";
     assert_eq!(
-        slow_registry.get(slow_id).map(|e| e.manifest.effective_timeout()),
+        slow_registry
+            .get(slow_id)
+            .map(|e| e.manifest.effective_timeout()),
         Some(Duration::from_millis(150))
     );
     // A short call completes normally.
-    let quick = slow_registry.invoke(slow_id, &PluginRequest::new("sleep", serde_json::json!({"ms": 5})))?;
+    let quick = slow_registry.invoke(
+        slow_id,
+        &PluginRequest::new("sleep", serde_json::json!({"ms": 5})),
+    )?;
     assert_eq!(quick.payload, serde_json::json!({"ms": 5}));
     // A 3-second sleep exceeds the 150 ms budget and is terminated well before it would finish.
     let started = Instant::now();
-    let timed_out = slow_registry.invoke(slow_id, &PluginRequest::new("sleep", serde_json::json!({"ms": 3000})));
+    let timed_out = slow_registry.invoke(
+        slow_id,
+        &PluginRequest::new("sleep", serde_json::json!({"ms": 3000})),
+    );
     let elapsed = started.elapsed();
     match timed_out {
         Err(PluginError::Timeout(d)) => assert_eq!(d, Duration::from_millis(150)),
         other => return Err(format!("expected Timeout(150ms), got {other:?}").into()),
     }
-    assert!(elapsed < Duration::from_millis(2500), "timeout should kill promptly, took {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(2500),
+        "timeout should kill promptly, took {elapsed:?}"
+    );
     let timeout_error = slow_registry
         .get(slow_id)
         .and_then(|e| e.last_error.clone())
@@ -624,7 +866,10 @@ fn plugin_worker_invokes_ops_contains_failures_crashes_and_timeouts()
         Err(PluginError::Rejected(_))
     ));
     assert!(slow_registry.clear_error(slow_id));
-    let after_timeout = slow_registry.invoke(slow_id, &PluginRequest::new("echo", serde_json::json!("ok")))?;
+    let after_timeout = slow_registry.invoke(
+        slow_id,
+        &PluginRequest::new("echo", serde_json::json!("ok")),
+    )?;
     assert_eq!(after_timeout.payload, serde_json::json!("ok"));
 
     fs::remove_dir_all(&root)?;
@@ -644,7 +889,11 @@ fn base64_codec_roundtrips_and_rejects_malformed_input() -> Result<(), Box<dyn s
         ("foobar", "Zm9vYmFy"),
     ] {
         assert_eq!(base64_encode(raw.as_bytes()), expected, "encode '{raw}'");
-        assert_eq!(base64_decode(expected)?, raw.as_bytes(), "decode '{expected}'");
+        assert_eq!(
+            base64_decode(expected)?,
+            raw.as_bytes(),
+            "decode '{expected}'"
+        );
     }
     // Every byte value survives a roundtrip, and whitespace is ignored on decode.
     let all_bytes: Vec<u8> = (0..=255_u8).collect();
@@ -654,9 +903,14 @@ fn base64_codec_roundtrips_and_rejects_malformed_input() -> Result<(), Box<dyn s
     assert_eq!(base64_decode(&with_whitespace)?, all_bytes);
 
     // Malformed inputs are rejected with structured errors.
-    for bad in ["abc", "!!!!", "Zg==Zg==", "Z===", "Zg=a", "A===", "====", "Zm9v!"] {
+    for bad in [
+        "abc", "!!!!", "Zg==Zg==", "Z===", "Zg=a", "A===", "====", "Zm9v!",
+    ] {
         let result = base64_decode(bad);
-        assert!(matches!(result, Err(PluginError::MalformedResponse(_))), "'{bad}' should fail");
+        assert!(
+            matches!(result, Err(PluginError::MalformedResponse(_))),
+            "'{bad}' should fail"
+        );
     }
     // Length overflow: three bytes -> four chars, two bytes -> padded, one byte -> double padded.
     assert_eq!(base64_encode(&[255, 255, 255]), "////");
@@ -666,10 +920,16 @@ fn base64_codec_roundtrips_and_rejects_malformed_input() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn engine_plugin_search_invoke_and_asset_library_integration() -> Result<(), Box<dyn std::error::Error>> {
+fn engine_plugin_search_invoke_and_asset_library_integration()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = temp_dir("engine")?;
     let search = root.join("plugins");
-    let bundle = write_worker_bundle(&search, "sample.prismlab-plugin", &sample_manifest_text(), true)?;
+    let bundle = write_worker_bundle(
+        &search,
+        "sample.prismlab-plugin",
+        &sample_manifest_text(),
+        true,
+    )?;
     assert!(bundle.join("manifest.json").is_file());
 
     let mut engine = EditorEngine::new_demo()?;
@@ -684,7 +944,10 @@ fn engine_plugin_search_invoke_and_asset_library_integration() -> Result<(), Box
         "{status_after_scan}"
     );
     assert_eq!(engine.plugin_registry().search_dirs, vec![search.clone()]);
-    let entry = engine.plugin_registry().get(SAMPLE_ID).ok_or("engine did not register sample worker")?;
+    let entry = engine
+        .plugin_registry()
+        .get(SAMPLE_ID)
+        .ok_or("engine did not register sample worker")?;
     assert!(entry.enabled);
 
     // Adding the same directory again does not duplicate the search dir or entries.
@@ -693,39 +956,67 @@ fn engine_plugin_search_invoke_and_asset_library_integration() -> Result<(), Box
     assert_eq!(engine.plugin_registry().entries.len(), 1);
 
     // Successful invoke updates the status line and returns the worker payload.
-    let echoed = engine.invoke_plugin(SAMPLE_ID, &PluginRequest::new("echo", serde_json::json!({"k": "v"})))?;
+    let echoed = engine.invoke_plugin(
+        SAMPLE_ID,
+        &PluginRequest::new("echo", serde_json::json!({"k": "v"})),
+    )?;
     assert_eq!(echoed.payload, serde_json::json!({"k": "v"}));
     let status_after_ok = engine.snapshot().last_status;
-    assert!(status_after_ok.contains("completed 'echo'"), "{status_after_ok}");
+    assert!(
+        status_after_ok.contains("completed 'echo'"),
+        "{status_after_ok}"
+    );
 
     // Failed invoke (crash) surfaces the error and updates the status line.
-    let crashed = engine.invoke_plugin(SAMPLE_ID, &PluginRequest::new("crash", serde_json::Value::Null));
+    let crashed = engine.invoke_plugin(
+        SAMPLE_ID,
+        &PluginRequest::new("crash", serde_json::Value::Null),
+    );
     assert!(matches!(crashed, Err(PluginError::Crashed(Some(17)))));
     let status_after_crash = engine.snapshot().last_status;
-    assert!(status_after_crash.contains("failed") && status_after_crash.contains("crashed"), "{status_after_crash}");
+    assert!(
+        status_after_crash.contains("failed") && status_after_crash.contains("crashed"),
+        "{status_after_crash}"
+    );
 
     // Registry can be reset and refreshed; error state can be cleared through the public accessor.
     assert!(engine.plugin_registry_mut().clear_error(SAMPLE_ID));
     engine.refresh_plugins();
     let status_after_refresh = engine.snapshot().last_status;
-    assert!(status_after_refresh.contains("Discovered 1 plugin(s)"), "{status_after_refresh}");
-    let again = engine.invoke_plugin(SAMPLE_ID, &PluginRequest::new("pixel", serde_json::json!([0, 128, 255, 255])))?;
+    assert!(
+        status_after_refresh.contains("Discovered 1 plugin(s)"),
+        "{status_after_refresh}"
+    );
+    let again = engine.invoke_plugin(
+        SAMPLE_ID,
+        &PluginRequest::new("pixel", serde_json::json!([0, 128, 255, 255])),
+    )?;
     assert_eq!(again.payload, serde_json::json!([255, 127, 0, 255]));
 
     // Asset library attached to the engine persists records added through the mutable accessor.
     let asset_path = root.join("clip.mov");
     fs::write(&asset_path, b"placeholder")?;
     engine.asset_library_mut().add_asset(
-        AssetRecord::new("clip-001", "Interview A", AssetKind::Video, asset_path.clone())
-            .with_tags(&["interview", "camera-a"])
-            .with_license("CC-BY-4.0"),
+        AssetRecord::new(
+            "clip-001",
+            "Interview A",
+            AssetKind::Video,
+            asset_path.clone(),
+        )
+        .with_tags(&["interview", "camera-a"])
+        .with_license("CC-BY-4.0"),
     )?;
-    let stored = engine.asset_library().get("clip-001").ok_or("asset missing from engine library")?;
+    let stored = engine
+        .asset_library()
+        .get("clip-001")
+        .ok_or("asset missing from engine library")?;
     assert_eq!(stored.path, asset_path);
     assert_eq!(stored.current_version, 1);
     assert_eq!(engine.asset_library().search("interview a").len(), 1);
     // A default export preset is accepted into the engine library.
-    engine.asset_library_mut().add_preset(ExportPreset::default())?;
+    engine
+        .asset_library_mut()
+        .add_preset(ExportPreset::default())?;
     assert_eq!(engine.asset_library().search_presets("master").len(), 1);
 
     // Empty engine starts clean.
@@ -743,9 +1034,14 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
     let root = temp_dir("assets")?;
 
     // Record construction and fluent helpers.
-    let record = AssetRecord::new("clip-001", "Interview A", AssetKind::Video, root.join("v1.mov"))
-        .with_tags(&["Interview", "camera-a", "4K"])
-        .with_license("CC-BY-4.0");
+    let record = AssetRecord::new(
+        "clip-001",
+        "Interview A",
+        AssetKind::Video,
+        root.join("v1.mov"),
+    )
+    .with_tags(&["Interview", "camera-a", "4K"])
+    .with_license("CC-BY-4.0");
     assert_eq!(record.tags, vec!["Interview", "camera-a", "4K"]);
     assert_eq!(record.license, "CC-BY-4.0");
     assert_eq!(record.current_version, 1);
@@ -802,11 +1098,19 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
     let mut invalid = record.clone();
     invalid.id = "clip-bad".to_owned();
     invalid.path = PathBuf::new();
-    assert!(matches!(library.add_asset(invalid), Err(AssetError::Invalid(_))));
+    assert!(matches!(
+        library.add_asset(invalid),
+        Err(AssetError::Invalid(_))
+    ));
     assert_eq!(library.assets.len(), 1);
 
     // Asset with an empty version list gets a synthesized initial version.
-    let mut no_versions = AssetRecord::new("audio-001", "Room Tone", AssetKind::Audio, root.join("tone.wav"));
+    let mut no_versions = AssetRecord::new(
+        "audio-001",
+        "Room Tone",
+        AssetKind::Audio,
+        root.join("tone.wav"),
+    );
     no_versions.versions.clear();
     library.add_asset(no_versions)?;
     let tone = library.get("audio-001").ok_or("audio asset missing")?;
@@ -823,7 +1127,12 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
         root.join("warm.cube"),
     ))?;
     // A record carrying a mangled versions list is rejected on add.
-    let mut too_many_versions = AssetRecord::new("v-many", "Many Versions", AssetKind::Other, root.join("x.bin"));
+    let mut too_many_versions = AssetRecord::new(
+        "v-many",
+        "Many Versions",
+        AssetKind::Other,
+        root.join("x.bin"),
+    );
     too_many_versions.versions = vec![
         AssetVersion {
             version: 1,
@@ -832,7 +1141,10 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
         };
         MAX_ASSET_VERSIONS + 1
     ];
-    assert!(matches!(library.add_asset(too_many_versions), Err(AssetError::Invalid(_))));
+    assert!(matches!(
+        library.add_asset(too_many_versions),
+        Err(AssetError::Invalid(_))
+    ));
 
     // Version history: add_version makes the newest version current and returns its number.
     let v2 = library.add_version("clip-001", root.join("v2.mov"), "color pass")?;
@@ -856,14 +1168,22 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
     ));
     // checkout_version restores an earlier path/current_version; unknown ones are NotFound.
     library.checkout_version("clip-001", 1)?;
-    let clip = library.get("clip-001").ok_or("clip missing after checkout")?;
+    let clip = library
+        .get("clip-001")
+        .ok_or("clip missing after checkout")?;
     assert_eq!(clip.current_version, 1);
     assert_eq!(clip.path, root.join("v1.mov"));
     // History is kept intact so you can jump forward again.
     library.checkout_version("clip-001", 3)?;
     assert_eq!(library.get("clip-001").map(|a| a.current_version), Some(3));
-    assert!(matches!(library.checkout_version("clip-001", 99), Err(AssetError::NotFound(_))));
-    assert!(matches!(library.checkout_version("missing", 1), Err(AssetError::NotFound(_))));
+    assert!(matches!(
+        library.checkout_version("clip-001", 99),
+        Err(AssetError::NotFound(_))
+    ));
+    assert!(matches!(
+        library.checkout_version("missing", 1),
+        Err(AssetError::NotFound(_))
+    ));
 
     // Search: id, name, kind label, license and tags (case-insensitive); blank returns everything.
     assert_eq!(library.search("").len(), 3);
@@ -871,19 +1191,41 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
     let ids = |results: Vec<&AssetRecord>| results.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(library.search("clip-001")), vec!["clip-001"]);
     assert_eq!(ids(library.search("INTERVIEW")), vec!["clip-001"]);
-    assert_eq!(ids(library.search("video")), vec!["clip-001"], "kind label search");
-    assert_eq!(ids(library.search("lut")), vec!["lut-001"], "kind label 'LUT'");
-    assert_eq!(ids(library.search("cc-by")), vec!["clip-001"], "license search");
+    assert_eq!(
+        ids(library.search("video")),
+        vec!["clip-001"],
+        "kind label search"
+    );
+    assert_eq!(
+        ids(library.search("lut")),
+        vec!["lut-001"],
+        "kind label 'LUT'"
+    );
+    assert_eq!(
+        ids(library.search("cc-by")),
+        vec!["clip-001"],
+        "license search"
+    );
     assert_eq!(ids(library.search("4k")), vec!["clip-001"], "tag search");
     assert_eq!(ids(library.search("warm teal")), vec!["lut-001"]);
     assert!(library.search("no-such-thing").is_empty());
 
     // Tag filtering requires every requested tag (case-insensitive).
-    assert_eq!(ids(library.filter_by_tags(&["interview", "CAMERA-A"])), vec!["clip-001"]);
+    assert_eq!(
+        ids(library.filter_by_tags(&["interview", "CAMERA-A"])),
+        vec!["clip-001"]
+    );
     assert_eq!(ids(library.filter_by_tags(&["4k"])), vec!["clip-001"]);
     assert!(library.filter_by_tags(&["interview", "missing"]).is_empty());
-    assert!(library.filter_by_tags(&["video"]).is_empty(), "kind is not a tag");
-    assert_eq!(library.filter_by_tags(&[]).len(), 3, "empty filter matches all");
+    assert!(
+        library.filter_by_tags(&["video"]).is_empty(),
+        "kind is not a tag"
+    );
+    assert_eq!(
+        library.filter_by_tags(&[]).len(),
+        3,
+        "empty filter matches all"
+    );
 
     // Export presets: add, replace by name, validate, and search.
     let preset = ExportPreset {
@@ -916,13 +1258,29 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
         width: 0,
         ..ExportPreset::default()
     };
-    assert!(matches!(library.add_preset(invalid_preset), Err(AssetError::Invalid(_))));
+    assert!(matches!(
+        library.add_preset(invalid_preset),
+        Err(AssetError::Invalid(_))
+    ));
     // Preset search by name, codec and container; blank returns all.
-    let preset_names = |results: Vec<&ExportPreset>| results.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
-    assert_eq!(preset_names(library.search_presets("")), vec!["YouTube 1080p", "PNG Stills"]);
-    assert_eq!(preset_names(library.search_presets("youtube")), vec!["YouTube 1080p"]);
-    assert_eq!(preset_names(library.search_presets("prores")), vec!["YouTube 1080p"]);
-    assert_eq!(preset_names(library.search_presets("pngsequence")), vec!["PNG Stills"]);
+    let preset_names =
+        |results: Vec<&ExportPreset>| results.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        preset_names(library.search_presets("")),
+        vec!["YouTube 1080p", "PNG Stills"]
+    );
+    assert_eq!(
+        preset_names(library.search_presets("youtube")),
+        vec!["YouTube 1080p"]
+    );
+    assert_eq!(
+        preset_names(library.search_presets("prores")),
+        vec!["YouTube 1080p"]
+    );
+    assert_eq!(
+        preset_names(library.search_presets("pngsequence")),
+        vec!["PNG Stills"]
+    );
     assert!(library.search_presets("missing").is_empty());
 
     // Manifest save/load roundtrip preserves every field (records, versions, presets).
@@ -948,7 +1306,10 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
     ));
     let corrupt = root.join("corrupt.json");
     fs::write(&corrupt, "{ definitely not json")?;
-    assert!(matches!(AssetLibrary::load_manifest(&corrupt), Err(AssetError::Json(_))));
+    assert!(matches!(
+        AssetLibrary::load_manifest(&corrupt),
+        Err(AssetError::Json(_))
+    ));
     let oversized = root.join("oversized.json");
     {
         let file = fs::File::create(&oversized)?;
@@ -959,7 +1320,9 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
             assert_eq!(limit, MAX_LIBRARY_BYTES);
             assert_eq!(bytes, MAX_LIBRARY_BYTES + 1);
         }
-        other => return Err(format!("expected TooLarge for oversized manifest, got {other:?}").into()),
+        other => {
+            return Err(format!("expected TooLarge for oversized manifest, got {other:?}").into());
+        }
     }
     // Duplicate ids inside a hand-written manifest are caught by validation on load.
     let dup_manifest = root.join("dup.json");
@@ -969,12 +1332,18 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
         "presets": []
     });
     fs::write(&dup_manifest, dup_json.to_string())?;
-    assert!(matches!(AssetLibrary::load_manifest(&dup_manifest), Err(AssetError::DuplicateId(_))));
+    assert!(matches!(
+        AssetLibrary::load_manifest(&dup_manifest),
+        Err(AssetError::DuplicateId(_))
+    ));
     // Saving a library with duplicate ids is refused and does not write a manifest.
     let mut broken = AssetLibrary::new("Broken");
     broken.assets = vec![record.clone(), record];
     let refusal_path = root.join("refused.json");
-    assert!(matches!(broken.save_manifest(&refusal_path), Err(AssetError::DuplicateId(_))));
+    assert!(matches!(
+        broken.save_manifest(&refusal_path),
+        Err(AssetError::DuplicateId(_))
+    ));
     assert!(!refusal_path.exists());
 
     // Error display strings are non-empty and descriptive.
@@ -1007,7 +1376,8 @@ fn asset_library_records_versions_search_tags_presets_and_manifest_roundtrip()
 }
 
 #[test]
-fn asset_thumbnail_generation_fits_bounds_and_reports_errors() -> Result<(), Box<dyn std::error::Error>> {
+fn asset_thumbnail_generation_fits_bounds_and_reports_errors()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = temp_dir("thumbs")?;
     let thumbs = root.join("thumbs");
     fs::create_dir_all(&thumbs)?;
@@ -1039,12 +1409,17 @@ fn asset_thumbnail_generation_fits_bounds_and_reports_errors() -> Result<(), Box
     let decoded = load_image_file(&wide_thumb)?;
     assert_eq!((decoded.width, decoded.height), (16, 8));
     assert_eq!(
-        library.get("clip/one two").and_then(|a| a.thumbnail.clone()),
+        library
+            .get("clip/one two")
+            .and_then(|a| a.thumbnail.clone()),
         Some(wide_thumb.clone())
     );
     // Downscaled pixels sample the source image (top-left stays dark, bottom-right brighter).
     assert_eq!(decoded.pixel(0, 0), wide.pixel(0, 0));
-    assert!(decoded.pixel(15, 7)[1] > 0, "decoded thumbnail should carry source colors");
+    assert!(
+        decoded.pixel(15, 7)[1] > 0,
+        "decoded thumbnail should carry source colors"
+    );
 
     // Tall image fits height instead of width.
     let mut tall = RgbaImage::new(32, 64, [10, 20, 30, 255]);
@@ -1069,7 +1444,12 @@ fn asset_thumbnail_generation_fits_bounds_and_reports_errors() -> Result<(), Box
     // With a large enough budget the thumbnail equals the source pixels exactly.
     assert_eq!(decoded_huge, wide);
     // The persisted thumbnail path updates the asset record each time.
-    assert_eq!(library.get("clip/one two").and_then(|a| a.thumbnail.clone()), Some(huge_budget));
+    assert_eq!(
+        library
+            .get("clip/one two")
+            .and_then(|a| a.thumbnail.clone()),
+        Some(huge_budget)
+    );
 
     // Error paths: empty source image, unknown asset id, missing thumbnails directory.
     let empty = RgbaImage::new(0, 0, [0, 0, 0, 0]);
@@ -1096,7 +1476,10 @@ fn asset_thumbnail_generation_fits_bounds_and_reports_errors() -> Result<(), Box
     // Restore the expected tall thumbnail state for the final assertions.
     let tall_thumb = library.generate_thumbnail("tall-001", &tall, &thumbs, 16)?;
     // A failed generation leaves the previous thumbnail untouched.
-    assert_eq!(library.get("tall-001").and_then(|a| a.thumbnail.clone()), Some(tall_thumb));
+    assert_eq!(
+        library.get("tall-001").and_then(|a| a.thumbnail.clone()),
+        Some(tall_thumb)
+    );
 
     fs::remove_dir_all(&root)?;
     Ok(())

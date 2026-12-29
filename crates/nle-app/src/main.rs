@@ -173,7 +173,10 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 
 /// Reads and parses exactly one HTTP/1.x request from `stream` using `httparse`.
 /// Returns `Ok(None)` when the peer closed the connection before sending anything.
-async fn read_request(stream: &mut TcpStream, cfg: &ServerConfig) -> Result<Option<Request>, RequestError> {
+async fn read_request(
+    stream: &mut TcpStream,
+    cfg: &ServerConfig,
+) -> Result<Option<Request>, RequestError> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let header_end = loop {
         if let Some(end) = find_header_end(&buf) {
@@ -331,7 +334,14 @@ async fn route(state: &AppState, req: &Request) -> HttpResponse {
         route_allows_post(path)
     } else {
         return HttpResponse::text(405, "text/plain; charset=utf-8", "method not allowed")
-            .with_header("Allow", if route_allows_get(path) { "GET" } else { "POST" });
+            .with_header(
+                "Allow",
+                if route_allows_get(path) {
+                    "GET"
+                } else {
+                    "POST"
+                },
+            );
     };
     if !allowed {
         let allow = if route_allows_get(path) && route_allows_post(path) {
@@ -346,7 +356,9 @@ async fn route(state: &AppState, req: &Request) -> HttpResponse {
     }
 
     match (method, path) {
-        ("GET", "/") => HttpResponse::text(200, "text/html; charset=utf-8", UI_HTML.as_bytes().to_vec()),
+        ("GET", "/") => {
+            HttpResponse::text(200, "text/html; charset=utf-8", UI_HTML.as_bytes().to_vec())
+        }
         ("GET", "/api/state") => {
             let engine = state.engine.lock().await;
             HttpResponse::json(200, &engine.snapshot())
@@ -356,17 +368,31 @@ async fn route(state: &AppState, req: &Request) -> HttpResponse {
             let engine = state.engine.lock().await;
             match engine.export_project_json() {
                 Ok(body) => HttpResponse::text(200, "application/json", body),
-                Err(err) => HttpResponse::text(500, "text/plain; charset=utf-8", format!("export error: {err}")),
+                Err(err) => HttpResponse::text(
+                    500,
+                    "text/plain; charset=utf-8",
+                    format!("export error: {err}"),
+                ),
             }
         }
         ("POST", "/api/project") => {
             let text = match std::str::from_utf8(&req.body) {
                 Ok(t) => t,
-                Err(_) => return HttpResponse::text(400, "text/plain; charset=utf-8", "project body is not UTF-8"),
+                Err(_) => {
+                    return HttpResponse::text(
+                        400,
+                        "text/plain; charset=utf-8",
+                        "project body is not UTF-8",
+                    );
+                }
             };
             let mut engine = state.engine.lock().await;
             if let Err(err) = engine.import_project_json(text) {
-                return HttpResponse::text(400, "text/plain; charset=utf-8", format!("invalid project: {err}"));
+                return HttpResponse::text(
+                    400,
+                    "text/plain; charset=utf-8",
+                    format!("invalid project: {err}"),
+                );
             }
             HttpResponse::json(200, &engine.snapshot())
         }
@@ -471,24 +497,43 @@ async fn route(state: &AppState, req: &Request) -> HttpResponse {
     }
 }
 
-async fn write_response(stream: &mut TcpStream, response: &HttpResponse, io_timeout: Duration) -> std::io::Result<()> {
+async fn write_response(
+    stream: &mut TcpStream,
+    response: &HttpResponse,
+    io_timeout: Duration,
+) -> std::io::Result<()> {
     let bytes = response.to_bytes();
     match timeout(io_timeout, stream.write_all(&bytes)).await {
         Ok(result) => result,
-        Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timed out")),
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "response write timed out",
+        )),
     }
 }
 
 fn error_response(err: &RequestError) -> HttpResponse {
     match err {
         RequestError::BadRequest(msg) => HttpResponse::text(400, "text/plain; charset=utf-8", *msg),
-        RequestError::HeadersTooLarge => HttpResponse::text(431, "text/plain; charset=utf-8", "request headers too large"),
-        RequestError::PayloadTooLarge => HttpResponse::text(413, "text/plain; charset=utf-8", "request body too large"),
-        RequestError::Timeout => HttpResponse::text(408, "text/plain; charset=utf-8", "request timed out"),
+        RequestError::HeadersTooLarge => HttpResponse::text(
+            431,
+            "text/plain; charset=utf-8",
+            "request headers too large",
+        ),
+        RequestError::PayloadTooLarge => {
+            HttpResponse::text(413, "text/plain; charset=utf-8", "request body too large")
+        }
+        RequestError::Timeout => {
+            HttpResponse::text(408, "text/plain; charset=utf-8", "request timed out")
+        }
     }
 }
 
-async fn handle_connection(mut stream: TcpStream, state: Arc<AppState>, _permit: OwnedSemaphorePermit) {
+async fn handle_connection(
+    mut stream: TcpStream,
+    state: Arc<AppState>,
+    _permit: OwnedSemaphorePermit,
+) {
     let cfg = state.config;
     let response = match read_request(&mut stream, &cfg).await {
         Ok(Some(request)) => route(&state, &request).await,
@@ -520,7 +565,11 @@ async fn run_server(listener: TcpListener, engine: EditorEngine, config: ServerC
                 tokio::spawn(async move {
                     let mut stream = stream;
                     let busy = HttpResponse::text(503, "text/plain; charset=utf-8", "server busy");
-                    let _ = timeout(Duration::from_secs(1), write_response(&mut stream, &busy, Duration::from_secs(1))).await;
+                    let _ = timeout(
+                        Duration::from_secs(1),
+                        write_response(&mut stream, &busy, Duration::from_secs(1)),
+                    )
+                    .await;
                 });
             }
         }
@@ -586,7 +635,9 @@ async fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    async fn spawn_test_server(config: ServerConfig) -> std::io::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    async fn spawn_test_server(
+        config: ServerConfig,
+    ) -> std::io::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let addr = listener.local_addr()?;
         let engine = EditorEngine::new_demo().map_err(std::io::Error::other)?;
@@ -621,11 +672,19 @@ mod tests {
         assert!(json.get("revision").is_some());
         assert!(json.get("project").is_some());
 
-        let shortcuts = send_raw(addr, b"GET /api/shortcuts HTTP/1.1\r\nHost: localhost\r\n\r\n").await?;
+        let shortcuts = send_raw(
+            addr,
+            b"GET /api/shortcuts HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?;
         let catalog: serde_json::Value = serde_json::from_str(split_body(&shortcuts))?;
         assert!(catalog.as_array().is_some_and(|a| !a.is_empty()));
 
-        let project = send_raw(addr, b"GET /api/project HTTP/1.1\r\nHost: localhost\r\n\r\n").await?;
+        let project = send_raw(
+            addr,
+            b"GET /api/project HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?;
         let project_json: serde_json::Value = serde_json::from_str(split_body(&project))?;
         assert!(project_json.get("timeline").is_some());
         handle.abort();
@@ -633,7 +692,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn post_playhead_updates_state_and_errors_are_structured() -> Result<(), Box<dyn std::error::Error>> {
+    async fn post_playhead_updates_state_and_errors_are_structured()
+    -> Result<(), Box<dyn std::error::Error>> {
         let (addr, handle) = spawn_test_server(ServerConfig::default()).await?;
         let req = b"POST /api/playhead HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"frame\":42}";
         let resp = send_raw(addr, req).await?;
@@ -642,16 +702,25 @@ mod tests {
         assert_eq!(json["project"]["timeline"]["playhead_frame"], 42);
 
         // Invalid JSON body -> 400.
-        let bad = b"POST /api/playhead HTTP/1.1\r\nHost: localhost\r\nContent-Length: 7\r\n\r\nnotjson";
+        let bad =
+            b"POST /api/playhead HTTP/1.1\r\nHost: localhost\r\nContent-Length: 7\r\n\r\nnotjson";
         let resp = send_raw(addr, bad).await?;
         assert!(resp.starts_with("HTTP/1.1 400 Bad Request\r\n"));
 
         // Unknown path -> 404.
-        let missing = send_raw(addr, b"GET /does-not-exist HTTP/1.1\r\nHost: localhost\r\n\r\n").await?;
+        let missing = send_raw(
+            addr,
+            b"GET /does-not-exist HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?;
         assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));
 
         // Wrong method -> 405 with Allow header.
-        let wrong = send_raw(addr, b"GET /api/playhead HTTP/1.1\r\nHost: localhost\r\n\r\n").await?;
+        let wrong = send_raw(
+            addr,
+            b"GET /api/playhead HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?;
         assert!(wrong.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
         assert!(wrong.contains("Allow: POST\r\n"));
 
@@ -666,7 +735,8 @@ mod tests {
     async fn enforces_body_and_header_limits() -> Result<(), Box<dyn std::error::Error>> {
         let (addr, handle) = spawn_test_server(ServerConfig::default()).await?;
         // Content-Length above the 2 MiB limit -> 413 immediately.
-        let big = b"POST /api/playhead HTTP/1.1\r\nHost: localhost\r\nContent-Length: 999999999\r\n\r\n";
+        let big =
+            b"POST /api/playhead HTTP/1.1\r\nHost: localhost\r\nContent-Length: 999999999\r\n\r\n";
         let resp = send_raw(addr, big).await?;
         assert!(resp.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
 
@@ -698,7 +768,10 @@ mod tests {
         let mut out = Vec::new();
         stream.read_to_end(&mut out).await?;
         let text = String::from_utf8_lossy(&out);
-        assert!(text.starts_with("HTTP/1.1 408 Request Timeout\r\n"), "got: {text}");
+        assert!(
+            text.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "got: {text}"
+        );
         handle.abort();
         Ok(())
     }

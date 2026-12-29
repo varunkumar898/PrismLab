@@ -114,12 +114,11 @@ impl StudioApp {
         if paths.is_empty() {
             return;
         }
-        let append_to_timeline = matches!(
-            self.engine.snapshot().active_page,
-            Page::Edit | Page::Cut
-        );
+        let append_to_timeline =
+            matches!(self.engine.snapshot().active_page, Page::Edit | Page::Cut);
         if paths.len() == 1 && paths[0].is_dir() {
-            self.engine.start_import_folder(&paths[0], append_to_timeline);
+            self.engine
+                .start_import_folder(&paths[0], append_to_timeline);
         } else {
             let mut expanded = Vec::new();
             for path in paths {
@@ -178,7 +177,8 @@ impl StudioApp {
                             .current_project_path()
                             .map(std::path::Path::to_path_buf)
                             .unwrap_or_else(|| {
-                                let stem = nle_core::paths::sanitize_filename_stem(&snap.project.name);
+                                let stem =
+                                    nle_core::paths::sanitize_filename_stem(&snap.project.name);
                                 nle_core::paths::projects_dir().join(format!("{stem}.plp.json"))
                             });
                         let _ = self.engine.save_project_atomic(&target);
@@ -194,7 +194,9 @@ impl StudioApp {
                     }
                     if ctrl && !modifiers.alt && *key == egui::Key::X {
                         let _ = self.engine.copy_selected_clip();
-                        self.engine.apply_action(Action::DeleteClip { ripple: modifiers.shift });
+                        self.engine.apply_action(Action::DeleteClip {
+                            ripple: modifiers.shift,
+                        });
                         continue;
                     }
                     if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::T {
@@ -230,14 +232,22 @@ impl StudioApp {
                     if !ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::F9 {
                         let snap = self.engine.snapshot();
                         if let Some(a) = snap.project.media_pool.first() {
-                            self.engine.insert_media_asset(a.id, 1, snap.project.timeline.playhead_frame);
+                            self.engine.insert_media_asset(
+                                a.id,
+                                1,
+                                snap.project.timeline.playhead_frame,
+                            );
                         }
                         continue;
                     }
                     if !ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::F10 {
                         let snap = self.engine.snapshot();
                         if let Some(a) = snap.project.media_pool.first() {
-                            self.engine.overwrite_media_asset(a.id, 1, snap.project.timeline.playhead_frame);
+                            self.engine.overwrite_media_asset(
+                                a.id,
+                                1,
+                                snap.project.timeline.playhead_frame,
+                            );
                         }
                         continue;
                     }
@@ -291,7 +301,9 @@ impl StudioApp {
             )
             .show(ctx, |ui| match snap.active_page {
                 Page::Media => media_page::draw_media_toolbar(ui, &mut self.media_state, snap),
-                Page::Cut => cut_page::draw_cut_toolbar(ui, &mut self.engine, &mut self.cut_state, snap),
+                Page::Cut => {
+                    cut_page::draw_cut_toolbar(ui, &mut self.engine, &mut self.cut_state, snap)
+                }
                 Page::Edit => {
                     edit_page::draw_edit_toolbar(ui, &mut self.edit_state, snap, &mut self.engine)
                 }
@@ -340,7 +352,8 @@ impl StudioApp {
                             Page::Plugins => Color32::from_rgb(122, 170, 232),
                         };
                         let tab_size = Vec2::new(76.0_f32, 26.0_f32);
-                        let (tab_rect, resp) = ui.allocate_exact_size(tab_size, egui::Sense::click());
+                        let (tab_rect, resp) =
+                            ui.allocate_exact_size(tab_size, egui::Sense::click());
                         let fill = if active {
                             theme::BG_TAB_ACTIVE
                         } else if resp.hovered() {
@@ -348,8 +361,13 @@ impl StudioApp {
                         } else {
                             Color32::TRANSPARENT
                         };
-                        ui.painter().rect_filled(tab_rect, egui::CornerRadius::ZERO, fill);
-                        let fg = if active { Color32::WHITE } else { theme::TEXT_SECONDARY };
+                        ui.painter()
+                            .rect_filled(tab_rect, egui::CornerRadius::ZERO, fill);
+                        let fg = if active {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        };
                         icons::draw_page_icon(
                             ui.painter(),
                             page,
@@ -366,12 +384,19 @@ impl StudioApp {
                         );
                         if active {
                             ui.painter().line_segment(
-                                [Pos2::new(tab_rect.left(), tab_rect.top()), Pos2::new(tab_rect.right(), tab_rect.top())],
+                                [
+                                    Pos2::new(tab_rect.left(), tab_rect.top()),
+                                    Pos2::new(tab_rect.right(), tab_rect.top()),
+                                ],
                                 Stroke::new(2.5_f32, accent),
                             );
                         }
                         if resp
-                            .on_hover_text(format!("{} Workspace ({})", page.label(), page.shortcut_hint()))
+                            .on_hover_text(format!(
+                                "{} Workspace ({})",
+                                page.label(),
+                                page.shortcut_hint()
+                            ))
                             .clicked()
                         {
                             self.engine.apply_action(Action::SwitchPage { page });
@@ -408,46 +433,48 @@ impl StudioApp {
             .resizable(true)
             .default_width(420.0_f32)
             .show(ctx, |ui| {
-                egui::Grid::new("proj_settings_grid").num_columns(2).striped(true).show(ui, |ui| {
-                    ui.strong("Project Name");
-                    ui.label(&snap.project.name);
-                    ui.end_row();
-                    ui.strong("Status");
-                    ui.label(if snap.dirty { "Edited (unsaved changes)" } else { "Saved" });
-                    ui.end_row();
-                    ui.strong("Frame Rate");
-                    ui.label(format!("{} fps", snap.project.timeline.fps));
-                    ui.end_row();
-                    ui.strong("Tracks");
-                    ui.label(format!("{}", snap.project.timeline.tracks.len()));
-                    ui.end_row();
-                    ui.strong("Media Pool Clips");
-                    ui.label(format!("{}", snap.project.media_pool.len()));
-                    ui.end_row();
-                    ui.strong("Project File");
-                    ui.label(
-                        self.engine
-                            .current_project_path()
-                            .map_or_else(|| "Unsaved project".to_owned(), |p| p.display().to_string()),
-                    );
-                    ui.end_row();
-                    ui.strong("Active LUT");
-                    ui.label(
-                        self.engine
-                            .lut_name()
-                            .unwrap_or("None"),
-                    );
-                    ui.end_row();
-                    ui.strong("Working Space");
-                    ui.label(format!("{:?}", self.engine.color_pipeline().working_space));
-                    ui.end_row();
-                    ui.strong("Loop Playback");
-                    let mut looping = self.engine.is_looping();
-                    if ui.checkbox(&mut looping, "Loop timeline").changed() {
-                        self.engine.set_loop(looping);
-                    }
-                    ui.end_row();
-                });
+                egui::Grid::new("proj_settings_grid")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.strong("Project Name");
+                        ui.label(&snap.project.name);
+                        ui.end_row();
+                        ui.strong("Status");
+                        ui.label(if snap.dirty {
+                            "Edited (unsaved changes)"
+                        } else {
+                            "Saved"
+                        });
+                        ui.end_row();
+                        ui.strong("Frame Rate");
+                        ui.label(format!("{} fps", snap.project.timeline.fps));
+                        ui.end_row();
+                        ui.strong("Tracks");
+                        ui.label(format!("{}", snap.project.timeline.tracks.len()));
+                        ui.end_row();
+                        ui.strong("Media Pool Clips");
+                        ui.label(format!("{}", snap.project.media_pool.len()));
+                        ui.end_row();
+                        ui.strong("Project File");
+                        ui.label(self.engine.current_project_path().map_or_else(
+                            || "Unsaved project".to_owned(),
+                            |p| p.display().to_string(),
+                        ));
+                        ui.end_row();
+                        ui.strong("Active LUT");
+                        ui.label(self.engine.lut_name().unwrap_or("None"));
+                        ui.end_row();
+                        ui.strong("Working Space");
+                        ui.label(format!("{:?}", self.engine.color_pipeline().working_space));
+                        ui.end_row();
+                        ui.strong("Loop Playback");
+                        let mut looping = self.engine.is_looping();
+                        if ui.checkbox(&mut looping, "Loop timeline").changed() {
+                            self.engine.set_loop(looping);
+                        }
+                        ui.end_row();
+                    });
             });
         self.show_settings = open;
     }
@@ -468,7 +495,11 @@ impl StudioApp {
                     ui.strong("Group");
                     ui.end_row();
                     for doc in shortcut_catalog() {
-                        ui.label(egui::RichText::new(doc.binding).monospace().color(theme::ACCENT_AMBER));
+                        ui.label(
+                            egui::RichText::new(doc.binding)
+                                .monospace()
+                                .color(theme::ACCENT_AMBER),
+                        );
                         ui.label(doc.action);
                         ui.label(egui::RichText::new(doc.category).color(theme::TEXT_MUTED));
                         ui.end_row();
@@ -581,10 +612,8 @@ impl eframe::App for StudioApp {
                 if let Err(err) = self.engine.load_project_from_file(&path) {
                     // Keep the current in-memory project and never overwrite the failed file on disk.
                     self.pm_state.open = true;
-                    self.media_state.status_msg = format!(
-                        "Failed to open {}: {err}",
-                        path.display()
-                    );
+                    self.media_state.status_msg =
+                        format!("Failed to open {}: {err}", path.display());
                 }
             } else if let Ok(mut fresh) = EditorEngine::new_empty_named(&entry.name) {
                 let _ = fresh.save_project_atomic(&path);

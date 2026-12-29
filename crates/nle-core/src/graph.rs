@@ -309,7 +309,9 @@ fn validate_finite(value: f32, name: &str) -> Result<f32, GraphError> {
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(GraphError::InvalidParameter(format!("{name} must be finite")))
+        Err(GraphError::InvalidParameter(format!(
+            "{name} must be finite"
+        )))
     }
 }
 
@@ -332,7 +334,8 @@ fn evaluate_effect(
         }
         GraphNodeKind::Blur => Ok(blur_image(base, node.params.blur_radius)),
         GraphNodeKind::Merge => {
-            let opacity = validate_finite(node.params.opacity.eval(frame), "opacity")?.clamp(0.0, 1.0);
+            let opacity =
+                validate_finite(node.params.opacity.eval(frame), "opacity")?.clamp(0.0, 1.0);
             Ok(merge_over(base, original, opacity))
         }
         GraphNodeKind::MediaIn | GraphNodeKind::MediaOut => Ok(base.clone()),
@@ -394,12 +397,16 @@ pub fn blur_image(src: &RgbaImage, radius: u32) -> RgbaImage {
                     }
                     count += 1;
                 }
-                horizontal.set_pixel(x as u32, y as u32, [
-                    (acc[0] / count) as u8,
-                    (acc[1] / count) as u8,
-                    (acc[2] / count) as u8,
-                    (acc[3] / count) as u8,
-                ]);
+                horizontal.set_pixel(
+                    x as u32,
+                    y as u32,
+                    [
+                        (acc[0] / count) as u8,
+                        (acc[1] / count) as u8,
+                        (acc[2] / count) as u8,
+                        (acc[3] / count) as u8,
+                    ],
+                );
             }
         }
         let mut vertical = RgbaImage::new(src.width, src.height, [0, 0, 0, 0]);
@@ -415,12 +422,16 @@ pub fn blur_image(src: &RgbaImage, radius: u32) -> RgbaImage {
                     }
                     count += 1;
                 }
-                vertical.set_pixel(x as u32, y as u32, [
-                    (acc[0] / count) as u8,
-                    (acc[1] / count) as u8,
-                    (acc[2] / count) as u8,
-                    (acc[3] / count) as u8,
-                ]);
+                vertical.set_pixel(
+                    x as u32,
+                    y as u32,
+                    [
+                        (acc[0] / count) as u8,
+                        (acc[1] / count) as u8,
+                        (acc[2] / count) as u8,
+                        (acc[3] / count) as u8,
+                    ],
+                );
             }
         }
         current = vertical;
@@ -441,7 +452,9 @@ pub fn merge_over(fg: &RgbaImage, bg: &RgbaImage, opacity: f32) -> RgbaImage {
             let b = bg.pixel(x, y);
             let mut px = [0_u8; 4];
             for c in 0..4 {
-                px[c] = (f32::from(f[c]) * a + f32::from(b[c]) * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+                px[c] = (f32::from(f[c]) * a + f32::from(b[c]) * (1.0 - a))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
             }
             out.set_pixel(x, y, px);
         }

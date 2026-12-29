@@ -25,13 +25,7 @@ impl std::fmt::Debug for PreviewTexture {
 
 impl PreviewTexture {
     /// Uploads `image` when the cache key changed and paints it letterboxed inside `rect`.
-    pub fn paint_with_source(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        image: &RgbaImage,
-        key: PreviewKey,
-    ) {
+    pub fn paint_with_source(&mut self, ui: &Ui, rect: Rect, image: &RgbaImage, key: PreviewKey) {
         let (revision, frame, salt, source) = key;
         if image.width == 0 || image.height == 0 {
             return;
@@ -51,7 +45,8 @@ impl PreviewTexture {
             match &mut self.texture {
                 Some(tex) => tex.set(color, TextureOptions::LINEAR),
                 None => {
-                    self.texture = Some(ui.ctx().load_texture(source, color, TextureOptions::LINEAR));
+                    self.texture =
+                        Some(ui.ctx().load_texture(source, color, TextureOptions::LINEAR));
                 }
             }
             self.key = Some(full_key);

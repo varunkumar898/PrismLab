@@ -21,9 +21,13 @@ pub enum InterchangeError {
 impl fmt::Display for InterchangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLarge { bytes, limit } => write!(f, "interchange file is {bytes} bytes (limit {limit})"),
+            Self::TooLarge { bytes, limit } => {
+                write!(f, "interchange file is {bytes} bytes (limit {limit})")
+            }
             Self::TooManyEvents => write!(f, "interchange file exceeds {MAX_EDL_EVENTS} events"),
-            Self::Syntax { line, message } => write!(f, "interchange syntax error on line {line}: {message}"),
+            Self::Syntax { line, message } => {
+                write!(f, "interchange syntax error on line {line}: {message}")
+            }
             Self::Json(msg) => write!(f, "interchange JSON error: {msg}"),
             Self::Unsupported(msg) => write!(f, "unsupported interchange feature: {msg}"),
         }
@@ -126,10 +130,12 @@ pub fn parse_edl(text: &str, fps: u32) -> Result<Edl, InterchangeError> {
                 message: "CMX3600 event needs at least 8 fields".to_owned(),
             });
         }
-        let number = tokens[0].parse::<u32>().map_err(|_| InterchangeError::Syntax {
-            line: line_no,
-            message: "event number is not an integer".to_owned(),
-        })?;
+        let number = tokens[0]
+            .parse::<u32>()
+            .map_err(|_| InterchangeError::Syntax {
+                line: line_no,
+                message: "event number is not an integer".to_owned(),
+            })?;
         let reel = tokens[1].to_owned();
         let track = tokens[2].to_owned();
         let transition = tokens[3].to_owned();
@@ -259,7 +265,9 @@ pub fn export_fcpxml(project: &Project) -> String {
         .and_then(|id| project.media_pool.iter().find(|a| a.id == id))
         .map(|a| (a.width.max(1920), a.height.max(1080)))
         .unwrap_or((1920, 1080));
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE fcpxml>\n<fcpxml version=\"1.9\">\n  <resources>\n");
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE fcpxml>\n<fcpxml version=\"1.9\">\n  <resources>\n",
+    );
     out.push_str(&format!(
         "    <format id=\"r1\" name=\"FFVideoFormat{}p{}\" frameDuration=\"1/{}s\" width=\"{}\" height=\"{}\"/>\n",
         height, fps, fps, width, height
@@ -421,8 +429,12 @@ pub fn import_otio_summary(json: &str) -> Result<OtioSummary, InterchangeError> 
             limit: MAX_INTERCHANGE_BYTES,
         });
     }
-    let root: serde_json::Value = serde_json::from_str(json).map_err(|e| InterchangeError::Json(e.to_string()))?;
-    let schema = root.get("OTIO_SCHEMA").and_then(serde_json::Value::as_str).unwrap_or("");
+    let root: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| InterchangeError::Json(e.to_string()))?;
+    let schema = root
+        .get("OTIO_SCHEMA")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
     if !schema.starts_with("Timeline.") {
         return Err(InterchangeError::Unsupported(format!(
             "expected OTIO Timeline schema, found '{schema}'"
@@ -450,7 +462,11 @@ pub fn import_otio_summary(json: &str) -> Result<OtioSummary, InterchangeError> 
         .round()
         .clamp(1.0, 240.0) as u32;
     Ok(OtioSummary {
-        name: root.get("name").and_then(serde_json::Value::as_str).unwrap_or("").to_owned(),
+        name: root
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
         fps,
         track_count: tracks.len(),
         clip_count,
@@ -461,7 +477,8 @@ pub fn import_otio_summary(json: &str) -> Result<OtioSummary, InterchangeError> 
 /// AAF SDK (or a complete clean-room structured storage writer) and is not claimed here.
 pub fn export_aaf(_project: &Project) -> Result<Vec<u8>, InterchangeError> {
     Err(InterchangeError::Unsupported(
-        "AAF export is not implemented: it requires structured storage + AAF object model support".to_owned(),
+        "AAF export is not implemented: it requires structured storage + AAF object model support"
+            .to_owned(),
     ))
 }
 

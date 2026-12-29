@@ -69,7 +69,10 @@ fn main() {
             })
         }
         "invert" => {
-            let encoded = request.payload.get("rgba_base64").and_then(serde_json::Value::as_str);
+            let encoded = request
+                .payload
+                .get("rgba_base64")
+                .and_then(serde_json::Value::as_str);
             match encoded.map(base64_decode) {
                 Some(Ok(bytes)) => {
                     let inverted: Vec<u8> = bytes

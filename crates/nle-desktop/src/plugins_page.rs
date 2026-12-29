@@ -7,7 +7,9 @@ use crate::theme;
 use eframe::egui::{self, RichText, ScrollArea, Stroke, Vec2};
 use nle_core::captions::{export_captions, parse_captions, sample_srt};
 use nle_core::plugins::{base64_decode, base64_encode};
-use nle_core::titles::{load_font_metadata, load_lottie_file, load_svg_file, sample_lottie, sample_svg};
+use nle_core::titles::{
+    load_font_metadata, load_lottie_file, load_svg_file, sample_lottie, sample_svg,
+};
 use nle_core::{
     AssetKind, AssetRecord, CaptionFormat, EditorEngine, EditorSnapshot, ExportPreset,
     PluginRequest, RgbaImage, interchange,
@@ -125,9 +127,22 @@ impl PluginsPageState {
     }
 }
 
-pub fn draw_plugins_toolbar(ui: &mut egui::Ui, state: &mut PluginsPageState, snap: &EditorSnapshot) {
+pub fn draw_plugins_toolbar(
+    ui: &mut egui::Ui,
+    state: &mut PluginsPageState,
+    snap: &EditorSnapshot,
+) {
     ui.horizontal_centered(|ui| {
-        for (i, label) in ["Plugins", "Asset Library", "Captions & Titles", "Interchange", "Licensing"].iter().enumerate() {
+        for (i, label) in [
+            "Plugins",
+            "Asset Library",
+            "Captions & Titles",
+            "Interchange",
+            "Licensing",
+        ]
+        .iter()
+        .enumerate()
+        {
             if ui
                 .selectable_label(state.tab == i, RichText::new(*label).size(11.0_f32))
                 .on_hover_text(format!("Open {label}"))
@@ -137,9 +152,17 @@ pub fn draw_plugins_toolbar(ui: &mut egui::Ui, state: &mut PluginsPageState, sna
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(&snap.project.name).size(11.0_f32).color(theme::TEXT_SECONDARY));
+            ui.label(
+                RichText::new(&snap.project.name)
+                    .size(11.0_f32)
+                    .color(theme::TEXT_SECONDARY),
+            );
             ui.separator();
-            ui.label(RichText::new("Open Formats · Isolated Workers").size(10.0_f32).color(theme::TEXT_MUTED));
+            ui.label(
+                RichText::new("Open Formats · Isolated Workers")
+                    .size(10.0_f32)
+                    .color(theme::TEXT_MUTED),
+            );
         });
     });
 }
@@ -151,7 +174,12 @@ fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) ->
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).strong().size(11.5_f32).color(theme::TEXT_PRIMARY));
+            ui.label(
+                RichText::new(title)
+                    .strong()
+                    .size(11.5_f32)
+                    .color(theme::TEXT_PRIMARY),
+            );
             ui.separator();
             add(ui)
         })
@@ -168,13 +196,15 @@ pub fn draw_plugins_page(
     // action so switching between actions never thrashes the engine preview cache.
     let (pw, ph) = engine.preview_dimensions(160, 90);
     let preview_frame = engine.preview_frame(pw, ph);
-    ScrollArea::vertical().id_salt("plugins_page_scroll").show(ui, |ui| match state.tab {
-        0 => draw_plugins_tab(ui, engine, state, &preview_frame),
-        1 => draw_assets_tab(ui, engine, snap, state, &preview_frame),
-        2 => draw_captions_titles_tab(ui, snap, state),
-        3 => draw_interchange_tab(ui, snap, state),
-        _ => draw_licensing_tab(ui, engine, snap, state),
-    });
+    ScrollArea::vertical()
+        .id_salt("plugins_page_scroll")
+        .show(ui, |ui| match state.tab {
+            0 => draw_plugins_tab(ui, engine, state, &preview_frame),
+            1 => draw_assets_tab(ui, engine, snap, state, &preview_frame),
+            2 => draw_captions_titles_tab(ui, snap, state),
+            3 => draw_interchange_tab(ui, snap, state),
+            _ => draw_licensing_tab(ui, engine, snap, state),
+        });
 }
 
 fn draw_plugins_tab(
@@ -194,12 +224,18 @@ fn draw_plugins_tab(
                 } else {
                     engine.add_plugin_search_dir(PathBuf::from(&dir));
                     let found = engine.plugin_registry().entries.len();
-                    state.plugin_status = format!("Discovered {found} plugin(s) across {} path(s)", engine.plugin_registry().search_dirs.len());
+                    state.plugin_status = format!(
+                        "Discovered {found} plugin(s) across {} path(s)",
+                        engine.plugin_registry().search_dirs.len()
+                    );
                 }
             }
             if ui.button("Rescan").clicked() {
                 engine.refresh_plugins();
-                state.plugin_status = format!("Rescan complete: {} plugin(s)", engine.plugin_registry().entries.len());
+                state.plugin_status = format!(
+                    "Rescan complete: {} plugin(s)",
+                    engine.plugin_registry().entries.len()
+                );
             }
         });
         ui.label(
@@ -209,7 +245,11 @@ fn draw_plugins_tab(
             .size(9.5_f32)
             .color(theme::TEXT_MUTED),
         );
-        ui.label(RichText::new(&state.plugin_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+        ui.label(
+            RichText::new(&state.plugin_status)
+                .size(10.0_f32)
+                .color(theme::ACCENT_AMBER),
+        );
     });
     ui.add_space(6.0_f32);
 
@@ -234,13 +274,16 @@ fn draw_plugins_tab(
     let mut clear_err: Option<String> = None;
     let mut invoke: Option<(String, String)> = None;
 
-    section(ui, &format!("Installed Plugins ({})", entries.len()), |ui| {
-        if entries.is_empty() {
-            ui.label(RichText::new("No plugins discovered yet. Add a folder with a plugin.json manifest and press Rescan.").color(theme::TEXT_MUTED));
-            return;
-        }
-        for row in &entries {
-            egui::Frame::NONE
+    section(
+        ui,
+        &format!("Installed Plugins ({})", entries.len()),
+        |ui| {
+            if entries.is_empty() {
+                ui.label(RichText::new("No plugins discovered yet. Add a folder with a plugin.json manifest and press Rescan.").color(theme::TEXT_MUTED));
+                return;
+            }
+            for row in &entries {
+                egui::Frame::NONE
                 .fill(theme::BG_VIEWER)
                 .stroke(Stroke::new(1.0_f32, theme::BORDER))
                 .inner_margin(egui::Margin::same(6))
@@ -278,14 +321,18 @@ fn draw_plugins_tab(
                         }
                     });
                 });
-            ui.add_space(4.0_f32);
-        }
-    });
+                ui.add_space(4.0_f32);
+            }
+        },
+    );
 
     if let Some((id, enabled)) = toggle {
         let ok = engine.plugin_registry_mut().set_enabled(&id, enabled);
         state.plugin_status = if ok {
-            format!("Plugin '{id}' {}", if enabled { "enabled" } else { "disabled" })
+            format!(
+                "Plugin '{id}' {}",
+                if enabled { "enabled" } else { "disabled" }
+            )
         } else {
             format!("Cannot toggle '{id}': resolve its entry error first")
         };
@@ -300,15 +347,32 @@ fn draw_plugins_tab(
 
     ui.add_space(6.0_f32);
     section(ui, "Worker Request / Response", |ui| {
-        ui.label(RichText::new("Payload JSON (used by Echo)").size(9.5_f32).color(theme::TEXT_MUTED));
-        ui.add(egui::TextEdit::multiline(&mut state.plugin_payload).desired_rows(2).desired_width(f32::INFINITY));
-        ui.label(RichText::new(&state.plugin_status).size(10.0_f32).color(theme::TEXT_SECONDARY));
+        ui.label(
+            RichText::new("Payload JSON (used by Echo)")
+                .size(9.5_f32)
+                .color(theme::TEXT_MUTED),
+        );
+        ui.add(
+            egui::TextEdit::multiline(&mut state.plugin_payload)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        ui.label(
+            RichText::new(&state.plugin_status)
+                .size(10.0_f32)
+                .color(theme::TEXT_SECONDARY),
+        );
         if let Some(img) = &state.plugin_image {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(320.0_f32, 180.0_f32), egui::Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, theme::BG_VIEWER);
-            state
-                .preview_plugin
-                .paint_with_source(ui, rect, img, (1, 0, 1, "plugin_invert_preview"));
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(320.0_f32, 180.0_f32), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::ZERO, theme::BG_VIEWER);
+            state.preview_plugin.paint_with_source(
+                ui,
+                rect,
+                img,
+                (1, 0, 1, "plugin_invert_preview"),
+            );
         }
     });
 }
@@ -344,26 +408,44 @@ fn run_plugin_op(
     match engine.invoke_plugin(id, &request) {
         Ok(response) => {
             if op == "invert" {
-                let width = response.payload.get("width").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
-                let height = response.payload.get("height").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
+                let width = response
+                    .payload
+                    .get("width")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u32;
+                let height = response
+                    .payload
+                    .get("height")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u32;
                 let decoded = response
                     .payload
                     .get("rgba_base64")
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| "missing rgba_base64 in response".to_owned())
                     .and_then(|text| base64_decode(text).map_err(|e| e.to_string()))
-                    .and_then(|bytes| RgbaImage::from_rgba(width, height, bytes).map_err(|e| e.to_string()));
+                    .and_then(|bytes| {
+                        RgbaImage::from_rgba(width, height, bytes).map_err(|e| e.to_string())
+                    });
                 match decoded {
                     Ok(image) => {
                         state.plugin_image = Some(image);
-                        state.plugin_status = format!("Plugin '{id}' op=invert ok ({}x{})", width, height);
+                        state.plugin_status =
+                            format!("Plugin '{id}' op=invert ok ({}x{})", width, height);
                     }
-                    Err(err) => state.plugin_status = format!("Plugin '{id}' returned invalid image: {err}"),
+                    Err(err) => {
+                        state.plugin_status = format!("Plugin '{id}' returned invalid image: {err}")
+                    }
                 }
             } else if response.ok {
                 state.plugin_status = format!("Plugin '{id}' op={op} ok → {}", response.payload);
             } else {
-                state.plugin_status = format!("Plugin '{id}' op={op} rejected: {}", response.error.unwrap_or_else(|| "no error message".to_owned()));
+                state.plugin_status = format!(
+                    "Plugin '{id}' op={op} rejected: {}",
+                    response
+                        .error
+                        .unwrap_or_else(|| "no error message".to_owned())
+                );
             }
         }
         Err(err) => {
@@ -380,32 +462,36 @@ fn draw_assets_tab(
     preview_frame: &RgbaImage,
 ) {
     section(ui, "Add Asset to Library", |ui| {
-        egui::Grid::new("asset_add_grid").num_columns(2).show(ui, |ui| {
-            ui.label("ID");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_id).desired_width(320.0_f32));
-            ui.end_row();
-            ui.label("Name");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_name).desired_width(320.0_f32));
-            ui.end_row();
-            ui.label("Kind");
-            egui::ComboBox::from_id_salt("asset_kind_combo")
-                .selected_text(ASSET_KINDS[state.asset_kind.min(ASSET_KINDS.len() - 1)].label())
-                .show_ui(ui, |ui| {
-                    for (i, kind) in ASSET_KINDS.iter().enumerate() {
-                        ui.selectable_value(&mut state.asset_kind, i, kind.label());
-                    }
-                });
-            ui.end_row();
-            ui.label("Path");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_path).desired_width(320.0_f32));
-            ui.end_row();
-            ui.label("Tags (comma separated)");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_tags).desired_width(320.0_f32));
-            ui.end_row();
-            ui.label("License");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_license).desired_width(320.0_f32));
-            ui.end_row();
-        });
+        egui::Grid::new("asset_add_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("ID");
+                ui.add(egui::TextEdit::singleline(&mut state.asset_id).desired_width(320.0_f32));
+                ui.end_row();
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut state.asset_name).desired_width(320.0_f32));
+                ui.end_row();
+                ui.label("Kind");
+                egui::ComboBox::from_id_salt("asset_kind_combo")
+                    .selected_text(ASSET_KINDS[state.asset_kind.min(ASSET_KINDS.len() - 1)].label())
+                    .show_ui(ui, |ui| {
+                        for (i, kind) in ASSET_KINDS.iter().enumerate() {
+                            ui.selectable_value(&mut state.asset_kind, i, kind.label());
+                        }
+                    });
+                ui.end_row();
+                ui.label("Path");
+                ui.add(egui::TextEdit::singleline(&mut state.asset_path).desired_width(320.0_f32));
+                ui.end_row();
+                ui.label("Tags (comma separated)");
+                ui.add(egui::TextEdit::singleline(&mut state.asset_tags).desired_width(320.0_f32));
+                ui.end_row();
+                ui.label("License");
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.asset_license).desired_width(320.0_f32),
+                );
+                ui.end_row();
+            });
         ui.horizontal(|ui| {
             if ui.button("Add Asset").clicked() {
                 let tags: Vec<String> = state
@@ -429,7 +515,11 @@ fn draw_assets_tab(
                     Err(err) => format!("Add asset failed: {err}"),
                 };
             }
-            if ui.button("Add Export Preset").on_hover_text("Store the current timeline export preset in the library").clicked() {
+            if ui
+                .button("Add Export Preset")
+                .on_hover_text("Store the current timeline export preset in the library")
+                .clicked()
+            {
                 let preset = ExportPreset {
                     name: format!("{} 1080p{}", snap.project.name, snap.project.timeline.fps),
                     fps: snap.project.timeline.fps.clamp(1, 240),
@@ -462,12 +552,15 @@ fn draw_assets_tab(
         });
         ui.horizontal(|ui| {
             ui.label("New version path");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_version_path).desired_width(320.0_f32));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.asset_version_path).desired_width(320.0_f32),
+            );
             if ui.button("Add Version").clicked() {
                 let id = state.asset_id.trim().to_owned();
                 let path = PathBuf::from(state.asset_version_path.trim());
                 let note = state.asset_note.trim().to_owned();
-                state.asset_status = match engine.asset_library_mut().add_version(&id, path, &note) {
+                state.asset_status = match engine.asset_library_mut().add_version(&id, path, &note)
+                {
                     Ok(v) => format!("Asset '{id}' now has version v{v}"),
                     Err(err) => format!("Add version failed: {err}"),
                 };
@@ -475,7 +568,8 @@ fn draw_assets_tab(
             if ui.button("Checkout").clicked() {
                 let id = state.asset_id.trim().to_owned();
                 let version = state.asset_version.trim().parse::<u32>().unwrap_or(0);
-                state.asset_status = match engine.asset_library_mut().checkout_version(&id, version) {
+                state.asset_status = match engine.asset_library_mut().checkout_version(&id, version)
+                {
                     Ok(()) => format!("Asset '{id}' checked out at v{version}"),
                     Err(err) => format!("Checkout failed: {err}"),
                 };
@@ -483,47 +577,90 @@ fn draw_assets_tab(
             if ui.button("Thumbnail from Preview").clicked() {
                 let id = state.asset_id.trim().to_owned();
                 let dir = nle_core::paths::app_data_dir().join("thumbnails");
-                state.asset_status = match engine.asset_library_mut().generate_thumbnail(&id, preview_frame, &dir, 128) {
+                state.asset_status = match engine.asset_library_mut().generate_thumbnail(
+                    &id,
+                    preview_frame,
+                    &dir,
+                    128,
+                ) {
                     Ok(path) => format!("Thumbnail written to {}", path.display()),
                     Err(err) => format!("Thumbnail failed: {err}"),
                 };
             }
         });
-        ui.label(RichText::new(&state.asset_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+        ui.label(
+            RichText::new(&state.asset_status)
+                .size(10.0_f32)
+                .color(theme::ACCENT_AMBER),
+        );
     });
     ui.add_space(6.0_f32);
 
     section(ui, "Search Library", |ui| {
         ui.horizontal(|ui| {
             ui.label("Query");
-            ui.add(egui::TextEdit::singleline(&mut state.asset_query).hint_text("name, tag, id or license").desired_width(260.0_f32));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.asset_query)
+                    .hint_text("name, tag, id or license")
+                    .desired_width(260.0_f32),
+            );
         });
         let library = engine.asset_library().clone();
         let matches = library.search(state.asset_query.trim());
-        ui.label(RichText::new(format!("{} asset(s) · {} preset(s)", library.assets.len(), library.presets.len())).size(10.0_f32).color(theme::TEXT_MUTED));
+        ui.label(
+            RichText::new(format!(
+                "{} asset(s) · {} preset(s)",
+                library.assets.len(),
+                library.presets.len()
+            ))
+            .size(10.0_f32)
+            .color(theme::TEXT_MUTED),
+        );
         if matches.is_empty() {
-            ui.label(RichText::new("No matching assets").size(10.5_f32).color(theme::TEXT_MUTED));
+            ui.label(
+                RichText::new("No matching assets")
+                    .size(10.5_f32)
+                    .color(theme::TEXT_MUTED),
+            );
         }
-        egui::Grid::new("asset_search_grid").striped(true).show(ui, |ui| {
-            ui.strong("ID");
-            ui.strong("Name");
-            ui.strong("Kind");
-            ui.strong("Version");
-            ui.strong("Tags");
-            ui.strong("License");
-            ui.strong("Path");
-            ui.end_row();
-            for asset in matches {
-                ui.label(RichText::new(&asset.id).monospace().size(10.0_f32));
-                ui.label(&asset.name);
-                ui.label(asset.kind.label());
-                ui.label(RichText::new(format!("v{}/{}", asset.current_version, asset.versions.len())).monospace());
-                ui.label(RichText::new(asset.tags.join(", ")).size(10.0_f32).color(theme::TEXT_MUTED));
-                ui.label(RichText::new(&asset.license).size(10.0_f32));
-                ui.label(RichText::new(asset.path.display().to_string()).monospace().size(9.0_f32).color(theme::TEXT_MUTED));
+        egui::Grid::new("asset_search_grid")
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("ID");
+                ui.strong("Name");
+                ui.strong("Kind");
+                ui.strong("Version");
+                ui.strong("Tags");
+                ui.strong("License");
+                ui.strong("Path");
                 ui.end_row();
-            }
-        });
+                for asset in matches {
+                    ui.label(RichText::new(&asset.id).monospace().size(10.0_f32));
+                    ui.label(&asset.name);
+                    ui.label(asset.kind.label());
+                    ui.label(
+                        RichText::new(format!(
+                            "v{}/{}",
+                            asset.current_version,
+                            asset.versions.len()
+                        ))
+                        .monospace(),
+                    );
+                    ui.label(
+                        RichText::new(asset.tags.join(", "))
+                            .size(10.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.label(RichText::new(&asset.license).size(10.0_f32));
+                    ui.label(
+                        RichText::new(asset.path.display().to_string())
+                            .monospace()
+                            .size(9.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.end_row();
+                }
+            });
         if !library.presets.is_empty() {
             ui.separator();
             ui.label(RichText::new("Export Presets").strong().size(10.5_f32));
@@ -547,7 +684,11 @@ fn draw_assets_tab(
     });
 }
 
-fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mut PluginsPageState) {
+fn draw_captions_titles_tab(
+    ui: &mut egui::Ui,
+    snap: &EditorSnapshot,
+    state: &mut PluginsPageState,
+) {
     section(ui, "Captions — SRT / WebVTT / ASS", |ui| {
         ui.horizontal(|ui| {
             ui.label("Format");
@@ -564,8 +705,14 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 });
             if ui.button("Load Sample").clicked() {
                 state.caption_text = match state.caption_format {
-                    1 => export_captions(&parse_captions(sample_srt(), CaptionFormat::Srt).unwrap_or_default(), CaptionFormat::WebVtt),
-                    2 => export_captions(&parse_captions(sample_srt(), CaptionFormat::Srt).unwrap_or_default(), CaptionFormat::Ass),
+                    1 => export_captions(
+                        &parse_captions(sample_srt(), CaptionFormat::Srt).unwrap_or_default(),
+                        CaptionFormat::WebVtt,
+                    ),
+                    2 => export_captions(
+                        &parse_captions(sample_srt(), CaptionFormat::Srt).unwrap_or_default(),
+                        CaptionFormat::Ass,
+                    ),
                     _ => sample_srt().to_owned(),
                 };
                 state.caption_output.clear();
@@ -575,8 +722,17 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 let format = caption_format(state.caption_format);
                 state.caption_status = match parse_captions(&state.caption_text, format) {
                     Ok(track) => {
-                        let active = track.lookup_frame(snap.project.timeline.playhead_frame, snap.project.timeline.fps).map(|c| c.text.clone());
-                        state.caption_output = format!("Parsed {} cue(s); active at playhead: {}", track.cues.len(), active.unwrap_or_else(|| "none".to_owned()));
+                        let active = track
+                            .lookup_frame(
+                                snap.project.timeline.playhead_frame,
+                                snap.project.timeline.fps,
+                            )
+                            .map(|c| c.text.clone());
+                        state.caption_output = format!(
+                            "Parsed {} cue(s); active at playhead: {}",
+                            track.cues.len(),
+                            active.unwrap_or_else(|| "none".to_owned())
+                        );
                         format!("Parsed {} cue(s)", track.cues.len())
                     }
                     Err(err) => format!("Caption parse error: {err}"),
@@ -595,14 +751,36 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 };
             }
         });
-        ui.label(RichText::new("Input captions").size(9.5_f32).color(theme::TEXT_MUTED));
-        ui.add(egui::TextEdit::multiline(&mut state.caption_text).desired_rows(7).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        ui.label(
+            RichText::new("Input captions")
+                .size(9.5_f32)
+                .color(theme::TEXT_MUTED),
+        );
+        ui.add(
+            egui::TextEdit::multiline(&mut state.caption_text)
+                .desired_rows(7)
+                .desired_width(f32::INFINITY)
+                .font(egui::TextStyle::Monospace),
+        );
         if !state.caption_status.is_empty() {
-            ui.label(RichText::new(&state.caption_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+            ui.label(
+                RichText::new(&state.caption_status)
+                    .size(10.0_f32)
+                    .color(theme::ACCENT_AMBER),
+            );
         }
         if !state.caption_output.is_empty() {
-            ui.label(RichText::new("Output").size(9.5_f32).color(theme::TEXT_MUTED));
-            ui.add(egui::TextEdit::multiline(&mut state.caption_output).desired_rows(5).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+            ui.label(
+                RichText::new("Output")
+                    .size(9.5_f32)
+                    .color(theme::TEXT_MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut state.caption_output)
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
         }
     });
     ui.add_space(6.0_f32);
@@ -611,7 +789,11 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
         ui.horizontal(|ui| {
             ui.label("Kind");
             egui::ComboBox::from_id_salt("title_kind_combo")
-                .selected_text(if state.title_kind == 0 { "SVG" } else { "Lottie JSON" })
+                .selected_text(if state.title_kind == 0 {
+                    "SVG"
+                } else {
+                    "Lottie JSON"
+                })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut state.title_kind, 0, "SVG");
                     ui.selectable_value(&mut state.title_kind, 1, "Lottie JSON");
@@ -621,7 +803,11 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
             ui.label("x");
             ui.add(egui::DragValue::new(&mut state.title_height).range(16..=1080));
             if ui.button("Load Sample").clicked() {
-                state.title_text = if state.title_kind == 0 { sample_svg().to_owned() } else { sample_lottie().to_owned() };
+                state.title_text = if state.title_kind == 0 {
+                    sample_svg().to_owned()
+                } else {
+                    sample_lottie().to_owned()
+                };
                 state.title_status = "Loaded sample title source".to_owned();
             }
             if ui.button("Render").clicked() {
@@ -634,7 +820,12 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 match result {
                     Ok(image) => {
                         state.title_revision = state.title_revision.wrapping_add(1);
-                        state.title_status = format!("Rendered {}x{} title ({} bytes RGBA)", image.width, image.height, image.data.len());
+                        state.title_status = format!(
+                            "Rendered {}x{} title ({} bytes RGBA)",
+                            image.width,
+                            image.height,
+                            image.data.len()
+                        );
                         state.title_image = Some(image);
                     }
                     Err(err) => state.title_status = format!("Title render error: {err}"),
@@ -643,7 +834,11 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
         });
         ui.horizontal(|ui| {
             ui.label("File");
-            ui.add(egui::TextEdit::singleline(&mut state.title_file).hint_text("path to .svg or .json").desired_width(320.0_f32));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.title_file)
+                    .hint_text("path to .svg or .json")
+                    .desired_width(320.0_f32),
+            );
             if ui.button("Render File").clicked() {
                 let path = Path::new(state.title_file.trim());
                 let (w, h) = (state.title_width, state.title_height);
@@ -655,25 +850,46 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 match result {
                     Ok(image) => {
                         state.title_revision = state.title_revision.wrapping_add(1);
-                        state.title_status = format!("Rendered file {} ({}x{})", path.display(), image.width, image.height);
+                        state.title_status = format!(
+                            "Rendered file {} ({}x{})",
+                            path.display(),
+                            image.width,
+                            image.height
+                        );
                         state.title_image = Some(image);
                     }
                     Err(err) => state.title_status = format!("Title file error: {err}"),
                 }
             }
         });
-        ui.add(egui::TextEdit::multiline(&mut state.title_text).desired_rows(6).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        ui.add(
+            egui::TextEdit::multiline(&mut state.title_text)
+                .desired_rows(6)
+                .desired_width(f32::INFINITY)
+                .font(egui::TextStyle::Monospace),
+        );
         if !state.title_status.is_empty() {
-            ui.label(RichText::new(&state.title_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+            ui.label(
+                RichText::new(&state.title_status)
+                    .size(10.0_f32)
+                    .color(theme::ACCENT_AMBER),
+            );
         }
         if let Some(image) = &state.title_image {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(360.0_f32, 200.0_f32), egui::Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, theme::BG_VIEWER);
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(360.0_f32, 200.0_f32), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::ZERO, theme::BG_VIEWER);
             state.preview_title.paint_with_source(
                 ui,
                 rect,
                 image,
-                (state.title_revision, 0, state.title_revision, "title_preview"),
+                (
+                    state.title_revision,
+                    0,
+                    state.title_revision,
+                    "title_preview",
+                ),
             );
         }
     });
@@ -696,7 +912,11 @@ fn draw_captions_titles_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mu
                 };
             }
         });
-        ui.label(RichText::new(&state.font_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+        ui.label(
+            RichText::new(&state.font_status)
+                .size(10.0_f32)
+                .color(theme::ACCENT_AMBER),
+        );
     });
 }
 
@@ -732,7 +952,10 @@ fn draw_interchange_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mut Pl
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Parse EDL").clicked() {
-                state.interchange_status = match interchange::parse_edl(&state.interchange_text, snap.project.timeline.fps.max(1)) {
+                state.interchange_status = match interchange::parse_edl(
+                    &state.interchange_text,
+                    snap.project.timeline.fps.max(1),
+                ) {
                     Ok(edl) => {
                         state.interchange_summary = format!(
                             "EDL '{}' @ {} fps: {} event(s) — {}",
@@ -742,7 +965,10 @@ fn draw_interchange_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mut Pl
                             edl.events
                                 .iter()
                                 .take(4)
-                                .map(|e| format!("#{} {} {} rec {}..{}", e.number, e.reel, e.transition, e.record_in, e.record_out))
+                                .map(|e| format!(
+                                    "#{} {} {} rec {}..{}",
+                                    e.number, e.reel, e.transition, e.record_in, e.record_out
+                                ))
                                 .collect::<Vec<_>>()
                                 .join("; ")
                         );
@@ -752,16 +978,17 @@ fn draw_interchange_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mut Pl
                 };
             }
             if ui.button("Import OTIO Summary").clicked() {
-                state.interchange_status = match interchange::import_otio_summary(&state.interchange_text) {
-                    Ok(summary) => {
-                        state.interchange_summary = format!(
-                            "OTIO '{}': {} fps, {} track(s), {} clip(s)",
-                            summary.name, summary.fps, summary.track_count, summary.clip_count
-                        );
-                        format!("OTIO summary: {} clip(s)", summary.clip_count)
-                    }
-                    Err(err) => format!("OTIO import error: {err}"),
-                };
+                state.interchange_status =
+                    match interchange::import_otio_summary(&state.interchange_text) {
+                        Ok(summary) => {
+                            state.interchange_summary = format!(
+                                "OTIO '{}': {} fps, {} track(s), {} clip(s)",
+                                summary.name, summary.fps, summary.track_count, summary.clip_count
+                            );
+                            format!("OTIO summary: {} clip(s)", summary.clip_count)
+                        }
+                        Err(err) => format!("OTIO import error: {err}"),
+                    };
             }
         });
         ui.label(
@@ -770,12 +997,25 @@ fn draw_interchange_tab(ui: &mut egui::Ui, snap: &EditorSnapshot, state: &mut Pl
                 .color(theme::TEXT_MUTED),
         );
         if !state.interchange_status.is_empty() {
-            ui.label(RichText::new(&state.interchange_status).size(10.0_f32).color(theme::ACCENT_AMBER));
+            ui.label(
+                RichText::new(&state.interchange_status)
+                    .size(10.0_f32)
+                    .color(theme::ACCENT_AMBER),
+            );
         }
         if !state.interchange_summary.is_empty() {
-            ui.label(RichText::new(&state.interchange_summary).size(10.0_f32).color(theme::TEXT_SECONDARY));
+            ui.label(
+                RichText::new(&state.interchange_summary)
+                    .size(10.0_f32)
+                    .color(theme::TEXT_SECONDARY),
+            );
         }
-        ui.add(egui::TextEdit::multiline(&mut state.interchange_text).desired_rows(12).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        ui.add(
+            egui::TextEdit::multiline(&mut state.interchange_text)
+                .desired_rows(12)
+                .desired_width(f32::INFINITY)
+                .font(egui::TextStyle::Monospace),
+        );
     });
 }
 
@@ -789,49 +1029,93 @@ fn draw_licensing_tab(
     let licenses = engine.plugin_registry().license_list();
     section(ui, "Plugin Licenses & Review Warnings", |ui| {
         if warnings.is_empty() {
-            ui.label(RichText::new("No plugin license warnings.").size(10.5_f32).color(theme::ACCENT_GREEN));
+            ui.label(
+                RichText::new("No plugin license warnings.")
+                    .size(10.5_f32)
+                    .color(theme::ACCENT_GREEN),
+            );
         } else {
             for warning in &warnings {
-                ui.label(RichText::new(format!("⚠ {warning}")).size(10.5_f32).color(theme::ACCENT_RED));
+                ui.label(
+                    RichText::new(format!("⚠ {warning}"))
+                        .size(10.5_f32)
+                        .color(theme::ACCENT_RED),
+                );
             }
         }
-        egui::Grid::new("plugin_license_grid").striped(true).show(ui, |ui| {
-            ui.strong("Plugin");
-            ui.strong("Version");
-            ui.strong("License");
-            ui.end_row();
-            for (name, version, license) in &licenses {
-                ui.label(name);
-                ui.label(RichText::new(version).monospace());
-                ui.label(RichText::new(license).color(theme::ACCENT_AMBER));
+        egui::Grid::new("plugin_license_grid")
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("Plugin");
+                ui.strong("Version");
+                ui.strong("License");
                 ui.end_row();
-            }
-        });
+                for (name, version, license) in &licenses {
+                    ui.label(name);
+                    ui.label(RichText::new(version).monospace());
+                    ui.label(RichText::new(license).color(theme::ACCENT_AMBER));
+                    ui.end_row();
+                }
+            });
     });
     ui.add_space(6.0_f32);
 
     section(ui, "Engine & Dependency License Attestations", |ui| {
         ui.label(RichText::new("All dependencies are open-source compatible; full license texts ship in THIRD_PARTY_LICENSES at the repository root.").size(10.0_f32).color(theme::TEXT_SECONDARY));
-        egui::Grid::new("dependency_license_grid").striped(true).show(ui, |ui| {
-            ui.strong("Component");
-            ui.strong("License");
-            ui.strong("Purpose");
-            ui.end_row();
-            for (component, license, purpose) in [
-                ("eframe / egui 0.31", "MIT OR Apache-2.0", "Desktop UI"),
-                ("wgpu 24 + pollster 0.4", "MIT OR Apache-2.0 / Apache-2.0 OR MIT", "Optional GPU grading with CPU fallback"),
-                ("image 0.25", "MIT OR Apache-2.0", "PNG / JPEG / TIFF / WebP codecs"),
-                ("tokio 1 + httparse 1", "MIT / MIT OR Apache-2.0", "nle-app async HTTP server + parser"),
-                ("quick-xml 0.37", "MIT OR Apache-2.0", "SVG + FCPXML XML parsing"),
-                ("rayon 1 + serde 1", "MIT OR Apache-2.0", "Bounded pools & serialization"),
-                ("proptest 1 (dev)", "MIT OR Apache-2.0", "Property / fuzz-style tests"),
-            ] {
-                ui.label(component);
-                ui.label(RichText::new(license).size(10.0_f32).color(theme::TEXT_SECONDARY));
-                ui.label(RichText::new(purpose).size(10.0_f32).color(theme::TEXT_MUTED));
+        egui::Grid::new("dependency_license_grid")
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("Component");
+                ui.strong("License");
+                ui.strong("Purpose");
                 ui.end_row();
-            }
-        });
+                for (component, license, purpose) in [
+                    ("eframe / egui 0.31", "MIT OR Apache-2.0", "Desktop UI"),
+                    (
+                        "wgpu 24 + pollster 0.4",
+                        "MIT OR Apache-2.0 / Apache-2.0 OR MIT",
+                        "Optional GPU grading with CPU fallback",
+                    ),
+                    (
+                        "image 0.25",
+                        "MIT OR Apache-2.0",
+                        "PNG / JPEG / TIFF / WebP codecs",
+                    ),
+                    (
+                        "tokio 1 + httparse 1",
+                        "MIT / MIT OR Apache-2.0",
+                        "nle-app async HTTP server + parser",
+                    ),
+                    (
+                        "quick-xml 0.37",
+                        "MIT OR Apache-2.0",
+                        "SVG + FCPXML XML parsing",
+                    ),
+                    (
+                        "rayon 1 + serde 1",
+                        "MIT OR Apache-2.0",
+                        "Bounded pools & serialization",
+                    ),
+                    (
+                        "proptest 1 (dev)",
+                        "MIT OR Apache-2.0",
+                        "Property / fuzz-style tests",
+                    ),
+                ] {
+                    ui.label(component);
+                    ui.label(
+                        RichText::new(license)
+                            .size(10.0_f32)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.label(
+                        RichText::new(purpose)
+                            .size(10.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.end_row();
+                }
+            });
     });
     ui.add_space(6.0_f32);
 
@@ -853,7 +1137,11 @@ fn draw_licensing_tab(
             .color(theme::TEXT_SECONDARY),
         );
         if !state.interchange_status.is_empty() {
-            ui.label(RichText::new(&state.interchange_status).size(9.5_f32).color(theme::TEXT_MUTED));
+            ui.label(
+                RichText::new(&state.interchange_status)
+                    .size(9.5_f32)
+                    .color(theme::TEXT_MUTED),
+            );
         }
     });
 }

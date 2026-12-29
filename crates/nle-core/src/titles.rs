@@ -125,9 +125,13 @@ fn blend_pixel(image: &mut RgbaImage, x: i32, y: i32, color: Rgba) {
     let dst = image.pixel(x as u32, y as u32);
     let mut out = [0_u8; 4];
     for c in 0..3 {
-        out[c] = (f32::from(color.0[c]) * a + f32::from(dst[c]) * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+        out[c] = (f32::from(color.0[c]) * a + f32::from(dst[c]) * (1.0 - a))
+            .round()
+            .clamp(0.0, 255.0) as u8;
     }
-    out[3] = ((a + f32::from(dst[3]) / 255.0 * (1.0 - a)) * 255.0).round().clamp(0.0, 255.0) as u8;
+    out[3] = ((a + f32::from(dst[3]) / 255.0 * (1.0 - a)) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     image.set_pixel(x as u32, y as u32, out);
 }
 
@@ -187,10 +191,26 @@ fn fill_polygon(image: &mut RgbaImage, points: &[(f32, f32)], color: Rgba) {
     if points.len() < 3 {
         return;
     }
-    let min_y = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
-    let max_y = points.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
-    let min_x = points.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
-    let max_x = points.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+    let min_y = points
+        .iter()
+        .map(|p| p.1)
+        .fold(f32::INFINITY, f32::min)
+        .floor() as i32;
+    let max_y = points
+        .iter()
+        .map(|p| p.1)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil() as i32;
+    let min_x = points
+        .iter()
+        .map(|p| p.0)
+        .fold(f32::INFINITY, f32::min)
+        .floor() as i32;
+    let max_x = points
+        .iter()
+        .map(|p| p.0)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil() as i32;
     for py in min_y..=max_y {
         for px in min_x..=max_x {
             let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
@@ -375,7 +395,9 @@ fn handle_svg_start(
 /// `foreignObject` are rejected; unknown elements are ignored.
 pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImage, TitleError> {
     if svg.len() > MAX_TITLE_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("SVG exceeds {MAX_TITLE_FILE_BYTES} bytes")));
+        return Err(TitleError::TooLarge(format!(
+            "SVG exceeds {MAX_TITLE_FILE_BYTES} bytes"
+        )));
     }
     check_dims(out_width, out_height)?;
     let mut reader = Reader::from_str(svg);
@@ -446,7 +468,12 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
     let oy = -vb[1] * sy;
     let mut image = RgbaImage::new(out_width, out_height, [0, 0, 0, 0]);
     for (kind, attrs) in shapes {
-        let num = |key: &str, default: f32| attrs.get(key).and_then(|v| parse_number(v)).unwrap_or(default);
+        let num = |key: &str, default: f32| {
+            attrs
+                .get(key)
+                .and_then(|v| parse_number(v))
+                .unwrap_or(default)
+        };
         let fill_color = || {
             attrs
                 .get("fill")
@@ -485,7 +512,14 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
             "ellipse" => {
                 let cx = num("cx", 0.0) * sx + ox;
                 let cy = num("cy", 0.0) * sy + oy;
-                fill_circle(&mut image, cx, cy, num("rx", 0.0) * sx, num("ry", 0.0) * sy, fill_color());
+                fill_circle(
+                    &mut image,
+                    cx,
+                    cy,
+                    num("rx", 0.0) * sx,
+                    num("ry", 0.0) * sy,
+                    fill_color(),
+                );
             }
             "line" => {
                 let color = attrs
@@ -496,7 +530,15 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
                 let y1 = num("y1", 0.0) * sy + oy;
                 let x2 = num("x2", 0.0) * sx + ox;
                 let y2 = num("y2", 0.0) * sy + oy;
-                stroke_line(&mut image, x1, y1, x2, y2, (stroke_width * sx.min(sy)).max(1.0), color);
+                stroke_line(
+                    &mut image,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    (stroke_width * sx.min(sy)).max(1.0),
+                    color,
+                );
             }
             "polygon" => {
                 let pts: Vec<(f32, f32)> = attrs
@@ -508,10 +550,21 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
                             .collect()
                     })
                     .unwrap_or_default();
-                if attrs.get("fill").is_some_and(|v| v.eq_ignore_ascii_case("none")) {
+                if attrs
+                    .get("fill")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("none"))
+                {
                     let sc = stroke_color();
                     for pair in pts.windows(2) {
-                        stroke_line(&mut image, pair[0].0, pair[0].1, pair[1].0, pair[1].1, stroke_width, sc);
+                        stroke_line(
+                            &mut image,
+                            pair[0].0,
+                            pair[0].1,
+                            pair[1].0,
+                            pair[1].1,
+                            stroke_width,
+                            sc,
+                        );
                     }
                 } else {
                     fill_polygon(&mut image, &pts, fill_color());
@@ -522,7 +575,18 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
                 let x = num("x", 0.0) * sx + ox;
                 let y = num("y", 0.0) * sy + oy;
                 let size = num("font-size", 16.0);
-                draw_text(&mut image, text, x, y - size, size, fill_color(), sx, sy, 0.0, 0.0);
+                draw_text(
+                    &mut image,
+                    text,
+                    x,
+                    y - size,
+                    size,
+                    fill_color(),
+                    sx,
+                    sy,
+                    0.0,
+                    0.0,
+                );
             }
             _ => {}
         }
@@ -534,7 +598,10 @@ pub fn render_svg(svg: &str, out_width: u32, out_height: u32) -> Result<RgbaImag
 pub fn load_svg_file(path: &Path, width: u32, height: u32) -> Result<RgbaImage, TitleError> {
     let meta = fs::metadata(path).map_err(|e| TitleError::Io(e.to_string()))?;
     if meta.len() as usize > MAX_TITLE_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("SVG file is {} bytes", meta.len())));
+        return Err(TitleError::TooLarge(format!(
+            "SVG file is {} bytes",
+            meta.len()
+        )));
     }
     let text = fs::read_to_string(path).map_err(|e| TitleError::Io(e.to_string()))?;
     render_svg(&text, width, height)
@@ -567,12 +634,18 @@ fn lottie_static(value: &Value) -> Option<f32> {
 fn lottie_vec(value: &Value, default: [f32; 2]) -> [f32; 2] {
     let k = value.get("k").unwrap_or(value);
     if let Some(arr) = k.as_array() {
-        if let (Some(x), Some(y)) = (arr.first().and_then(Value::as_f64), arr.get(1).and_then(Value::as_f64)) {
+        if let (Some(x), Some(y)) = (
+            arr.first().and_then(Value::as_f64),
+            arr.get(1).and_then(Value::as_f64),
+        ) {
             return [x as f32, y as f32];
         }
         if let Some(first) = arr.first() {
             if let Some(s) = first.get("s").and_then(Value::as_array) {
-                if let (Some(x), Some(y)) = (s.first().and_then(Value::as_f64), s.get(1).and_then(Value::as_f64)) {
+                if let (Some(x), Some(y)) = (
+                    s.first().and_then(Value::as_f64),
+                    s.get(1).and_then(Value::as_f64),
+                ) {
                     return [x as f32, y as f32];
                 }
             }
@@ -587,10 +660,26 @@ fn lottie_color(value: &Value) -> Rgba {
     }
     let k = value.get("k").unwrap_or(value);
     if let Some(arr) = k.as_array() {
-        let r = arr.first().and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
-        let g = arr.get(1).and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
-        let b = arr.get(2).and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
-        let a = arr.get(3).and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0);
+        let r = arr
+            .first()
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let g = arr
+            .get(1)
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let b = arr
+            .get(2)
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let a = arr
+            .get(3)
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         return Rgba([
             (r * 255.0).round() as u8,
             (g * 255.0).round() as u8,
@@ -605,12 +694,18 @@ fn lottie_color(value: &Value) -> Rgba {
 /// rectangle/ellipse shapes with solid fills, honoring static position/scale/opacity and layer order.
 pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<RgbaImage, TitleError> {
     if json.len() > MAX_TITLE_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("Lottie JSON exceeds {MAX_TITLE_FILE_BYTES} bytes")));
+        return Err(TitleError::TooLarge(format!(
+            "Lottie JSON exceeds {MAX_TITLE_FILE_BYTES} bytes"
+        )));
     }
     check_dims(out_width, out_height)?;
     let root: Value = serde_json::from_str(json).map_err(|e| TitleError::Json(e.to_string()))?;
-    let width = lottie_static(root.get("w").unwrap_or(&Value::Null)).unwrap_or(out_width as f32).max(1.0);
-    let height = lottie_static(root.get("h").unwrap_or(&Value::Null)).unwrap_or(out_height as f32).max(1.0);
+    let width = lottie_static(root.get("w").unwrap_or(&Value::Null))
+        .unwrap_or(out_width as f32)
+        .max(1.0);
+    let height = lottie_static(root.get("h").unwrap_or(&Value::Null))
+        .unwrap_or(out_height as f32)
+        .max(1.0);
     let sx = out_width as f32 / width;
     let sy = out_height as f32 / height;
     let layers = root
@@ -618,7 +713,9 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
         .and_then(Value::as_array)
         .ok_or_else(|| TitleError::Json("Lottie document has no layers array".to_owned()))?;
     if layers.len() > 2048 {
-        return Err(TitleError::TooLarge("Lottie document has more than 2048 layers".to_owned()));
+        return Err(TitleError::TooLarge(
+            "Lottie document has more than 2048 layers".to_owned(),
+        ));
     }
     let mut image = RgbaImage::new(out_width, out_height, [0, 0, 0, 0]);
     // Lottie renders layers in reverse array order (first layer is on top).
@@ -658,9 +755,16 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
                     .and_then(Value::as_str)
                     .and_then(parse_color)
                     .unwrap_or(Rgba([255, 255, 255, 255]));
-                let color = Rgba([color.0[0], color.0[1], color.0[2], (f32::from(color.0[3]) * opacity) as u8]);
-                let sw = lottie_static(layer.get("sw").unwrap_or(&Value::Null)).unwrap_or(width) * scale_x;
-                let sh = lottie_static(layer.get("sh").unwrap_or(&Value::Null)).unwrap_or(height) * scale_y;
+                let color = Rgba([
+                    color.0[0],
+                    color.0[1],
+                    color.0[2],
+                    (f32::from(color.0[3]) * opacity) as u8,
+                ]);
+                let sw = lottie_static(layer.get("sw").unwrap_or(&Value::Null)).unwrap_or(width)
+                    * scale_x;
+                let sh = lottie_static(layer.get("sh").unwrap_or(&Value::Null)).unwrap_or(height)
+                    * scale_y;
                 fill_rect(&mut image, base_x, base_y, sw, sh, color);
             }
             4 => {
@@ -685,14 +789,18 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
                             .find(|it| it.get("ty").and_then(Value::as_str) == Some("fl"))
                             .and_then(|it| it.get("c"))
                             .map(lottie_color)
-                            .map(|c| Rgba([c.0[0], c.0[1], c.0[2], (f32::from(c.0[3]) * opacity) as u8]));
+                            .map(|c| {
+                                Rgba([c.0[0], c.0[1], c.0[2], (f32::from(c.0[3]) * opacity) as u8])
+                            });
                         (fill, items)
                     } else {
                         let fill = shape
                             .get("fill")
                             .or_else(|| shape.get("c"))
                             .map(lottie_color)
-                            .map(|c| Rgba([c.0[0], c.0[1], c.0[2], (f32::from(c.0[3]) * opacity) as u8]));
+                            .map(|c| {
+                                Rgba([c.0[0], c.0[1], c.0[2], (f32::from(c.0[3]) * opacity) as u8])
+                            });
                         (fill, vec![&shape])
                     };
                     let Some(fill) = fill else {
@@ -711,14 +819,30 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
                                 .get("s")
                                 .map(|s| lottie_vec(s, [0.0, 0.0]))
                                 .unwrap_or([0.0, 0.0]);
-                            let r = item.get("r").and_then(lottie_static).unwrap_or(0.0).to_radians();
+                            let r = item
+                                .get("r")
+                                .and_then(lottie_static)
+                                .unwrap_or(0.0)
+                                .to_radians();
                             let half_w = 0.5 * size[0] * scale_x;
                             let half_h = 0.5 * size[1] * scale_y;
                             (if r.abs() < 1.0e-4 {
-                                fill_rect(&mut image, cxp - half_w, cyp - half_h, half_w * 2.0, half_h * 2.0, fill);
+                                fill_rect(
+                                    &mut image,
+                                    cxp - half_w,
+                                    cyp - half_h,
+                                    half_w * 2.0,
+                                    half_h * 2.0,
+                                    fill,
+                                );
                             } else {
                                 let (s, c) = r.sin_cos();
-                                let corners = [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)];
+                                let corners = [
+                                    (-half_w, -half_h),
+                                    (half_w, -half_h),
+                                    (half_w, half_h),
+                                    (-half_w, half_h),
+                                ];
                                 let pts: Vec<(f32, f32)> = corners
                                     .iter()
                                     .map(|(x, y)| (cxp + x * c - y * s, cyp + x * s + y * c))
@@ -730,7 +854,14 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
                                 .get("s")
                                 .map(|s| lottie_vec(s, [0.0, 0.0]))
                                 .unwrap_or([0.0, 0.0]);
-                            fill_circle(&mut image, cxp, cyp, 0.5 * size[0] * scale_x, 0.5 * size[1] * scale_y, fill);
+                            fill_circle(
+                                &mut image,
+                                cxp,
+                                cyp,
+                                0.5 * size[0] * scale_x,
+                                0.5 * size[1] * scale_y,
+                                fill,
+                            );
                         }
                     }
                 }
@@ -738,7 +869,8 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
             2 => {
                 // Image layers need an external decoder; flag instead of silently drawing a placeholder.
                 return Err(TitleError::Unsupported(
-                    "Lottie image layers (ty=2) are not supported; use vector or solid layers".to_owned(),
+                    "Lottie image layers (ty=2) are not supported; use vector or solid layers"
+                        .to_owned(),
                 ));
             }
             _ => {}
@@ -751,7 +883,10 @@ pub fn render_lottie(json: &str, out_width: u32, out_height: u32) -> Result<Rgba
 pub fn load_lottie_file(path: &Path, width: u32, height: u32) -> Result<RgbaImage, TitleError> {
     let meta = fs::metadata(path).map_err(|e| TitleError::Io(e.to_string()))?;
     if meta.len() as usize > MAX_TITLE_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("Lottie file is {} bytes", meta.len())));
+        return Err(TitleError::TooLarge(format!(
+            "Lottie file is {} bytes",
+            meta.len()
+        )));
     }
     let text = fs::read_to_string(path).map_err(|e| TitleError::Io(e.to_string()))?;
     render_lottie(&text, width, height)
@@ -803,13 +938,19 @@ fn decode_utf16be(bytes: &[u8]) -> String {
 /// Parses TTF/OTF bytes and extracts copyright/family/license fields from the OpenType `name` table.
 pub fn parse_font_metadata(bytes: &[u8]) -> Result<FontMetadata, TitleError> {
     if bytes.len() > MAX_FONT_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("font exceeds {MAX_FONT_FILE_BYTES} bytes")));
+        return Err(TitleError::TooLarge(format!(
+            "font exceeds {MAX_FONT_FILE_BYTES} bytes"
+        )));
     }
     if bytes.len() < 12 {
         return Err(TitleError::Font("font file is too short".to_owned()));
     }
     let sfnt = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    if sfnt != 0x0001_0000 && &bytes[0..4] != b"OTTO" && &bytes[0..4] != b"true" && &bytes[0..4] != b"ttcf" {
+    if sfnt != 0x0001_0000
+        && &bytes[0..4] != b"OTTO"
+        && &bytes[0..4] != b"true"
+        && &bytes[0..4] != b"ttcf"
+    {
         return Err(TitleError::Font("unrecognised SFNT signature".to_owned()));
     }
     let num_tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
@@ -820,7 +961,9 @@ pub fn parse_font_metadata(bytes: &[u8]) -> Result<FontMetadata, TitleError> {
     for i in 0..num_tables {
         let rec = 12 + i * 16;
         let Some(entry) = bytes.get(rec..rec + 16) else {
-            return Err(TitleError::Font("truncated SFNT table directory".to_owned()));
+            return Err(TitleError::Font(
+                "truncated SFNT table directory".to_owned(),
+            ));
         };
         if &entry[0..4] == b"name" {
             let offset = u32::from_be_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
@@ -859,7 +1002,12 @@ pub fn parse_font_metadata(bytes: &[u8]) -> Result<FontMetadata, TitleError> {
         };
         let text = match platform {
             0 | 3 => decode_utf16be(raw),
-            1 | 2 => raw.iter().map(|&b| char::from(b)).collect::<String>().trim().to_owned(),
+            1 | 2 => raw
+                .iter()
+                .map(|&b| char::from(b))
+                .collect::<String>()
+                .trim()
+                .to_owned(),
             _ => continue,
         };
         if text.is_empty() {
@@ -886,7 +1034,11 @@ pub fn parse_font_metadata(bytes: &[u8]) -> Result<FontMetadata, TitleError> {
         || lower.contains("unknown")
         || lower.contains("not specified");
     Ok(FontMetadata {
-        family: if family.is_empty() { full_name.clone() } else { family },
+        family: if family.is_empty() {
+            full_name.clone()
+        } else {
+            family
+        },
         full_name,
         copyright: get(0),
         license,
@@ -899,7 +1051,10 @@ pub fn parse_font_metadata(bytes: &[u8]) -> Result<FontMetadata, TitleError> {
 pub fn load_font_metadata(path: &Path) -> Result<FontMetadata, TitleError> {
     let meta = fs::metadata(path).map_err(|e| TitleError::Io(e.to_string()))?;
     if meta.len() as usize > MAX_FONT_FILE_BYTES {
-        return Err(TitleError::TooLarge(format!("font file is {} bytes", meta.len())));
+        return Err(TitleError::TooLarge(format!(
+            "font file is {} bytes",
+            meta.len()
+        )));
     }
     let bytes = fs::read(path).map_err(|e| TitleError::Io(e.to_string()))?;
     parse_font_metadata(&bytes)

@@ -108,7 +108,10 @@ pub fn select_render_policy(
         return RenderPolicy::SmartStreamCopy;
     }
     if dst.bit_depth.bits() >= src.bit_depth.bits()
-        && matches!(dst.codec, CodecFamily::ProRes | CodecFamily::DnxHr | CodecFamily::Raw)
+        && matches!(
+            dst.codec,
+            CodecFamily::ProRes | CodecFamily::DnxHr | CodecFamily::Raw
+        )
     {
         return RenderPolicy::LosslessTranscode;
     }
@@ -214,7 +217,9 @@ impl KeyframeIndex {
         {
             self.entries.push(entry);
         } else {
-            let pos = self.entries.partition_point(|e| e.pts_frame <= entry.pts_frame);
+            let pos = self
+                .entries
+                .partition_point(|e| e.pts_frame <= entry.pts_frame);
             self.entries.insert(pos, entry);
         }
     }
@@ -239,7 +244,9 @@ impl KeyframeIndex {
         if self.entries.is_empty() {
             return None;
         }
-        let idx = self.entries.partition_point(|e| e.pts_frame <= target_frame);
+        let idx = self
+            .entries
+            .partition_point(|e| e.pts_frame <= target_frame);
         if idx == 0 {
             Some(self.entries[0])
         } else {
@@ -435,11 +442,7 @@ pub fn compute_pcm_peaks(samples: &[i16], bins: usize) -> Vec<f32> {
     samples
         .chunks(chunk)
         .map(|slice| {
-            let max_abs = slice
-                .iter()
-                .map(|&s| s.unsigned_abs())
-                .max()
-                .unwrap_or(0);
+            let max_abs = slice.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
             f32::from(max_abs) / f32::from(i16::MAX)
         })
         .collect()

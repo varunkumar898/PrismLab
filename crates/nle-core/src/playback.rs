@@ -228,8 +228,10 @@ impl AudioClock {
     }
 
     pub fn configure(&self, sample_rate_hz: u32, channels: u16) {
-        self.sample_rate.store(sample_rate_hz.max(1), Ordering::SeqCst);
-        self.channels.store(u32::from(channels.max(1)), Ordering::SeqCst);
+        self.sample_rate
+            .store(sample_rate_hz.max(1), Ordering::SeqCst);
+        self.channels
+            .store(u32::from(channels.max(1)), Ordering::SeqCst);
     }
 
     /// Marks the audio stream as active so video sync starts using this clock.
@@ -251,7 +253,8 @@ impl AudioClock {
     /// position is independent of the channel count.
     pub fn advance(&self, sample_frames: u64) {
         if self.playing.load(Ordering::SeqCst) {
-            self.samples_played.fetch_add(sample_frames, Ordering::SeqCst);
+            self.samples_played
+                .fetch_add(sample_frames, Ordering::SeqCst);
         }
     }
 
@@ -331,7 +334,9 @@ impl AvSync {
             self.dropped_frames = self.dropped_frames.saturating_add(1);
             self.repeats_for_current = 0;
             SyncAction::Drop
-        } else if delta < -self.tolerance_frames && self.repeats_for_current < self.max_repeats_per_frame {
+        } else if delta < -self.tolerance_frames
+            && self.repeats_for_current < self.max_repeats_per_frame
+        {
             self.repeated_frames = self.repeated_frames.saturating_add(1);
             self.repeats_for_current += 1;
             SyncAction::Repeat
@@ -480,7 +485,9 @@ impl PlaybackSession {
         let io_to_decode = Arc::new(BoundedQueue::<DecodeRequest>::new(config.prefetch));
         let decode_to_render = Arc::new(BoundedQueue::<FramePacket>::new(config.queue_depth));
         let render_to_display = Arc::new(BoundedQueue::<DisplayFrame>::new(config.queue_depth));
-        let audio_queue = Arc::new(BoundedQueue::<crate::ffi::AudioSamples>::new(config.queue_depth));
+        let audio_queue = Arc::new(BoundedQueue::<crate::ffi::AudioSamples>::new(
+            config.queue_depth,
+        ));
         let clock = Arc::new(AudioClock::new(48_000, 2));
         let cancel = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(1));
@@ -510,7 +517,10 @@ impl PlaybackSession {
                             }
                             while let Some(cmd) = commands.try_pop() {
                                 match cmd {
-                                    IoCommand::Seek { start_frame, end_frame } => {
+                                    IoCommand::Seek {
+                                        start_frame,
+                                        end_frame,
+                                    } => {
                                         cursor = start_frame.max(0);
                                         end = end_frame.max(cursor);
                                         generation.fetch_add(1, Ordering::SeqCst);
@@ -519,14 +529,18 @@ impl PlaybackSession {
                                 }
                             }
                             if cursor > end {
-                                let Some(cmd) = commands.pop_timeout(Duration::from_millis(4)) else {
+                                let Some(cmd) = commands.pop_timeout(Duration::from_millis(4))
+                                else {
                                     if commands.is_closed() {
                                         return;
                                     }
                                     continue;
                                 };
                                 match cmd {
-                                    IoCommand::Seek { start_frame, end_frame } => {
+                                    IoCommand::Seek {
+                                        start_frame,
+                                        end_frame,
+                                    } => {
                                         cursor = start_frame.max(0);
                                         end = end_frame.max(cursor);
                                         generation.fetch_add(1, Ordering::SeqCst);
@@ -577,7 +591,8 @@ impl PlaybackSession {
                             clock.configure(info.sample_rate_hz, info.channels);
                         }
                         while !cancel.load(Ordering::SeqCst) {
-                            let Some(request) = io_to_decode.pop_timeout(Duration::from_millis(8)) else {
+                            let Some(request) = io_to_decode.pop_timeout(Duration::from_millis(8))
+                            else {
                                 if io_to_decode.is_closed() {
                                     return;
                                 }
@@ -605,7 +620,8 @@ impl PlaybackSession {
                                 return;
                             }
                             if audio_master && info.sample_rate_hz > 0 && info.channels > 0 {
-                                if let Some(audio) = decoder.decode_audio_samples(request.pts_frame) {
+                                if let Some(audio) = decoder.decode_audio_samples(request.pts_frame)
+                                {
                                     if push_until_closed(&audio_queue, audio, &cancel).is_err() {
                                         return;
                                     }
@@ -629,7 +645,8 @@ impl PlaybackSession {
                     .name("prismlab-audio".to_owned())
                     .spawn(move || {
                         while !cancel.load(Ordering::SeqCst) {
-                            let Some(audio) = audio_queue.pop_timeout(Duration::from_millis(8)) else {
+                            let Some(audio) = audio_queue.pop_timeout(Duration::from_millis(8))
+                            else {
                                 if audio_queue.is_closed() {
                                     return;
                                 }
@@ -643,16 +660,23 @@ impl PlaybackSession {
                             clock.configure(audio.sample_rate_hz, audio.channels);
                             clock.set_active(true);
                             if realtime && audio.sample_rate_hz > 0 {
-                                let dur = Duration::from_secs_f64(frames as f64 / f64::from(audio.sample_rate_hz));
+                                let dur = Duration::from_secs_f64(
+                                    frames as f64 / f64::from(audio.sample_rate_hz),
+                                );
                                 // Sleep in <=20 ms slices so cancellation stays responsive.
                                 let deadline = Instant::now() + dur;
                                 while !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
-                                    thread::sleep(Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())));
+                                    thread::sleep(
+                                        Duration::from_millis(10).min(
+                                            deadline.saturating_duration_since(Instant::now()),
+                                        ),
+                                    );
                                 }
                             }
                             clock.advance(frames);
                             if let Ok(mut s) = stats.lock() {
-                                s.audio_sample_frames = s.audio_sample_frames.saturating_add(frames);
+                                s.audio_sample_frames =
+                                    s.audio_sample_frames.saturating_add(frames);
                             }
                         }
                     })
@@ -677,7 +701,9 @@ impl PlaybackSession {
                     .name("prismlab-render".to_owned())
                     .spawn(move || {
                         while !cancel.load(Ordering::SeqCst) {
-                            let Some(packet) = decode_to_render.pop_timeout(Duration::from_millis(8)) else {
+                            let Some(packet) =
+                                decode_to_render.pop_timeout(Duration::from_millis(8))
+                            else {
                                 if decode_to_render.is_closed() {
                                     return;
                                 }
@@ -702,11 +728,9 @@ impl PlaybackSession {
                             } else {
                                 false
                             };
-                            let (width, height, rgba) = descriptor_to_rgba(&packet.desc, &packet.data);
-                            let dropped = sync
-                                .lock()
-                                .map(|s| s.dropped_frames)
-                                .unwrap_or(0);
+                            let (width, height, rgba) =
+                                descriptor_to_rgba(&packet.desc, &packet.data);
+                            let dropped = sync.lock().map(|s| s.dropped_frames).unwrap_or(0);
                             let make_display = |repeated: bool| DisplayFrame {
                                 generation: packet.generation,
                                 asset_id,
@@ -719,11 +743,18 @@ impl PlaybackSession {
                                 repeated,
                             };
                             // First delivery, then optional repeat to let UI hold the frame while audio catches up.
-                            if push_until_closed(&render_to_display, make_display(false), &cancel).is_err() {
+                            if push_until_closed(&render_to_display, make_display(false), &cancel)
+                                .is_err()
+                            {
                                 return;
                             }
                             if drop_count
-                                && push_until_closed(&render_to_display, make_display(true), &cancel).is_err()
+                                && push_until_closed(
+                                    &render_to_display,
+                                    make_display(true),
+                                    &cancel,
+                                )
+                                .is_err()
                             {
                                 return;
                             }
@@ -787,7 +818,14 @@ impl PlaybackSession {
         let (decoded, presented, last_video_pts, audio_sample_frames) = self
             .stats
             .lock()
-            .map(|s| (s.decoded_frames, s.presented_frames, s.last_video_pts, s.audio_sample_frames))
+            .map(|s| {
+                (
+                    s.decoded_frames,
+                    s.presented_frames,
+                    s.last_video_pts,
+                    s.audio_sample_frames,
+                )
+            })
             .unwrap_or_default();
         let (dropped, repeated) = self
             .sync
@@ -809,7 +847,9 @@ impl PlaybackSession {
     /// Signals workers to stop and wakes every queue.
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
-        let _ = self.commands.push_timeout(IoCommand::Stop, Duration::from_millis(5));
+        let _ = self
+            .commands
+            .push_timeout(IoCommand::Stop, Duration::from_millis(5));
         self.commands.close();
         self.display.close();
         self.clock.set_playing(false);
