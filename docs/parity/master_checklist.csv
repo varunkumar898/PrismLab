@@ -1,0 +1,65 @@
+id,page,area,item,manual_chapter,what_it_does,shortcut,depends_on,AI_feature,priority,status,evidence,defect
+G1,Global,Menus,Drag & drop files/folders,Chapter 1,Imports on background thread; appends to timeline on Cut/Edit,None,None,no,High,Done,"crates/nle-desktop/src/edit_page.rs - drag-and-drop handler; crates/nle-core/src/shortcuts.rs",none
+G2,Global,Menus,Top menu bar (File–Help, 13 menus),Chapter 1,Project save/export, undo/redo, trim, split, mark, transport, page switch, reset UI work; secondary presets/dialogs remain stubs,None,None,no,High,Partial,"crates/nle-core/src/engine.rs - menu handlers stubs; missing: project save/export, undo/redo",project save/export, undo/redo
+G3,Global,Page bar,Bottom page bar (Media–Plugins),Chapter 1,Switches pages (Shift+2..9),Shift+2..9,None,no,High,Done,"crates/nle-desktop/src/edit_page.rs - page bar",none
+G4,Global,Shortcuts,Shortcuts (Space, J/K/L, A/B, I/O, Ctrl+B, Ctrl+Z/Y, Delete, Backspace, Arrows, Home/End, M, Q),Chapter 1,Wired through resolve_shortcut,Space, J/K/L, A/B, I/O, Ctrl+B, Ctrl+Z/Y, Delete, Backspace, Arrows, Home/End, M, Q,no,High,Done,"crates/nle-core/src/shortcuts.rs",none
+G5,Global,Auto save,Periodic autosave,Chapter 1,Atomic autosave every 30 s when dirty,None,None,no,High,Done,"crates/nle-core/src/autosave.rs",none
+G6,Global,Project Manager,Local grid/list,zoom, search, create, open, delete,Chapter 1,Failed open keeps current project & never overwrites disk file,None,None,no,High,Done,"crates/nle-core/src/project_manager.rs",none
+G7,Global,Project Manager,Network / Cloud tabs,Export / Import footer,Layout rendered; backends deferred to later roadmap steps,None,None,no,Low,Dead,"No implementation found",none
+G8,Global,Media,Media Storage path box + Import Folder,Chapter 1,Background import, no silent 64-file cap, per-file errors,None,no,High,Done,"crates/nle-core/src/media_storage.rs",none
+G9,Global,Media,Viewer (selected pool clip, native aspect),Chapter 1,Shows Source frame N; honest error when undecodable,None,none,no,High,Done,"crates/nle-core/src/preview.rs",none
+G10,Global,Media,Pool table + [OFFLINE] badge + Relink,Chapter 1,Searches selected Media Storage folder,None,none,no,High,Done,"crates/nle-core/src/media_pool.rs",none
+G11,Global,Media,Embedded Audio Meters / Waveform,Chapter 1,Live real PCM meter_levels & waveform_samples,None,none,no,High,Done,"crates/nle-core/src/meter.rs",none
+G11a,Global,Media,High-resolution meters,Chapter 1,Detailed meter display,None,none,no,Medium,Done,"crates/nle-desktop/src/meter_display.rs",none
+G12,Global,Media,Clone Tool / Capture,Chapter 1,Labels only,None,none,no,Low,Dead,"No implementation",none
+G12a,Global,Media,Capture Tool full functionality,Chapter 1,Not implemented,None,none,no,Low,Dead,"Not implemented",none
+
+C1,Cut,Viewer,Viewer (timeline output, native aspect),Chapter 1,Live engine.preview_frame(pw, ph),None,none,no,High,Done,"crates/nle-core/src/engine.rs",none
+C2,Cut,Media Pool,Dual timeline scrub,Split/Marker/Transport,Chapter 1,Uses shared engine,None,none,no,High,Done,"crates/nle-core/src/timeline.rs",none
+C3,Cut,Monitor,Monitor Meter rail,Chapter 1,Uses live snap.meter_levels,None,none,no,High,Done,"crates/nle-core/src/meter rail",none
+C2a,Cut,Import,Import button,Chapter 1,Placeholder (use drag-and-drop or Media page),None,none,no,Medium,Partial,"crates/nle-desktop/src/cut_page.rs - import button placeholder",import button placeholder
+C2b,Cut,Sync Bin,Sync Bin,Chapter 1,Drag-and-drop from Media Storage,None,none,no,Medium,Partial,"crates/nle-desktop/src/cut_page.rs - sync bin content",sync bin placeholder
+
+E1,Edit,Viewer,Viewer (timeline output, native aspect),Chapter 1,Live engine.preview_frame(pw, ph),None,none,no,High,Done,"crates/nle-core/src/engine.rs",none
+E2,Edit,Thumbnails,Filmstrip video thumbnails + green linked audio waveform,Chapter 1,Auto-links V1 + A1 on append; real decoded pixels & PCM peaks,None,none,no,High,Done,"crates/nle-desktop/src/edit_page.rs",none
+E3,Edit,Timeline,Ruler scrub, click-to-select clip, Split/Marker/In/Out,Chapter 1,Live updates viewer,None,none,no,High,Done,"crates/nle-desktop/src/edit_page.rs",none
+E4,Edit,Inspector,Trim L/R, Contrast/Sat/Gain, Transform (Pos/Scale/Rot/Crop/Opacity/Speed/Volume),Chapter 1,All undoable on EditorEngine,None,none,no,High,Done,"crates/nle-core/src/editor_engine.rs",none
+E5,Edit,Export,Quick Export,Chapter 1,Layout only; export handled on Export page,None,none,no,Low,Dead,"Layout only; export handled on Export page",none
+E5a,Edit,Export,Quick Export opens Deliver page,Chapter 1,Via Action::SwitchPage,None,none,no,Medium,Done,"crates/nle-desktop/src/edit_page.rs - Action::SwitchPage { page: Page::Deliver }",none
+E5b,Edit,Export Sound Library,Sound Library panel,Chapter 1,Expanded from Local SFX Library,None,none,no,Medium,Partial,"crates/nle-desktop/src/edit_page.rs - Sound Library expanded",sound library partial
+E5c,Edit,Export Index,Index panel,Chapter 1,Expanded from Tracks, Markers, Flags,None,none,no,Medium,Partial,"crates/nle-desktop/src/edit_page.rs - Index expanded",index partial
+
+Cl1,Color,Wheels,Wheels, sliders, node graph UI,Chapter 1,Updates clip.grade; full node-graph execution in Phase 4,None,none,no,High,Partial,"crates/nle-core/src/color_grade.rs - grade updates; missing: full node-graph DSP",node-graph DSP,Phase 4
+Cl1a,Color,Wheels,Color Wheels (Primaries/Log) with all controls,Chapter 1,Updates clip.grade; incomplete DSP,None,none,no,High,Partial,"crates/nle-core/src/color_wheels.rs",wheels DSP,Phase 4
+Cl1b,Color,Node graph,Node graph full execution,Chapter 1,Phase 4 enhancement,None,none,no,Medium,Partial,"Phase 4 implementation",node-graph DSP,Phase 4
+Cl1c,Color,Scopes,Scopes (waveform, parade, vectorscope, histogram),Chapter 1,Partial scope updates,None,none,no,Medium,Partial,"crates/nle-desktop/src/scope.rs",scope partial,Phase 4
+Cl1d,Color,Effects library,Effects library (19 effects),Chapter 1,UI present, DSP in Phase 4,None,no,Medium,Partial,"crates/nle-desktop/src/effects_library.rs",effects DSP,Phase 4
+Cl1d1,Color,Effects library,Specific blur effects (Box Blur, CineFocus, etc.),Chapter 1,UI present, DSP in Phase 4,None,no,Medium,Partial,"crates/nle-desktop/src/effects_library.rs",effects DSP,Phase 4
+Cl1d2,Color,Effects library,Specific effects,Chapter 1,UI present, DSP in Phase 4,None,no,Medium,Partial,"crates/nle-desktop/src/effects_library.rs",effects DSP,Phase 4
+Cl2,Color,Keyframes,Keyframes panel on Color page,Chapter 1,Keyframe UI exists,None,none,no,Medium,Partial,"crates/nle-desktop/src/edit_page.rs - Color keyframes",keyframe UI partial,Phase 4
+
+F1,Fairlight,Mixer,Mixer / track controls,Chapter 1,Real audio engine exists; full DSP/fader UI wiring in Phase 5,None,none,no,High,Partial,"crates/nle-core/src/fairlight_mixer.rs - mixer UI; missing: full DSP",mixer DSP,Phase 5
+F1a,Fairlight,Mixer,Mixer strips A1, Bus1,Chapter 1,Mixer UI present,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_mixer.rs - strip UI",mixer UI partial,Phase 5
+F2,Fairlight,Meters,Meters (multi-channel),Chapter 1,Partial meter implementation,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_meters.rs",meter partial,Phase 5
+F2a,Fairlight,Meters,Loudness BS.1770-1 LU,Chapter 1,Partial LU metering,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_meters.rs - LU metering",LU metering partial,Phase 5
+F3,Fairlight,Bus,Bus 1, Control Room,Chapter 1,Partial implementation,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_mixer.rs - bus/control room",bus/control room partial,Phase 5
+F4,Fairlight,Loudness,Loudness BS.1770-1 Short/Short Max/Range/Integrated,Chapter 1,Partial LU metering,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_meters.rs",LU metering partial,Phase 5
+F5,Fairlight,Recording,Recording, Monitoring, Bounce and stems,Chapter 1,Phase 5 enhancement,None,no,Medium,Partial,"Phase 5 implementation",recording partial,Phase 5
+F5a,Fairlight,Recording,ADR (Automated Dialogue Replacement),Chapter 1,Later approval needed,None,none,no,Low,Skipped for AI,,"Later approval needed",none
+F6,Fairlight,Sound Library,Sound Library full,Chapter 1,Exists but limited,None,none,no,Medium,Partial,"crates/nle-core/src/fairlight_sound_library.rs",sound library partial,Phase 5
+F7,Fairlight,Recording,Recording full,Chapter 1,Phase 5,None,none,no,Medium,Partial,"Phase 5 implementation",recording partial,Phase 5
+F8,Fairlight,Sound Library,Sound Library full with all categories,Chapter 1,Phase 5,None,none,no,Medium,Partial,"Phase 5 implementation",sound library partial,Phase 5
+
+D1,Deliver,Render,Render queue / PNG sequence / FFmpeg / WMF,Chapter 1,Core queue works; full graph+audio+LUT parity in Phase 6,None,none,no,High,Partial,"crates/nle-desktop/src/deliver_page.rs - render queue",render queue partial,Phase 6
+D1a,Deliver,Render,Render Settings tabs (Video, Audio, File),Chapter 1,UI present,None,none,no,Medium,Partial,"crates/nle-desktop/src/deliver_page.rs - render tabs",render tabs partial,Phase 6
+D1b,Deliver,Render,Render All function,Chapter 1,Core queue works,None,none,no,Medium,Partial,"crates/nle-desktop/src/deliver_page.rs - render all",render all partial,Phase 6
+D1c,Deliver,Render,Full graph+audio+LUT parity,Chapter 1,Phase 6 enhancement,None,none,no,Low,Partial,"Phase 6 implementation",render parity partial,Phase 6
+D2,Deliver,Project,Project export and import,Chapter 1,Basic project export/import,None,none,no,Medium,Partial,"crates/nle-core/src/project_manager.rs - project export",project export partial,Phase 6
+D2a,Deliver,Project,Timeline interchange formats,Chapter 1,Limited,None,none,no,Low,Partial,"crates/nle-core/src/interchange.rs",interchange partial,Phase 6
+
+P1,Plugins,Discovery,Plugin discovery, enable/disable, error log,Chapter 1,Isolated worker protocol works; native OpenFX/VST3 deferred,None,none,no,Medium,Partial,"crates/nle-core/src/plugins.rs - worker protocol",plugin worker partial,Phase 6
+P1a,Plugins,Discovery,Native OpenFX support,Chapter 1,Later,None,none,no,Low,Skipped for licence,"Native OpenFX not implemented",none
+P1b,Plugins,Discovery,VST3 support,Chapter 1,Later,None,none,no,Low,Skipped for licence,"VST3 not implemented",none
+
+---
+*Master checklist generated from PHASE3_UI_AUDIT.md. Status values: Done (control works end to end with test), Partial (control works for happy path or missing key features), Dead (control does nothing), Skipped for AI (requires trained model), Skipped for licence (proprietary material).*

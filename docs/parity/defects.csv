@@ -1,0 +1,28 @@
+id,page,area,defect,cause,fix
+Cl1,Color,Node graph,DSP not executed,Node graph UI present but DSP pipeline not connected to render/audio graph,Connect node graph DSP to render graph; ensure node processing updates clip grade and is visible in viewer/export
+Cl1a,Color,Color Wheels,DSP incomplete,Wheels update clip.grade but full DSP pipeline not connected,Connect wheel DSP to render graph; ensure changes visible in viewer, playback and export
+Cl1b,Color,Node graph full execution,Phase 4 not implemented,Node graph full execution planned for Phase 4,Implement Phase 4: complete node graph DSP execution with all node types (ColorCorrect, Bypass, etc.)
+Cl1c,Color,Scopes,Partial implementation,Scopes show basic meter readings but not fully connected to color pipeline,Connect scope DSP to color pipeline; ensure waveforms/parade/vectorscope/histogram display correct values
+Cl1d,Color,Effects library,DSP not connected,19 effects listed in UI but none execute in viewer/export,Integrate 19 effects into render pipeline; ensure effects visible in viewer and export
+Cl2,Color,Keyframes panel,Keyframe data not connected,Keyframe UI exists but data not connected to color parameters,Connect keyframe data to color parameter evaluation; ensure keyframe changes visible in viewer/export across playhead movement
+F1,Fairlight,Mixer,DSP/fader wiring not complete,Mixer UI present but full DSP/fader wiring in Phase 5,Complete Phase 5: wire full DSP and fader UI; ensure mixer changes audible and visible
+F1a,Fairlight,Mixer strips,AUI strip UI partial,Mixer strips A1, Bus1 UI present but implementation incomplete,Complete mixer strip implementation; ensure strip controls audible and visible
+F2,Fairlight,Meters,Meter implementation partial,Meters show basic readings but not fully connected,Connect meter DSP to audio pipeline; ensure meter levels correct and visible
+F2a,Fairlight,Loudness,LU metering partial,LU metering partial implementation,LComplete LU ( Loudness ) BS.1770-1 metering implementation; ensure loudness values correct per standard
+F3,Fairlight,Bus/Control Room,Partial implementation,Bus/Control Room partial implementation,Complete bus and control room implementation; ensure bus routing and control room metering correct
+F4,Fairlight,Loudness BS.1770-1,LU metering partial,Loudness BS.1770-1 Short/Short Max/Range/Integrated partial implementation,Complete LU metering per BS.1770-1 standard; ensure all LU types correct and visible
+F5,Fairlight,Recording,Monitoring,Bounce and stems,Phase 5 not implemented,Implement Phase 5: recording, monitoring, bounce and stems functionality
+F5a,Fairlight,Recording,ADR,Later approval needed,ADR deferred to later approval; document as Skipped for licence until approved
+F6,Fairlight,Sound Library,Sound Library partial,Sound Library exists but limited,Complete Sound Library with all categories and functionality
+D1,Deliver,Render,Render queue full graph+audio+LUT parity,Core queue works but full parity not achieved in Phase 6,Implement Phase 6: full graph+audio+LUT parity; ensure render output matches reference
+D1a,Deliver,Render,Render Settings tabs partial,Render Settings tabs UI present but limited,Complete Render Settings tabs; ensure all tabs (Video, Audio, File) functional
+D1b,Deliver,Render,Render All function,Core queue works but limited,Complete Render All function; ensure all queued renders execute correctly
+D1c,Deliver,Render,Full graph+audio+LUT parity,Phase 6 enhancement not implemented,Implement Phase 6: full graph+audio+LUT parity; verify with ffprobe comparison
+D2,Deliver,Project,Project export/import partial,Basic project export/import exists but limited,Complete project export and import; ensure all project data preserved and restorable
+D2a,Deliver,Project,Timeline interchange formats,Interchange formats limited,Complete timeline interchange formats; ensure all formats work with import/export
+P1,Plugins,Plugin discovery,Worker protocol partial,Isolated worker protocol works but native OpenFX/VST3 deferred,Implement native OpenFX support; complete VST3 support if within scope
+P1a,Plugins,Discovery,OpenFX support,Later deferred,Defer native OpenFX support to later phase; document as Skipped for licence if proprietary
+P1b,Plugins,Discovery,VST3 support,Later deferred,Defer VST3 support to later phase; document as Skipped for licence if proprietary
+
+---
+*Defects list generated from Phase B comparison. Each defect includes file, cause, and fix description.*

@@ -64,7 +64,7 @@ pub fn draw_color_toolbar(ui: &mut egui::Ui, state: &mut ColorPageState, snap: &
                     state.active_left_tab == idx,
                     egui::RichText::new(*lbl).size(11.0_f32).color(
                         if state.active_left_tab == idx {
-                            Color32::WHITE
+                            theme::TEXT_PRIMARY
                         } else {
                             theme::TEXT_SECONDARY
                         },
@@ -166,7 +166,7 @@ pub fn draw_color_page(
             Align2::RIGHT_TOP,
             tc_display,
             FontId::monospace(10.0_f32),
-            Color32::WHITE,
+            theme::TEXT_PRIMARY,
         );
         vp.text(
             Pos2::new(v_rect.left() + 8.0_f32, v_rect.bottom() - 8.0_f32),
@@ -652,7 +652,7 @@ fn draw_primary_bar_group(
         "↺",
         FontId::proportional(10.5_f32),
         if reset_resp.hovered() {
-            Color32::WHITE
+            theme::TEXT_PRIMARY
         } else {
             theme::TEXT_MUTED
         },
@@ -849,7 +849,7 @@ fn draw_color_wheel(
         value.clamp(-1.0_f32, 1.0_f32)
     };
     let puck = Pos2::new(center.x + norm * radius * 0.7_f32, center.y);
-    painter.circle_filled(puck, 4.0_f32, Color32::WHITE);
+    painter.circle_filled(puck, 4.0_f32, theme::TEXT_PRIMARY);
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - 9.0_f32),
         Align2::CENTER_CENTER,

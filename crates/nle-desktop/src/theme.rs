@@ -16,6 +16,58 @@ pub const BG_TAB_ACTIVE: Color32 = Color32::from_rgb(15, 15, 18);
 pub const BORDER: Color32 = Color32::from_rgb(18, 18, 21);
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(58, 60, 68);
 
+// Design tokens sampled from the PrismLab target image (section 5)
+#[allow(dead_code)]
+pub const TITLE_BAR: Color32 = Color32::from_rgb(26, 26, 24); // #1A1A18
+#[allow(dead_code)]
+pub const MENU_TOOLBAR: Color32 = Color32::from_rgb(23, 23, 25); // #171719
+#[allow(dead_code)]
+pub const GAP_BETWEEN_PANELS: Color32 = Color32::from_rgb(18, 19, 20); // #121314
+#[allow(dead_code)]
+pub const PANEL_HEADER: Color32 = Color32::from_rgb(33, 34, 38); // #212225 (matches BG_PANEL)
+#[allow(dead_code)]
+pub const INPUT_FIELD: Color32 = Color32::from_rgb(22, 22, 24); // #161618
+#[allow(dead_code)]
+pub const SELECTED_ROW: Color32 = Color32::from_rgb(52, 52, 60); // #34343C
+#[allow(dead_code)]
+pub const ACTIVE_PAGE_TAB: Color32 = Color32::from_rgb(12, 12, 14); // #0C0C0E
+#[allow(dead_code)]
+pub const CLIP_VIDEO: Color32 = Color32::from_rgb(44, 81, 112); // #2C5170
+#[allow(dead_code)]
+pub const CLIP_SELECTED: Color32 = Color32::from_rgb(172, 134, 74); // #AC864A
+#[allow(dead_code)]
+pub const CLIP_AUDIO: Color32 = Color32::from_rgb(35, 100, 82); // #236452
+
+/// Logical pixel sizes (section 5)
+#[allow(dead_code)]
+pub const SIZE_MENU: f32 = 32.0;
+#[allow(dead_code)]
+pub const SIZE_PAGE_TOOLBAR: f32 = 42.0;
+#[allow(dead_code)]
+pub const SIZE_PANEL_HEADER: f32 = 34.0;
+#[allow(dead_code)]
+pub const SIZE_TOOL_BUTTON: f32 = 24.0;
+#[allow(dead_code)]
+pub const SIZE_VIDEO_TRACK: f32 = 40.0;
+#[allow(dead_code)]
+pub const SIZE_AUDIO_TRACK: f32 = 38.0;
+#[allow(dead_code)]
+pub const SIZE_PAGE_BAR: f32 = 44.0;
+#[allow(dead_code)]
+pub const GAP_BETWEEN_PANELS_PX: f32 = 6.0;
+#[allow(dead_code)]
+pub const PANEL_RADIUS: f32 = 4.0;
+#[allow(dead_code)]
+pub const CONTROL_RADIUS: f32 = 3.0;
+#[allow(dead_code)]
+pub const TEXT_SIZE_MENU_TOOLBAR: f32 = 14.0;
+#[allow(dead_code)]
+pub const TEXT_SIZE_BODY: f32 = 13.0;
+#[allow(dead_code)]
+pub const TEXT_SIZE_CLIP_METER: f32 = 11.0;
+#[allow(dead_code)]
+pub const TEXT_SIZE_SEMIBOLD_TC: f32 = 15.0;
+
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(222, 222, 226);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(160, 162, 170);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(108, 110, 118);
