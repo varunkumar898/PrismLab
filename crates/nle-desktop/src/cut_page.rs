@@ -19,6 +19,8 @@ pub struct CutPageState {
     pub selected_asset_id: Option<u64>,
     pub pool_ratio: f32,
     pub upper_ratio: f32,
+    pub meter_width: f32,
+    pub params_height: f32,
     pub preview: PreviewTexture,
 }
 
@@ -42,7 +44,9 @@ impl CutPageState {
             scroll_frames: 0.0_f32,
             selected_asset_id: None,
             pool_ratio: 0.30_f32,
-            upper_ratio: 0.50_f32,
+            upper_ratio: 0.48_f32,
+            meter_width: 216.0_f32,
+            params_height: 118.0_f32,
             preview: PreviewTexture::default(),
         }
     }
@@ -142,7 +146,7 @@ pub fn draw_cut_page(
     let tc = Timecode { fps: tl.fps };
     let avail = ui.available_size();
     let params_h = if state.show_parameters {
-        118.0_f32
+        state.params_height.clamp(64.0_f32, (avail.y * 0.40_f32).max(96.0_f32))
     } else {
         0.0_f32
     };
@@ -152,7 +156,7 @@ pub fn draw_cut_page(
     let dual_h = (avail.y - upper_h - strip_h - params_h - 20.0_f32).max(140.0_f32);
 
     let pool_w = (avail.x * state.pool_ratio).clamp(240.0_f32, (avail.x * 0.48_f32).max(260.0_f32));
-    let meter_w = 216.0_f32;
+    let meter_w = state.meter_width.clamp(110.0_f32, (avail.x * 0.32_f32).max(150.0_f32));
     let insp_w = if state.show_inspector {
         220.0_f32
     } else {
@@ -622,6 +626,19 @@ pub fn draw_cut_page(
             },
         );
 
+        // Draggable vertical splitter: Viewer | Audio Meters
+        let (msp_rect, msp_resp) =
+            ui.allocate_exact_size(Vec2::new(5.0_f32, upper_h), Sense::drag());
+        if msp_resp.hovered() || msp_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter()
+                .rect_filled(msp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        }
+        if msp_resp.dragged() {
+            state.meter_width =
+                (state.meter_width - msp_resp.drag_delta().x).clamp(110.0_f32, 360.0_f32);
+        }
+
         // Far-Right: Calibrated 16-ch + L/R "Audio Meters - Master" panel
         let (m_rect, _) = ui.allocate_exact_size(Vec2::new(meter_w, upper_h), Sense::hover());
         let mp = ui.painter_at(m_rect);
@@ -991,12 +1008,56 @@ pub fn draw_cut_page(
                     engine.apply_action(Action::AddMarker);
                 }
                 ui.separator();
-                if ui
-                    .small_button("|<")
-                    .on_hover_text("Jump to timeline start (Home)")
-                    .clicked()
-                {
+                // Crisp vector transport icons
+                let draw_tbtn = |ui: &mut egui::Ui,
+                                 icon: crate::icons::TransportIcon,
+                                 tip: &str,
+                                 active: bool|
+                 -> bool {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0_f32, 20.0_f32), Sense::click());
+                    let fill = if active {
+                        theme::ACCENT_RED
+                    } else if resp.hovered() {
+                        theme::BG_PANEL_RAISED
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    ui.painter().rect_filled(r, CornerRadius::same(3), fill);
+                    crate::icons::draw_transport_icon(
+                        ui.painter(),
+                        icon,
+                        r.center(),
+                        12.0_f32,
+                        if active || resp.hovered() {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_SECONDARY
+                        },
+                    );
+                    resp.on_hover_text(tip).clicked()
+                };
+                if draw_tbtn(ui, crate::icons::TransportIcon::JumpStart, "Jump to timeline start (Home)", false) {
                     engine.apply_action(Action::JumpBoundary { to_end: false });
+                }
+                if draw_tbtn(ui, crate::icons::TransportIcon::Stop, "Stop", !snap.playing) {
+                    if snap.playing {
+                        engine.apply_action(Action::TogglePlayPause);
+                    }
+                }
+                if draw_tbtn(
+                    ui,
+                    if snap.playing {
+                        crate::icons::TransportIcon::Pause
+                    } else {
+                        crate::icons::TransportIcon::Play
+                    },
+                    "Play / Pause (Space)",
+                    snap.playing,
+                ) {
+                    engine.apply_action(Action::TogglePlayPause);
+                }
+                if draw_tbtn(ui, crate::icons::TransportIcon::JumpEnd, "Jump to timeline end (End)", false) {
+                    engine.apply_action(Action::JumpBoundary { to_end: true });
                 }
                 if ui
                     .small_button("<")
@@ -1006,25 +1067,11 @@ pub fn draw_cut_page(
                     engine.apply_action(Action::StepFrame { delta: -1 });
                 }
                 if ui
-                    .small_button(if snap.playing { "||" } else { ">" })
-                    .on_hover_text("Play / Pause (Space)")
-                    .clicked()
-                {
-                    engine.apply_action(Action::TogglePlayPause);
-                }
-                if ui
                     .small_button(">")
                     .on_hover_text("Step forward 1 frame (Right)")
                     .clicked()
                 {
                     engine.apply_action(Action::StepFrame { delta: 1 });
-                }
-                if ui
-                    .small_button(">|")
-                    .on_hover_text("Jump to timeline end (End)")
-                    .clicked()
-                {
-                    engine.apply_action(Action::JumpBoundary { to_end: true });
                 }
                 if ui
                     .selectable_label(state.loop_playback, "Loop")
@@ -1424,7 +1471,18 @@ pub fn draw_cut_page(
 
     // ── BOTTOM PARAMETERS KEYFRAME DOPE-SHEET (matching real Cut layout) ───
     if state.show_parameters {
-        ui.add_space(3.0_f32);
+        // Draggable horizontal splitter: Timeline | Parameters Dope-Sheet
+        let (psp_rect, psp_resp) =
+            ui.allocate_exact_size(Vec2::new(avail.x, 5.0_f32), Sense::drag());
+        if psp_resp.hovered() || psp_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            ui.painter()
+                .rect_filled(psp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        }
+        if psp_resp.dragged() {
+            state.params_height =
+                (state.params_height - psp_resp.drag_delta().y).clamp(64.0_f32, 260.0_f32);
+        }
         egui::Frame::NONE
             .fill(theme::BG_PANEL)
             .stroke(Stroke::new(1.0_f32, theme::BORDER))
