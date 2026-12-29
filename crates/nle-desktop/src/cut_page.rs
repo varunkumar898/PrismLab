@@ -142,7 +142,7 @@ pub fn draw_cut_page(
     let tc = Timecode { fps: tl.fps };
     let avail = ui.available_size();
     let params_h = if state.show_parameters {
-        26.0_f32
+        118.0_f32
     } else {
         0.0_f32
     };
@@ -326,6 +326,24 @@ pub fn draw_cut_page(
                                                         Stroke::new(if is_sel { 1.8_f32 } else { 1.0_f32 }, stroke_col),
                                                         StrokeKind::Inside,
                                                     );
+                                                    if is_sel {
+                                                        crate::icons::draw_badge_active_check(
+                                                            &cp,
+                                                            thumb_rect,
+                                                            theme::ACCENT_RED,
+                                                        );
+                                                    }
+                                                    if is_audio {
+                                                        crate::icons::draw_badge_audio_note(
+                                                            &cp,
+                                                            Pos2::new(
+                                                                thumb_rect.left() + 9.0_f32,
+                                                                thumb_rect.bottom() - 9.0_f32,
+                                                            ),
+                                                            10.0_f32,
+                                                            theme::ACCENT_GREEN,
+                                                        );
+                                                    }
                                                     let short_name: String = asset.name.chars().take(14).collect();
                                                     cp.text(
                                                         Pos2::new(c_rect.left() + 5.0_f32, thumb_rect.bottom() + 4.0_f32),
@@ -1404,37 +1422,165 @@ pub fn draw_cut_page(
         Stroke::NONE,
     ));
 
-    // ── BOTTOM PARAMETERS STRIP (matching Cut screenshot footer) ───────────
+    // ── BOTTOM PARAMETERS KEYFRAME DOPE-SHEET (matching real Cut layout) ───
     if state.show_parameters {
         ui.add_space(3.0_f32);
         egui::Frame::NONE
-            .fill(theme::BG_BAR)
+            .fill(theme::BG_PANEL)
             .stroke(Stroke::new(1.0_f32, theme::BORDER))
-            .inner_margin(egui::Margin::symmetric(8, 3))
+            .inner_margin(egui::Margin::symmetric(0, 0))
             .show(ui, |ui| {
-                ui.set_min_size(Vec2::new(avail.x - 16.0_f32, params_h - 8.0_f32));
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Parameters")
-                            .strong()
-                            .size(10.5_f32)
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Playhead: {}f  ·  In: {}  ·  Out: {}",
-                            tl.playhead_frame,
-                            tl.mark_in
-                                .map_or_else(|| "—".to_owned(), |f| format!("{f}f")),
-                            tl.mark_out
-                                .map_or_else(|| "—".to_owned(), |f| format!("{f}f"))
-                        ))
-                        .monospace()
-                        .size(10.0_f32)
-                        .color(theme::TEXT_MUTED),
-                    );
+                let panel_w = avail.x;
+                let left_w = 186.0_f32;
+                let lane_w = (panel_w - left_w).max(160.0_f32);
+                let row_h = 16.0_f32;
+                let hdr_h = 20.0_f32;
+
+                // Header bar
+                let (hr, _) = ui.allocate_exact_size(Vec2::new(panel_w, hdr_h), Sense::hover());
+                let hp = ui.painter_at(hr);
+                hp.rect_filled(hr, CornerRadius::ZERO, theme::BG_BAR);
+                hp.line_segment(
+                    [
+                        Pos2::new(hr.left(), hr.bottom()),
+                        Pos2::new(hr.right(), hr.bottom()),
+                    ],
+                    Stroke::new(1.0_f32, theme::BORDER),
+                );
+                let sel_clip = snap.selected_clip_id.and_then(|id| {
+                    tl.tracks
+                        .iter()
+                        .flat_map(|t| t.clips.iter())
+                        .find(|c| c.id == id)
                 });
+                hp.text(
+                    Pos2::new(hr.left() + 10.0_f32, hr.center().y),
+                    Align2::LEFT_CENTER,
+                    "Parameters",
+                    FontId::proportional(10.5_f32),
+                    theme::TEXT_PRIMARY,
+                );
+                let clip_lbl = sel_clip.map_or("No clip selected", |c| c.name.as_str());
+                hp.text(
+                    Pos2::new(hr.left() + 86.0_f32, hr.center().y),
+                    Align2::LEFT_CENTER,
+                    clip_lbl,
+                    FontId::proportional(9.5_f32),
+                    theme::TEXT_MUTED,
+                );
+                hp.text(
+                    Pos2::new(hr.right() - 10.0_f32, hr.center().y),
+                    Align2::RIGHT_CENTER,
+                    format!(
+                        "Playhead {}f  ·  In {}  ·  Out {}",
+                        tl.playhead_frame,
+                        tl.mark_in
+                            .map_or_else(|| "—".to_owned(), |f| format!("{f}f")),
+                        tl.mark_out
+                            .map_or_else(|| "—".to_owned(), |f| format!("{f}f"))
+                    ),
+                    FontId::monospace(8.5_f32),
+                    theme::TEXT_MUTED,
+                );
+
+                // Parameter rows (Transform group matching the real Cut dope-sheet)
+                let params: [(&str, Color32); 5] = [
+                    ("Zoom X", Color32::from_rgb(70, 152, 232)),
+                    ("Zoom Y", Color32::from_rgb(220, 74, 68)),
+                    ("Position X", Color32::from_rgb(228, 200, 62)),
+                    ("Position Y", Color32::from_rgb(168, 96, 224)),
+                    ("Rotation Angle", Color32::from_rgb(232, 128, 56)),
+                ];
+                let rows_h = row_h * params.len() as f32 + 16.0_f32;
+                let (body_r, _) =
+                    ui.allocate_exact_size(Vec2::new(panel_w, rows_h), Sense::hover());
+                let bp = ui.painter_at(body_r);
+                bp.rect_filled(body_r, CornerRadius::ZERO, theme::BG_LANE);
+                bp.line_segment(
+                    [
+                        Pos2::new(body_r.left() + left_w, body_r.top()),
+                        Pos2::new(body_r.left() + left_w, body_r.bottom()),
+                    ],
+                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                );
+                // Group header "Transform"
+                bp.text(
+                    Pos2::new(body_r.left() + 12.0_f32, body_r.top() + 8.0_f32),
+                    Align2::LEFT_CENTER,
+                    "v  Transform",
+                    FontId::proportional(9.5_f32),
+                    theme::TEXT_PRIMARY,
+                );
+                bp.text(
+                    Pos2::new(body_r.left() + left_w - 10.0_f32, body_r.top() + 8.0_f32),
+                    Align2::RIGHT_CENTER,
+                    "< ◇ >",
+                    FontId::monospace(8.5_f32),
+                    theme::TEXT_MUTED,
+                );
+
+                for (pi, (name, dot_col)) in params.iter().enumerate() {
+                    let ry = body_r.top() + 16.0_f32 + pi as f32 * row_h;
+                    if pi % 2 == 1 {
+                        bp.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(body_r.left(), ry),
+                                Vec2::new(panel_w, row_h),
+                            ),
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 5),
+                        );
+                    }
+                    bp.line_segment(
+                        [
+                            Pos2::new(body_r.left(), ry + row_h),
+                            Pos2::new(body_r.right(), ry + row_h),
+                        ],
+                        Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(70, 74, 86, 80)),
+                    );
+                    bp.circle_filled(
+                        Pos2::new(body_r.left() + 26.0_f32, ry + row_h * 0.5_f32),
+                        3.2_f32,
+                        *dot_col,
+                    );
+                    bp.text(
+                        Pos2::new(body_r.left() + 36.0_f32, ry + row_h * 0.5_f32),
+                        Align2::LEFT_CENTER,
+                        *name,
+                        FontId::proportional(9.5_f32),
+                        theme::TEXT_SECONDARY,
+                    );
+                    bp.text(
+                        Pos2::new(body_r.left() + left_w - 10.0_f32, ry + row_h * 0.5_f32),
+                        Align2::RIGHT_CENTER,
+                        "< ◇ >",
+                        FontId::monospace(8.0_f32),
+                        theme::TEXT_MUTED,
+                    );
+                }
+
+                // Red playhead line aligned to timeline window
+                let ph_ratio = ((tl.playhead_frame - win_start) as f32 / win_span)
+                    .clamp(0.0_f32, 1.0_f32);
+                let ph_x = body_r.left() + left_w + ph_ratio * lane_w;
+                bp.line_segment(
+                    [
+                        Pos2::new(ph_x, body_r.top()),
+                        Pos2::new(ph_x, body_r.bottom()),
+                    ],
+                    Stroke::new(1.5_f32, theme::ACCENT_RED),
+                );
+                bp.add(Shape::convex_polygon(
+                    vec![
+                        Pos2::new(ph_x - 4.5_f32, body_r.top()),
+                        Pos2::new(ph_x + 4.5_f32, body_r.top()),
+                        Pos2::new(ph_x + 4.5_f32, body_r.top() + 5.0_f32),
+                        Pos2::new(ph_x, body_r.top() + 9.0_f32),
+                        Pos2::new(ph_x - 4.5_f32, body_r.top() + 5.0_f32),
+                    ],
+                    theme::ACCENT_RED,
+                    Stroke::NONE,
+                ));
             });
     }
 }
