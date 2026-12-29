@@ -37,19 +37,17 @@ pub const CLIP_AUDIO_GREEN: Color32 = Color32::from_rgb(62, 128, 92);
 pub fn install_studio_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts.font_data.insert(
-            "segoe_ui".to_owned(),
-            Arc::new(FontData::from_owned(bytes)),
-        );
+        fonts
+            .font_data
+            .insert("segoe_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
         if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
             fam.insert(0, "segoe_ui".to_owned());
         }
     }
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
-        fonts.font_data.insert(
-            "consolas".to_owned(),
-            Arc::new(FontData::from_owned(bytes)),
-        );
+        fonts
+            .font_data
+            .insert("consolas".to_owned(), Arc::new(FontData::from_owned(bytes)));
         if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
             fam.insert(0, "consolas".to_owned());
         }

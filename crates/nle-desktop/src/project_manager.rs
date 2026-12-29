@@ -1,5 +1,7 @@
 use crate::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+};
 use nle_core::mesh::{
     DriveKind, MeshConfig, MeshOp, MeshServer, MeshState, Role, StorageDrive, UserPermission,
     generate_lan_token, mesh_fetch_state, mesh_ping_ms,
@@ -141,7 +143,11 @@ impl ProjectManagerState {
     /// Opens the export prompt for the selected project, defaulting to an `exports` folder
     /// beside the managed project library.
     pub fn begin_export(&mut self) {
-        let Some(entry) = self.selected_idx.and_then(|idx| self.projects.get(idx)).cloned() else {
+        let Some(entry) = self
+            .selected_idx
+            .and_then(|idx| self.projects.get(idx))
+            .cloned()
+        else {
             self.transfer_status = "Select a project in the list before exporting.".to_owned();
             return;
         };
@@ -157,7 +163,8 @@ impl ProjectManagerState {
     pub fn begin_import(&mut self) {
         self.transfer_mode = Some(PmTransferMode::Import);
         self.transfer_path.clear();
-        self.transfer_status = "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
+        self.transfer_status =
+            "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
     }
 
     /// Cancels the active transfer prompt without touching the filesystem.
@@ -176,7 +183,11 @@ impl ProjectManagerState {
     }
 
     fn confirm_export(&mut self) {
-        let Some(entry) = self.selected_idx.and_then(|idx| self.projects.get(idx)).cloned() else {
+        let Some(entry) = self
+            .selected_idx
+            .and_then(|idx| self.projects.get(idx))
+            .cloned()
+        else {
             self.transfer_status = "Select a project in the list before exporting.".to_owned();
             return;
         };
@@ -192,12 +203,14 @@ impl ProjectManagerState {
         }
         let destination = PathBuf::from(&destination_text);
         if same_path(&source, &destination) {
-            self.transfer_status = "Destination must differ from the original project file.".to_owned();
+            self.transfer_status =
+                "Destination must differ from the original project file.".to_owned();
             return;
         }
         match copy_file_atomic(&source, &destination) {
             Ok(()) => {
-                self.transfer_status = format!("Exported '{}' to {}", entry.name, destination.display());
+                self.transfer_status =
+                    format!("Exported '{}' to {}", entry.name, destination.display());
                 self.transfer_mode = None;
             }
             Err(err) => self.transfer_status = format!("Export failed: {err}"),
@@ -207,7 +220,8 @@ impl ProjectManagerState {
     fn confirm_import(&mut self) {
         let source_text = self.transfer_path.trim().to_owned();
         if source_text.is_empty() {
-            self.transfer_status = "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
+            self.transfer_status =
+                "Enter the path of a PrismLab .plp.json project file to import.".to_owned();
             return;
         }
         let source = PathBuf::from(&source_text);
@@ -218,11 +232,9 @@ impl ProjectManagerState {
         let library_dir = nle_core::paths::projects_dir();
         match import_project_file_into(&source, &library_dir) {
             Ok(entry) => {
-                if let Some(idx) = self
-                    .projects
-                    .iter()
-                    .position(|existing| same_path(Path::new(&existing.path), Path::new(&entry.path)))
-                {
+                if let Some(idx) = self.projects.iter().position(|existing| {
+                    same_path(Path::new(&existing.path), Path::new(&entry.path))
+                }) {
                     self.projects[idx] = entry.clone();
                     self.selected_idx = Some(idx);
                 } else {
@@ -250,11 +262,7 @@ impl ProjectManagerState {
                 "https://onedrive.live.com",
                 "OneDrive",
             ),
-            DriveKind::LocalHost => (
-                Some(nle_core::paths::projects_dir()),
-                "",
-                "Local Host",
-            ),
+            DriveKind::LocalHost => (Some(nle_core::paths::projects_dir()), "", "Local Host"),
             DriveKind::NetworkDrive => (None, "", "Wi-Fi / Network Drive"),
         };
         if let Some(dir) = detected {
@@ -284,7 +292,8 @@ impl ProjectManagerState {
             }
         }
         self.network_token = new_tok;
-        self.network_status = "Rotated Admin bearer token. Re-share with trusted devices.".to_owned();
+        self.network_status =
+            "Rotated Admin bearer token. Re-share with trusted devices.".to_owned();
     }
 
     pub fn start_mesh_host(&mut self) {
@@ -304,7 +313,8 @@ impl ProjectManagerState {
             }
             Err(e) => {
                 self.host_running = false;
-                self.network_status = format!("Failed to start mesh host on port {}: {e}", self.host_port);
+                self.network_status =
+                    format!("Failed to start mesh host on port {}: {e}", self.host_port);
             }
         }
     }
@@ -358,9 +368,7 @@ impl ProjectManagerState {
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
-                if p.is_file()
-                    && p.extension().and_then(|e| e.to_str()) == Some("json")
-                {
+                if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("json") {
                     let name = p
                         .file_stem()
                         .and_then(|s| s.to_str())
@@ -425,7 +433,10 @@ pub enum PmAction {
 }
 
 /// Renders PrismLab's centered ~75%-screen Project Manager modal over a dimmed scrim.
-pub fn draw_project_manager(ctx: &egui::Context, state: &mut ProjectManagerState) -> Option<PmAction> {
+pub fn draw_project_manager(
+    ctx: &egui::Context,
+    state: &mut ProjectManagerState,
+) -> Option<PmAction> {
     if !state.open {
         return None;
     }
@@ -923,9 +934,10 @@ fn draw_transfer_dialog(ctx: &egui::Context, state: &mut ProjectManagerState) {
 }
 
 fn default_export_path(source: &Path, export_dir: &Path) -> PathBuf {
-    let file_name = source
-        .file_name()
-        .map_or_else(|| "project.plp.json".to_owned(), |name| name.to_string_lossy().into_owned());
+    let file_name = source.file_name().map_or_else(
+        || "project.plp.json".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
     if same_path(source, &export_dir.join(&file_name)) {
         let stem = file_name.strip_suffix(".plp.json").unwrap_or(&file_name);
         export_dir.join(format!("{stem}_export.plp.json"))
@@ -936,7 +948,10 @@ fn default_export_path(source: &Path, export_dir: &Path) -> PathBuf {
 
 fn copy_file_atomic(source: &Path, destination: &Path) -> Result<(), String> {
     if destination.exists() {
-        return Err(format!("destination already exists: {}", destination.display()));
+        return Err(format!(
+            "destination already exists: {}",
+            destination.display()
+        ));
     }
     if let Some(parent) = destination.parent()
         && !parent.as_os_str().is_empty()
@@ -944,11 +959,10 @@ fn copy_file_atomic(source: &Path, destination: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
     }
-    let bytes = std::fs::read(source)
-        .map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+    let bytes =
+        std::fs::read(source).map_err(|err| format!("cannot read {}: {err}", source.display()))?;
     let tmp = destination.with_extension("tmp");
-    std::fs::write(&tmp, &bytes)
-        .map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+    std::fs::write(&tmp, &bytes).map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
     std::fs::rename(&tmp, destination).map_err(|err| {
         let _ = std::fs::remove_file(&tmp);
         format!("cannot finalize {}: {err}", destination.display())
@@ -990,7 +1004,10 @@ fn import_project_file_into(source: &Path, library_dir: &Path) -> Result<Project
     std::fs::create_dir_all(library_dir)
         .map_err(|err| format!("cannot create {}: {err}", library_dir.display()))?;
 
-    let source_is_managed = match (std::fs::canonicalize(source), std::fs::canonicalize(library_dir)) {
+    let source_is_managed = match (
+        std::fs::canonicalize(source),
+        std::fs::canonicalize(library_dir),
+    ) {
         (Ok(source_path), Ok(library_path)) => source_path.parent() == Some(library_path.as_path()),
         _ => false,
     };
@@ -1045,7 +1062,11 @@ fn draw_project_card(
         &p,
         center,
         (h * 0.24_f32).clamp(16.0_f32, 30.0_f32),
-        if is_new { theme::TEXT_SECONDARY } else { theme::TEXT_MUTED },
+        if is_new {
+            theme::TEXT_SECONDARY
+        } else {
+            theme::TEXT_MUTED
+        },
     );
 
     if is_new {
@@ -1065,7 +1086,11 @@ fn draw_project_card(
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(11.5_f32),
-        if selected { Color32::WHITE } else { theme::TEXT_PRIMARY },
+        if selected {
+            Color32::WHITE
+        } else {
+            theme::TEXT_PRIMARY
+        },
     );
     resp
 }
@@ -1080,7 +1105,10 @@ fn draw_prism_glyph(painter: &egui::Painter, center: Pos2, radius: f32, color: C
     painter.line_segment([br, top], s);
     // Internal refraction facet line
     painter.line_segment(
-        [Pos2::new(center.x - radius * 0.46_f32, center.y - radius * 0.08_f32), br],
+        [
+            Pos2::new(center.x - radius * 0.46_f32, center.y - radius * 0.08_f32),
+            br,
+        ],
         Stroke::new(1.0_f32, color.gamma_multiply(0.55_f32)),
     );
 }
@@ -1093,7 +1121,12 @@ fn draw_status_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).strong().size(9.5_f32).color(color));
+            ui.label(
+                egui::RichText::new(text)
+                    .strong()
+                    .size(9.5_f32)
+                    .color(color),
+            );
         });
 }
 
@@ -1454,23 +1487,54 @@ struct ProviderCardSpec<'a> {
 
 fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
     let mut clicked = false;
-    let stroke_col = if spec.selected { theme::ACCENT_RED } else { theme::BORDER_STRONG };
+    let stroke_col = if spec.selected {
+        theme::ACCENT_RED
+    } else {
+        theme::BORDER_STRONG
+    };
     egui::Frame::NONE
         .fill(theme::BG_PANEL)
-        .stroke(Stroke::new(if spec.selected { 1.5_f32 } else { 1.0_f32 }, stroke_col))
+        .stroke(Stroke::new(
+            if spec.selected { 1.5_f32 } else { 1.0_f32 },
+            stroke_col,
+        ))
         .corner_radius(CornerRadius::same(4))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_min_width(250.0_f32);
             ui.horizontal(|ui| {
                 let (br, _) = ui.allocate_exact_size(Vec2::splat(28.0_f32), Sense::hover());
-                ui.painter().rect_filled(br, CornerRadius::same(6), spec.badge_color.gamma_multiply(0.22_f32));
-                ui.painter().rect_stroke(br, CornerRadius::same(6), Stroke::new(1.0_f32, spec.badge_color), StrokeKind::Inside);
-                ui.painter().text(br.center(), Align2::CENTER_CENTER, spec.badge, FontId::proportional(10.5_f32), spec.badge_color);
+                ui.painter().rect_filled(
+                    br,
+                    CornerRadius::same(6),
+                    spec.badge_color.gamma_multiply(0.22_f32),
+                );
+                ui.painter().rect_stroke(
+                    br,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0_f32, spec.badge_color),
+                    StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    br.center(),
+                    Align2::CENTER_CENTER,
+                    spec.badge,
+                    FontId::proportional(10.5_f32),
+                    spec.badge_color,
+                );
 
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(spec.title).strong().size(12.0_f32).color(Color32::WHITE));
-                    ui.label(egui::RichText::new(spec.subtitle).size(10.0_f32).color(theme::TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(spec.title)
+                            .strong()
+                            .size(12.0_f32)
+                            .color(Color32::WHITE),
+                    );
+                    ui.label(
+                        egui::RichText::new(spec.subtitle)
+                            .size(10.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     draw_status_pill(ui, spec.status_text, spec.status_color);
@@ -1705,10 +1769,8 @@ mod tests {
     use super::*;
 
     fn temp_test_dir(tag: &str) -> Result<PathBuf, String> {
-        let dir = std::env::temp_dir().join(format!(
-            "prismlab_pm_transfer_{tag}_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("prismlab_pm_transfer_{tag}_{}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())?;
         }
@@ -1729,7 +1791,9 @@ mod tests {
         let same_dir_candidate = default_export_path(&source, &dir);
         assert_ne!(same_dir_candidate, source);
         assert_eq!(
-            same_dir_candidate.file_name().and_then(|name| name.to_str()),
+            same_dir_candidate
+                .file_name()
+                .and_then(|name| name.to_str()),
             Some("Project_export.plp.json")
         );
 

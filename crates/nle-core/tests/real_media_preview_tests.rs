@@ -40,7 +40,12 @@ fn resolve_tool_checks_env_then_app_dir_then_path() {
         Some(path_exe)
     );
     assert_eq!(
-        resolve_tool_in("nonexistent_prismlab_tool", Some(&app_dir), Some(&env_dir), Some(&path_var)),
+        resolve_tool_in(
+            "nonexistent_prismlab_tool",
+            Some(&app_dir),
+            Some(&env_dir),
+            Some(&path_var)
+        ),
         None
     );
 
@@ -63,9 +68,15 @@ fn missing_ffprobe_reports_error_and_creates_no_placeholder_clip() {
 
     let mut engine = EditorEngine::new_empty().expect("create engine");
     let imported = engine.import_media_paths(&[mp4_path, mp3_path]);
-    assert!(imported.is_empty(), "expected no placeholder imports, got {imported:?}");
+    assert!(
+        imported.is_empty(),
+        "expected no placeholder imports, got {imported:?}"
+    );
     let snap = engine.snapshot();
-    assert!(snap.project.media_pool.is_empty(), "media pool must stay empty");
+    assert!(
+        snap.project.media_pool.is_empty(),
+        "media pool must stay empty"
+    );
     assert!(
         snap.last_status.to_ascii_lowercase().contains("ffprobe"),
         "status should mention missing ffprobe, got: {}",
@@ -115,8 +126,14 @@ fn import_paths_with_spaces_non_english_and_quotes() {
         "expected both PNG and WAV to import from folder, got {imported_dir:?}"
     );
     let pool = folder_engine.snapshot().project.media_pool.clone();
-    assert!(pool.iter().any(|a| a.codec.contains("PNG") && a.width == 64 && a.height == 36));
-    assert!(pool.iter().any(|a| a.has_audio && a.sample_rate_hz == 48_000));
+    assert!(
+        pool.iter()
+            .any(|a| a.codec.contains("PNG") && a.width == 64 && a.height == 36)
+    );
+    assert!(
+        pool.iter()
+            .any(|a| a.has_audio && a.sample_rate_hz == 48_000)
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -209,10 +226,16 @@ fn background_import_more_than_64_files_with_errors_and_real_thumbnail() {
         .clip_thumbnail(asset_id, 0, 32, 18)
         .expect("thumbnail for PNG clip");
     let tpx = &thumb.data[(9 * 32 + 16) * 4..][..3];
-    assert!(tpx[0] > 200 && tpx[1] < 60 && tpx[2] < 60, "thumb got {tpx:?}");
+    assert!(
+        tpx[0] > 200 && tpx[1] < 60 && tpx[2] < 60,
+        "thumb got {tpx:?}"
+    );
     let frame = tl_engine.preview_frame(64, 36);
     let fpx = &frame.data[(18 * 64 + 32) * 4..][..3];
-    assert!(fpx[0] > 200 && fpx[1] < 60 && fpx[2] < 60, "frame got {fpx:?}");
+    assert!(
+        fpx[0] > 200 && fpx[1] < 60 && fpx[2] < 60,
+        "frame got {fpx:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -241,9 +264,15 @@ fn still_image_trim_and_native_preview_dimensions() {
 
     // Still image can be extended past 120 frames and shortened freely.
     assert!(engine.trim_clip(clip_id, "right", 100));
-    assert_eq!(engine.snapshot().project.timeline.tracks[0].clips[0].duration_frames, 220);
+    assert_eq!(
+        engine.snapshot().project.timeline.tracks[0].clips[0].duration_frames,
+        220
+    );
     assert!(engine.trim_clip(clip_id, "right", -50));
-    assert_eq!(engine.snapshot().project.timeline.tracks[0].clips[0].duration_frames, 170);
+    assert_eq!(
+        engine.snapshot().project.timeline.tracks[0].clips[0].duration_frames,
+        170
+    );
 
     // Every frame across the extended duration renders real still-image pixels.
     for f in [0_i64, 100, 169] {
@@ -276,7 +305,12 @@ fn offline_media_detection_relink_and_failed_load_preserves_project() {
     save_image_file(&orig_png, &img, ImageFormat::Png).expect("write PNG");
 
     let mut engine = EditorEngine::new_empty_named("SafeProject").expect("create engine");
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&orig_png)).len(), 1);
+    assert_eq!(
+        engine
+            .import_media_paths(std::slice::from_ref(&orig_png))
+            .len(),
+        1
+    );
     let asset_id = engine.snapshot().project.media_pool[0].id;
     assert!(engine.append_media_asset(asset_id, 1, None).is_some());
     assert!(engine.offline_media_assets().is_empty());
@@ -290,7 +324,10 @@ fn offline_media_detection_relink_and_failed_load_preserves_project() {
     assert!(engine.offline_media_assets().is_empty());
     let out = engine.preview_frame(64, 36);
     let px = out.pixel(32, 18);
-    assert!(px[0] < 60 && px[1] > 180 && px[2] < 120, "relinked pixel: {px:?}");
+    assert!(
+        px[0] < 60 && px[1] > 180 && px[2] < 120,
+        "relinked pixel: {px:?}"
+    );
 
     // Failed project load must NOT modify the in-memory project or corrupt file on disk.
     let bad_project = root.join("broken.plp.json");
@@ -332,7 +369,11 @@ fn task_0_2_streaming_import_and_background_thumbnails() {
     assert!(!engine.is_importing(), "import worker should complete");
 
     let snap = engine.snapshot();
-    assert_eq!(snap.project.media_pool.len(), 1, "only valid file should import");
+    assert_eq!(
+        snap.project.media_pool.len(),
+        1,
+        "only valid file should import"
+    );
     assert_eq!(snap.project.media_pool[0].name, "good_frame.png");
     assert!(
         snap.last_status.contains("1 failed"),
@@ -350,14 +391,20 @@ fn task_0_2_streaming_import_and_background_thumbnails() {
         let _ = engine.poll_thumbnails();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(!engine.has_pending_thumbnails(), "thumbnail worker should complete");
+    assert!(
+        !engine.has_pending_thumbnails(),
+        "thumbnail worker should complete"
+    );
 
     let thumb = engine
         .request_thumbnail(asset_id, 0, 64, 36)
         .expect("cached thumbnail should be ready");
     assert_eq!((thumb.width, thumb.height), (64, 36));
     let px = thumb.pixel(32, 18);
-    assert!(px[0] > 180 && px[1] < 130 && px[2] < 80, "unexpected pixel: {px:?}");
+    assert!(
+        px[0] > 180 && px[1] < 130 && px[2] < 80,
+        "unexpected pixel: {px:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -389,7 +436,10 @@ fn task_0_4_lazy_project_snapshots_and_clean_playhead_moves() {
     let s5 = engine.snapshot();
     assert!(!std::sync::Arc::ptr_eq(&s3.project, &s4.project));
     assert!(std::sync::Arc::ptr_eq(&s4.project, &s5.project));
-    assert_eq!(s4.project.timeline.tracks.len(), s3.project.timeline.tracks.len() + 2);
+    assert_eq!(
+        s4.project.timeline.tracks.len(),
+        s3.project.timeline.tracks.len() + 2
+    );
 }
 
 /// Task 0.5: atomic save (synced temp + rename), safe failed load, and autosave recovery.
@@ -406,9 +456,16 @@ fn task_0_5_atomic_save_safe_failed_load_and_autosave_recovery() {
 
     // Add a real generated PNG so the project has media.
     let png = root.join("frame.png");
-    save_image_file(&png, &RgbaImage::new(32, 18, [40, 140, 220, 255]), ImageFormat::Png)
-        .expect("write PNG");
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png)).len(), 1);
+    save_image_file(
+        &png,
+        &RgbaImage::new(32, 18, [40, 140, 220, 255]),
+        ImageFormat::Png,
+    )
+    .expect("write PNG");
+    assert_eq!(
+        engine.import_media_paths(std::slice::from_ref(&png)).len(),
+        1
+    );
     assert!(engine.is_dirty());
 
     // Atomic save clears dirty, tracks current_project_path, and leaves no .tmp file.
@@ -423,7 +480,10 @@ fn task_0_5_atomic_save_safe_failed_load_and_autosave_recovery() {
     assert!(engine.load_project_from_file(&corrupt_path).is_err());
     assert_eq!(engine.snapshot().project.name, "ProjectA");
     assert_eq!(engine.current_project_path(), Some(proj_path.as_path()));
-    assert_eq!(std::fs::read(&corrupt_path).expect("read corrupt"), bad_bytes);
+    assert_eq!(
+        std::fs::read(&corrupt_path).expect("read corrupt"),
+        bad_bytes
+    );
 
     // Autosave + crash recovery roundtrip.
     let _ = engine.add_track("Video 2", nle_core::TrackKind::Video);

@@ -74,7 +74,10 @@ fn mean_pixel(image: &RgbaImage) -> [f64; 3] {
 
 #[test]
 fn mf_hardware_inventory_and_backend_available() {
-    assert!(win_media::backend_available(), "Media Foundation should start on Windows");
+    assert!(
+        win_media::backend_available(),
+        "Media Foundation should start on Windows"
+    );
     let inv = win_media::hardware_inventory();
     eprintln!("hardware video decoders: {:?}", inv.hardware_video_decoders);
     eprintln!("hardware video encoders: {:?}", inv.hardware_video_encoders);
@@ -111,7 +114,11 @@ fn mf_encode_probe_decode_h264_with_aac_roundtrip() {
         "unexpected duration frames {}",
         probe.stream.duration_frames
     );
-    assert!(probe.video_codec.contains("264"), "codec {}", probe.video_codec);
+    assert!(
+        probe.video_codec.contains("264"),
+        "codec {}",
+        probe.video_codec
+    );
 
     let mut decoder = WmfDecoder::open(&path).expect("open decoder");
     eprintln!(
@@ -150,8 +157,12 @@ fn mf_encode_probe_decode_h264_with_aac_roundtrip() {
         assert_eq!(audio.sample_rate_hz, 48_000);
         assert_eq!(audio.channels, 2);
         let frames = audio.samples.len() / 2;
-        assert!(frames > 6_000, "expected ~0.33s of AAC audio, got {frames} frames");
-        let rms = (audio.samples.iter().map(|s| s * s).sum::<f32>() / audio.samples.len() as f32).sqrt();
+        assert!(
+            frames > 6_000,
+            "expected ~0.33s of AAC audio, got {frames} frames"
+        );
+        let rms =
+            (audio.samples.iter().map(|s| s * s).sum::<f32>() / audio.samples.len() as f32).sqrt();
         eprintln!("decoded audio rms={rms:.4}");
         assert!(rms > 0.05, "decoded AAC audio is silent (rms {rms})");
     } else {
@@ -317,7 +328,9 @@ fn mf_decode_unaligned_width_no_stride_shearing() {
 
     let mut encoder = WmfEncoder::new(&path, &preset, None).expect("create unaligned encoder");
     for _ in 0..6 {
-        encoder.write_frame(&split_frame).expect("write split frame");
+        encoder
+            .write_frame(&split_frame)
+            .expect("write split frame");
     }
     encoder.finish().expect("finish unaligned encode");
     drop(encoder);
@@ -365,15 +378,22 @@ fn lru_frame_cache_and_engine_playback_session_on_real_mp4() {
     drop(encoder);
 
     let mut engine = nle_core::EditorEngine::new_empty().expect("create engine");
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&path)).len(), 1);
+    assert_eq!(
+        engine.import_media_paths(std::slice::from_ref(&path)).len(),
+        1
+    );
     let asset_id = engine.snapshot().project.media_pool[0].id;
     assert!(engine.append_media_asset(asset_id, 1, None).is_some());
 
     // Task 2.2: first decode is a cache miss, repeat decode is a cache hit.
-    let _ = engine.clip_thumbnail(asset_id, 0, 160, 90).expect("first decode");
+    let _ = engine
+        .clip_thumbnail(asset_id, 0, 160, 90)
+        .expect("first decode");
     let (hits_before, misses_before) = engine.preview_cache_stats();
     assert!(misses_before >= 1);
-    let _ = engine.clip_thumbnail(asset_id, 0, 160, 90).expect("cached decode");
+    let _ = engine
+        .clip_thumbnail(asset_id, 0, 160, 90)
+        .expect("cached decode");
     let (hits_after, _) = engine.preview_cache_stats();
     assert!(hits_after > hits_before, "expected LRU cache hit");
 
@@ -420,11 +440,17 @@ fn linked_audio_clip_real_waveform_and_loop_state() {
     // Empty project has honest zero waveform (no fake sine wave).
     let mut engine = nle_core::EditorEngine::new_empty().expect("create engine");
     assert!(
-        engine.compute_waveform_summary(32).iter().all(|&v| v == 0.0),
+        engine
+            .compute_waveform_summary(32)
+            .iter()
+            .all(|&v| v == 0.0),
         "empty project waveform must be silence (0.0)"
     );
 
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&path)).len(), 1);
+    assert_eq!(
+        engine.import_media_paths(std::slice::from_ref(&path)).len(),
+        1
+    );
     let asset = engine.snapshot().project.media_pool[0].clone();
     assert!(asset.has_audio, "encoded MP4 should carry audio");
 
@@ -475,7 +501,12 @@ fn render_queue_exports_real_mp4_and_verifies_probe() {
     .expect("write source PNG");
 
     let mut engine = nle_core::EditorEngine::new_empty_named("Phase6Export").expect("engine");
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png_path)).len(), 1);
+    assert_eq!(
+        engine
+            .import_media_paths(std::slice::from_ref(&png_path))
+            .len(),
+        1
+    );
     let aid = engine.snapshot().project.media_pool[0].id;
     assert!(engine.append_media_asset(aid, 1, None).is_some());
 
@@ -491,13 +522,22 @@ fn render_queue_exports_real_mp4_and_verifies_probe() {
     let job_id = engine.queue_export(job).expect("queue export");
     let mut finished = false;
     for _ in 0..200 {
-        if let Some(status) = engine.render_queue().all_jobs().into_iter().find(|j| j.id == job_id)
+        if let Some(status) = engine
+            .render_queue()
+            .all_jobs()
+            .into_iter()
+            .find(|j| j.id == job_id)
             && matches!(
                 status.state,
                 nle_core::JobState::Done | nle_core::JobState::Failed
             )
         {
-            assert_eq!(status.state, nle_core::JobState::Done, "err: {:?}", status.error);
+            assert_eq!(
+                status.state,
+                nle_core::JobState::Done,
+                "err: {:?}",
+                status.error
+            );
             finished = true;
             break;
         }
@@ -508,7 +548,11 @@ fn render_queue_exports_real_mp4_and_verifies_probe() {
     let probe = win_media::probe_file(&out_path).expect("probe exported mp4");
     assert_eq!(probe.stream.width, 320);
     assert_eq!(probe.stream.height, 180);
-    assert!(probe.stream.duration_frames >= 7, "got {}f", probe.stream.duration_frames);
+    assert!(
+        probe.stream.duration_frames >= 7,
+        "got {}f",
+        probe.stream.duration_frames
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

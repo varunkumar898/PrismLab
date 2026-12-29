@@ -86,15 +86,28 @@ impl MediaPageState {
 
 pub fn draw_media_toolbar(ui: &mut egui::Ui, state: &mut MediaPageState, snap: &EditorSnapshot) {
     ui.horizontal_centered(|ui| {
-        ui.label(egui::RichText::new("Media Storage").strong().size(11.5_f32).color(Color32::WHITE))
-            .on_hover_text("Browse local drives and folders to ingest media");
+        ui.label(
+            egui::RichText::new("Media Storage")
+                .strong()
+                .size(11.5_f32)
+                .color(Color32::WHITE),
+        )
+        .on_hover_text("Browse local drives and folders to ingest media");
         ui.separator();
-        ui.label(egui::RichText::new("Clone Tool").size(11.5_f32).color(theme::TEXT_MUTED))
-            .on_hover_text("Checksum-verified media backup and card cloning");
+        ui.label(
+            egui::RichText::new("Clone Tool")
+                .size(11.5_f32)
+                .color(theme::TEXT_MUTED),
+        )
+        .on_hover_text("Checksum-verified media backup and card cloning");
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new("Capture").size(11.0_f32).color(theme::TEXT_MUTED))
-                .on_hover_text("Deck / live signal capture controls");
+            ui.label(
+                egui::RichText::new("Capture")
+                    .size(11.0_f32)
+                    .color(theme::TEXT_MUTED),
+            )
+            .on_hover_text("Deck / live signal capture controls");
             ui.separator();
             ui.selectable_label(state.show_metadata, "Metadata")
                 .on_hover_text("Toggle selected clip metadata inspector")
@@ -129,13 +142,16 @@ pub fn draw_media_page(
     let top_h = (avail.y * state.top_ratio).clamp(150.0_f32, (avail.y - 140.0_f32).max(150.0_f32));
     let bottom_h = (avail.y - top_h - 10.0_f32).max(120.0_f32);
 
-    let storage_w = (avail.x * state.storage_ratio).clamp(160.0_f32, (avail.x * 0.45_f32).max(180.0_f32));
+    let storage_w =
+        (avail.x * state.storage_ratio).clamp(160.0_f32, (avail.x * 0.45_f32).max(180.0_f32));
     let audio_w = if state.show_audio {
         (avail.x * state.audio_ratio).clamp(160.0_f32, (avail.x * 0.40_f32).max(180.0_f32))
     } else {
         0.0_f32
     };
-    let viewer_w = (avail.x - storage_w - audio_w - if state.show_audio { 20.0_f32 } else { 10.0_f32 }).max(180.0_f32);
+    let viewer_w =
+        (avail.x - storage_w - audio_w - if state.show_audio { 20.0_f32 } else { 10.0_f32 })
+            .max(180.0_f32);
 
     let selected_asset: Option<MediaAsset> = state
         .selected_asset_id
@@ -516,13 +532,16 @@ pub fn draw_media_page(
     });
 
     // Draggable horizontal splitter: Upper | Lower
-    let (hsp_rect, hsp_resp) = ui.allocate_exact_size(Vec2::new(avail.x, 5.0_f32), egui::Sense::drag());
+    let (hsp_rect, hsp_resp) =
+        ui.allocate_exact_size(Vec2::new(avail.x, 5.0_f32), egui::Sense::drag());
     if hsp_resp.hovered() || hsp_resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-        ui.painter().rect_filled(hsp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        ui.painter()
+            .rect_filled(hsp_rect, CornerRadius::ZERO, theme::BORDER_STRONG);
     }
     if hsp_resp.dragged() {
-        state.top_ratio = (state.top_ratio + hsp_resp.drag_delta().y / avail.y.max(1.0_f32)).clamp(0.30_f32, 0.72_f32);
+        state.top_ratio = (state.top_ratio + hsp_resp.drag_delta().y / avail.y.max(1.0_f32))
+            .clamp(0.30_f32, 0.72_f32);
     }
 
     // ── LOWER ROW: Bins/Smart Bins | Master Media Pool | Metadata ────────────
@@ -532,7 +551,15 @@ pub fn draw_media_page(
     } else {
         0.0_f32
     };
-    let pool_w = (avail.x - bins_w - meta_w - if state.show_metadata { 20.0_f32 } else { 10.0_f32 }).max(180.0_f32);
+    let pool_w = (avail.x
+        - bins_w
+        - meta_w
+        - if state.show_metadata {
+            20.0_f32
+        } else {
+            10.0_f32
+        })
+    .max(180.0_f32);
 
     ui.horizontal(|ui| {
         // Bottom-Left: Bins & Smart Bins
@@ -1095,8 +1122,7 @@ fn icon_text_button(
     let gap = 5.0_f32;
     let height = 21.0_f32;
     let width = pad_x * 2.0_f32 + icon_w + gap + galley.size().x;
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
     let resp = resp.on_hover_text(tooltip);
     let hovered = resp.hovered();
     let fill = if active || hovered {
@@ -1205,9 +1231,21 @@ fn draw_aux_transport_icon(
             let top = center.y - r * 0.88_f32;
             let bottom = center.y + r * 0.88_f32;
             let x = center.x - r * 0.22_f32;
-            painter.line_segment([Pos2::new(x - r * 0.18_f32, top), Pos2::new(x + r * 0.55_f32, top)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.18_f32, top),
+                    Pos2::new(x + r * 0.55_f32, top),
+                ],
+                stroke,
+            );
             painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
-            painter.line_segment([Pos2::new(x - r * 0.18_f32, bottom), Pos2::new(x + r * 0.55_f32, bottom)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.18_f32, bottom),
+                    Pos2::new(x + r * 0.55_f32, bottom),
+                ],
+                stroke,
+            );
             let tri = vec![
                 Pos2::new(center.x + r * 0.25_f32, center.y),
                 Pos2::new(center.x + r * 0.85_f32, center.y - r * 0.45_f32),
@@ -1219,9 +1257,21 @@ fn draw_aux_transport_icon(
             let top = center.y - r * 0.88_f32;
             let bottom = center.y + r * 0.88_f32;
             let x = center.x + r * 0.22_f32;
-            painter.line_segment([Pos2::new(x - r * 0.55_f32, top), Pos2::new(x + r * 0.18_f32, top)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.55_f32, top),
+                    Pos2::new(x + r * 0.18_f32, top),
+                ],
+                stroke,
+            );
             painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
-            painter.line_segment([Pos2::new(x - r * 0.55_f32, bottom), Pos2::new(x + r * 0.18_f32, bottom)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(x - r * 0.55_f32, bottom),
+                    Pos2::new(x + r * 0.18_f32, bottom),
+                ],
+                stroke,
+            );
             let tri = vec![
                 Pos2::new(center.x - r * 0.25_f32, center.y),
                 Pos2::new(center.x - r * 0.85_f32, center.y - r * 0.45_f32),

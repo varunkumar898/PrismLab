@@ -112,7 +112,10 @@ fn png_preset(
 }
 
 fn png_job(project: &Project, dir: &Path, start_frame: i64, end_frame: i64) -> ExportJob {
-    let frames = end_frame.saturating_sub(start_frame).saturating_add(1).max(1);
+    let frames = end_frame
+        .saturating_sub(start_frame)
+        .saturating_add(1)
+        .max(1);
     ExportJob {
         label: format!("PNG {frames} frames"),
         project: project.clone(),
@@ -145,11 +148,23 @@ fn wav_roundtrip_and_malformed_inputs() -> Result<(), Box<dyn std::error::Error>
     assert_eq!(parsed.sample_rate, 48_000);
     assert_eq!(parsed.channels, 2);
     assert_eq!(parsed.samples.len(), 8);
-    for (idx, (got, want)) in parsed.samples.iter().zip([-1.0_f32, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, -1.0]).enumerate() {
-        assert!(approx(*got, want, 1.0 / 32_768.0), "sample {idx}: {got} vs {want}");
+    for (idx, (got, want)) in parsed
+        .samples
+        .iter()
+        .zip([-1.0_f32, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, -1.0])
+        .enumerate()
+    {
+        assert!(
+            approx(*got, want, 1.0 / 32_768.0),
+            "sample {idx}: {got} vs {want}"
+        );
     }
     assert_eq!(parsed.frames(), 4);
-    assert!(approx(parsed.duration_seconds() as f32, 4.0 / 48_000.0, 1e-7));
+    assert!(approx(
+        parsed.duration_seconds() as f32,
+        4.0 / 48_000.0,
+        1e-7
+    ));
 
     // Invalid buffers are rejected before writing.
     let bad_channels = PcmBuffer {
@@ -157,13 +172,19 @@ fn wav_roundtrip_and_malformed_inputs() -> Result<(), Box<dyn std::error::Error>
         channels: 0,
         samples: vec![0.0; 4],
     };
-    assert!(matches!(encode_wav_pcm16(&bad_channels), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        encode_wav_pcm16(&bad_channels),
+        Err(AudioError::InvalidFormat(_))
+    ));
     let bad_rate = PcmBuffer {
         sample_rate: 0,
         channels: 2,
         samples: vec![0.0; 4],
     };
-    assert!(matches!(encode_wav_pcm16(&bad_rate), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        encode_wav_pcm16(&bad_rate),
+        Err(AudioError::InvalidFormat(_))
+    ));
 
     // File round-trip and I/O errors.
     let dir = temp_dir("wav")?;
@@ -172,7 +193,10 @@ fn wav_roundtrip_and_malformed_inputs() -> Result<(), Box<dyn std::error::Error>
     let loaded = load_wav_file(&path)?;
     assert_eq!(loaded.sample_rate, 48_000);
     assert_eq!(loaded.samples.len(), 8);
-    assert!(matches!(load_wav_file(&dir.join("missing.wav")), Err(AudioError::Io(_))));
+    assert!(matches!(
+        load_wav_file(&dir.join("missing.wav")),
+        Err(AudioError::Io(_))
+    ));
 
     // 8/24/32-bit PCM and 32-bit float WAV decoding.
     let u8_wav = wav_bytes(1, 1, 8_000, 8, &[128, 255, 0]);
@@ -208,13 +232,22 @@ fn wav_roundtrip_and_malformed_inputs() -> Result<(), Box<dyn std::error::Error>
 
     // Malformed / unsupported inputs.
     assert!(matches!(parse_wav(&[]), Err(AudioError::InvalidFormat(_))));
-    assert!(matches!(parse_wav(b"RIFF"), Err(AudioError::InvalidFormat(_))));
-    assert!(matches!(parse_wav(b"XXXX\0\0\0\0WAVE"), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        parse_wav(b"RIFF"),
+        Err(AudioError::InvalidFormat(_))
+    ));
+    assert!(matches!(
+        parse_wav(b"XXXX\0\0\0\0WAVE"),
+        Err(AudioError::InvalidFormat(_))
+    ));
     assert!(parse_wav(&wav_bytes(1, 1, 48_000, 16, &[])).is_ok());
     // Truncated data chunk.
     let mut truncated = bytes.clone();
     truncated.truncate(bytes.len() - 3);
-    assert!(matches!(parse_wav(&truncated), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        parse_wav(&truncated),
+        Err(AudioError::InvalidFormat(_))
+    ));
     // Unsupported compression tag (ADPCM = 2).
     assert!(matches!(
         parse_wav(&wav_bytes(2, 1, 48_000, 16, &[0, 0, 0, 0])),
@@ -242,15 +275,24 @@ fn wav_roundtrip_and_malformed_inputs() -> Result<(), Box<dyn std::error::Error>
     // Missing format chunk.
     let mut no_fmt = bytes.clone();
     no_fmt[12..16].copy_from_slice(b"junk");
-    assert!(matches!(parse_wav(&no_fmt), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        parse_wav(&no_fmt),
+        Err(AudioError::InvalidFormat(_))
+    ));
     // Missing data chunk.
     let mut no_data = bytes.clone();
     no_data[36..40].copy_from_slice(b"junk");
-    assert!(matches!(parse_wav(&no_data), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        parse_wav(&no_data),
+        Err(AudioError::InvalidFormat(_))
+    ));
     // Truncated fmt chunk (declared size 16 but file cut short).
     let mut tiny_fmt = wav_bytes(1, 1, 48_000, 16, &[]);
     tiny_fmt.truncate(20);
-    assert!(matches!(parse_wav(&tiny_fmt), Err(AudioError::InvalidFormat(_))));
+    assert!(matches!(
+        parse_wav(&tiny_fmt),
+        Err(AudioError::InvalidFormat(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -266,7 +308,11 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
     assert_eq!(stereo.to_mono(), vec![2.0, 3.0]);
     assert_eq!(stereo.frames(), 2);
     assert!(!stereo.is_empty());
-    assert!(approx(stereo.duration_seconds() as f32, 2.0 / 48_000.0, 1e-7));
+    assert!(approx(
+        stereo.duration_seconds() as f32,
+        2.0 / 48_000.0,
+        1e-7
+    ));
     let mono = mono_buffer(vec![1.0, 2.0], 48_000);
     assert_eq!(mono.to_mono(), vec![1.0, 2.0]);
 
@@ -378,7 +424,10 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
     assert_eq!(mixed.sample_rate, 48_000);
     assert_eq!(mixed.channels, 2);
     assert_eq!(mixed.frames(), 48_000);
-    assert!(mixed.samples.iter().all(|s| approx(*s, 0.5, 1e-6)), "mixed tone should be constant 0.5");
+    assert!(
+        mixed.samples.iter().all(|s| approx(*s, 0.5, 1e-6)),
+        "mixed tone should be constant 0.5"
+    );
 
     // Muted track contributes silence.
     let muted_project = make_project(vec![make_clip(0, 24, 0)], true);
@@ -397,7 +446,12 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
     assert!(late.samples.iter().all(|s| (-1.0..=1.0).contains(s)));
 
     // Missing asset audio is skipped silently; 44.1k source is conformed to 48k.
-    let missing = mix_timeline_audio(&make_project(vec![make_clip(0, 24, 0)], false), &HashMap::new(), 48_000, 2);
+    let missing = mix_timeline_audio(
+        &make_project(vec![make_clip(0, 24, 0)], false),
+        &HashMap::new(),
+        48_000,
+        2,
+    );
     assert!(missing.samples.iter().all(|s| *s == 0.0));
     let source44 = PcmBuffer {
         sample_rate: 44_100,
@@ -406,11 +460,24 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
     };
     let mut media44 = HashMap::new();
     media44.insert(1_u64, source44);
-    let conformed_mix = mix_timeline_audio(&make_project(vec![make_clip(0, 24, 0)], false), &media44, 48_000, 2);
+    let conformed_mix = mix_timeline_audio(
+        &make_project(vec![make_clip(0, 24, 0)], false),
+        &media44,
+        48_000,
+        2,
+    );
     assert_eq!(conformed_mix.frames(), 48_000);
     // 44.1k -> 48k resampling yields ~48k frames; interpolated constant stays 0.25.
-    assert!(conformed_mix.samples[..90_000].iter().all(|s| approx(*s, 0.25, 1e-4)));
-    assert!(conformed_mix.samples[47_000 * 2..].iter().all(|s| approx(*s, 0.25, 1e-4)));
+    assert!(
+        conformed_mix.samples[..90_000]
+            .iter()
+            .all(|s| approx(*s, 0.25, 1e-4))
+    );
+    assert!(
+        conformed_mix.samples[47_000 * 2..]
+            .iter()
+            .all(|s| approx(*s, 0.25, 1e-4))
+    );
     Ok(())
 }
 
@@ -424,9 +491,21 @@ fn dsp_filters_gain_fades_dc_normalize_limiter_and_meters() {
     assert_eq!(tone.samples.len(), 9_600);
     assert!(tone.samples.iter().all(|s| s.abs() <= 0.5 + 1e-6));
     // Peak of a 1 kHz sine sampled at 48 kHz hits exactly 0.5 (48 samples/cycle).
-    assert!(approx(peak_db(&tone), 20.0 * 0.5_f32.log10(), 0.05), "peak_db {}", peak_db(&tone));
+    assert!(
+        approx(peak_db(&tone), 20.0 * 0.5_f32.log10(), 0.05),
+        "peak_db {}",
+        peak_db(&tone)
+    );
     // RMS of a sine is amplitude / sqrt(2) -> -9.03 dBFS.
-    assert!(approx(rms_db(&tone), 20.0 * (0.5_f32 / 2.0_f32.sqrt()).log10(), 0.1), "rms_db {}", rms_db(&tone));
+    assert!(
+        approx(
+            rms_db(&tone),
+            20.0 * (0.5_f32 / 2.0_f32.sqrt()).log10(),
+            0.1
+        ),
+        "rms_db {}",
+        rms_db(&tone)
+    );
     let silence = mono_buffer(vec![0.0; 100], 48_000);
     assert_eq!(peak_db(&silence), -120.0);
     assert_eq!(rms_db(&silence), -120.0);
@@ -437,7 +516,10 @@ fn dsp_filters_gain_fades_dc_normalize_limiter_and_meters() {
     // Real f32 waveform peaks: non-empty, bounded, and scaled to 10 requested bins.
     let peaks = pcm_peaks_f32(&tone, 10);
     assert_eq!(peaks.len(), 10);
-    assert!(peaks.iter().all(|p| *p > 0.2 && *p <= 0.5 + 1e-6), "peaks {peaks:?}");
+    assert!(
+        peaks.iter().all(|p| *p > 0.2 && *p <= 0.5 + 1e-6),
+        "peaks {peaks:?}"
+    );
     assert!(pcm_peaks_f32(&tone, 0).is_empty());
     assert!(pcm_peaks_f32(&PcmBuffer::default(), 8).is_empty());
     // More bins than frames yields one bin per frame (chunk size clamps to 1).
@@ -459,7 +541,11 @@ fn dsp_filters_gain_fades_dc_normalize_limiter_and_meters() {
     apply_fades(&mut faded, 4, 5);
     let expected = [0.0_f32, 0.25, 0.5, 0.75, 1.0, 0.8, 0.6, 0.4, 0.2, 0.0];
     for (i, want) in expected.iter().enumerate() {
-        assert!(approx(faded.samples[i], *want, 1e-6), "fade frame {i}: {}", faded.samples[i]);
+        assert!(
+            approx(faded.samples[i], *want, 1e-6),
+            "fade frame {i}: {}",
+            faded.samples[i]
+        );
     }
     // Fade longer than the buffer clamps to the buffer length.
     let mut over_faded = mono_buffer(vec![1.0; 4], 48_000);
@@ -507,18 +593,33 @@ fn dsp_filters_gain_fades_dc_normalize_limiter_and_meters() {
     assert_eq!(limited_neg.samples, vec![-0.25, 0.25]);
 
     // Biquad design is finite for all filter kinds, including extreme inputs.
-    for kind in [FilterKind::LowPass, FilterKind::HighPass, FilterKind::PeakEq] {
+    for kind in [
+        FilterKind::LowPass,
+        FilterKind::HighPass,
+        FilterKind::PeakEq,
+    ] {
         let c = BiquadCoeffs::design(kind, 48_000, 1_000.0, 0.707, 6.0);
-        assert!([c.b0, c.b1, c.b2, c.a1, c.a2].iter().all(|v| v.is_finite()), "{kind:?} {c:?}");
+        assert!(
+            [c.b0, c.b1, c.b2, c.a1, c.a2].iter().all(|v| v.is_finite()),
+            "{kind:?} {c:?}"
+        );
         let extreme = BiquadCoeffs::design(kind, 0, -50.0, -3.0, 1_000.0);
-        assert!([extreme.b0, extreme.b1, extreme.b2, extreme.a1, extreme.a2].iter().all(|v| v.is_finite()));
+        assert!(
+            [extreme.b0, extreme.b1, extreme.b2, extreme.a1, extreme.a2]
+                .iter()
+                .all(|v| v.is_finite())
+        );
     }
     // Low-pass passes DC with unity gain after settling.
     let lp = BiquadCoeffs::design(FilterKind::LowPass, 48_000, 500.0, 0.707, 0.0);
     let mut dc_signal = mono_buffer(vec![1.0; 4_800], 48_000);
     lp.process(&mut dc_signal);
     let tail: Vec<f32> = dc_signal.samples[4_000..].to_vec();
-    assert!(tail.iter().all(|v| approx(*v, 1.0, 0.01)), "low-pass DC tail {:?}", &tail[..5]);
+    assert!(
+        tail.iter().all(|v| approx(*v, 1.0, 0.01)),
+        "low-pass DC tail {:?}",
+        &tail[..5]
+    );
     // High-pass removes DC.
     let hp = BiquadCoeffs::design(FilterKind::HighPass, 48_000, 500.0, 0.707, 0.0);
     let mut dc_signal = mono_buffer(vec![1.0; 4_800], 48_000);
@@ -529,14 +630,27 @@ fn dsp_filters_gain_fades_dc_normalize_limiter_and_meters() {
     let mut high_tone = mono_sine(10_000.0, 48_000, 0.2, 0.5);
     lp.process(&mut low_tone);
     lp.process(&mut high_tone);
-    assert!(rms_tail(&low_tone) > 0.3, "100 Hz rms {}", rms_tail(&low_tone));
-    assert!(rms_tail(&high_tone) < 0.03, "10 kHz rms {}", rms_tail(&high_tone));
+    assert!(
+        rms_tail(&low_tone) > 0.3,
+        "100 Hz rms {}",
+        rms_tail(&low_tone)
+    );
+    assert!(
+        rms_tail(&high_tone) < 0.03,
+        "10 kHz rms {}",
+        rms_tail(&high_tone)
+    );
     // Peak EQ (+6 dB at 1 kHz) boosts a 1 kHz sine.
     let mut eq_tone = mono_sine(1_000.0, 48_000, 0.2, 0.25);
     let dry_rms = rms_tail(&eq_tone);
     let peak = BiquadCoeffs::design(FilterKind::PeakEq, 48_000, 1_000.0, 1.0, 6.0);
     peak.process(&mut eq_tone);
-    assert!(rms_tail(&eq_tone) > dry_rms * 1.5, "EQ rms {} vs {}", rms_tail(&eq_tone), dry_rms);
+    assert!(
+        rms_tail(&eq_tone) > dry_rms * 1.5,
+        "EQ rms {} vs {}",
+        rms_tail(&eq_tone),
+        dry_rms
+    );
     // Noise-like input stays finite through a stereo filter chain.
     let mut stereo_tone = generate_tone(440.0, 48_000, 0.05, 0.6);
     lp.process(&mut stereo_tone);
@@ -554,7 +668,9 @@ fn audio_playback_worker_paces_sink_and_advances_clock() {
     let state_for_sink = Arc::clone(&sink_state);
     let sink = Box::new(move |slice: &[f32], rate: u32, ch: u16| {
         let frames = slice.len() / usize::from(ch.max(1));
-        let mut guard = state_for_sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = state_for_sink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         guard.0 += frames;
         guard.1 = rate;
         guard.2 = ch;
@@ -574,7 +690,8 @@ fn audio_playback_worker_paces_sink_and_advances_clock() {
         std::thread::sleep(Duration::from_millis(2));
     }
     handle.stop();
-    let (sunk_frames, rate, channels, chunks) = *sink_state.lock().unwrap_or_else(PoisonError::into_inner);
+    let (sunk_frames, rate, channels, chunks) =
+        *sink_state.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(sunk_frames, frames_total);
     assert_eq!(rate, 48_000);
     assert_eq!(channels, 2);
@@ -608,12 +725,22 @@ fn audio_playback_worker_paces_sink_and_advances_clock() {
     let before_stop = clock3.samples_played();
     let stop_started = Instant::now();
     handle3.stop();
-    assert!(stop_started.elapsed() < Duration::from_secs(1), "stop should join promptly");
+    assert!(
+        stop_started.elapsed() < Duration::from_secs(1),
+        "stop should join promptly"
+    );
     assert!(before_stop > 0, "clock should have advanced before stop");
-    assert!(clock3.samples_played() < 24_000, "0.5 s buffer must not finish within 40 ms");
+    assert!(
+        clock3.samples_played() < 24_000,
+        "0.5 s buffer must not finish within 40 ms"
+    );
     let after_stop = clock3.samples_played();
     std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(clock3.samples_played(), after_stop, "stopped worker must not advance the clock");
+    assert_eq!(
+        clock3.samples_played(),
+        after_stop,
+        "stopped worker must not advance the clock"
+    );
 }
 
 #[test]
@@ -624,25 +751,125 @@ fn export_preset_validation_and_persistence() -> Result<(), Box<dyn std::error::
     assert_eq!(profile.container, ContainerFormat::Mov);
     assert_eq!(profile.codec, CodecFamily::ProRes);
     assert_eq!(profile.bit_depth, BitDepth::Bit10);
-    assert_eq!((profile.width, profile.height, profile.fps), (1920, 1080, 24));
+    assert_eq!(
+        (profile.width, profile.height, profile.fps),
+        (1920, 1080, 24)
+    );
 
     let invalid_cases: Vec<(&str, ExportPreset)> = vec![
-        ("empty name", ExportPreset { name: "  ".to_owned(), ..preset.clone() }),
-        ("zero width", ExportPreset { width: 0, ..preset.clone() }),
-        ("zero height", ExportPreset { height: 0, ..preset.clone() }),
-        ("odd width", ExportPreset { width: 1921, ..preset.clone() }),
-        ("odd height", ExportPreset { height: 1081, ..preset.clone() }),
-        ("too wide", ExportPreset { width: 16_386, ..preset.clone() }),
-        ("too tall", ExportPreset { height: 16_386, ..preset.clone() }),
-        ("huge frame", ExportPreset { width: 16_384, height: 16_384, ..preset.clone() }),
-        ("fps 0", ExportPreset { fps: 0, ..preset.clone() }),
-        ("fps 241", ExportPreset { fps: 241, ..preset.clone() }),
-        ("bitrate 0", ExportPreset { video_bitrate_kbps: 0, ..preset.clone() }),
-        ("bitrate too high", ExportPreset { video_bitrate_kbps: 2_000_001, ..preset.clone() }),
-        ("rate 0", ExportPreset { sample_rate: 0, ..preset.clone() }),
-        ("rate too high", ExportPreset { sample_rate: 384_001, ..preset.clone() }),
-        ("channels 0", ExportPreset { channels: 0, ..preset.clone() }),
-        ("channels 33", ExportPreset { channels: 33, ..preset.clone() }),
+        (
+            "empty name",
+            ExportPreset {
+                name: "  ".to_owned(),
+                ..preset.clone()
+            },
+        ),
+        (
+            "zero width",
+            ExportPreset {
+                width: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "zero height",
+            ExportPreset {
+                height: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "odd width",
+            ExportPreset {
+                width: 1921,
+                ..preset.clone()
+            },
+        ),
+        (
+            "odd height",
+            ExportPreset {
+                height: 1081,
+                ..preset.clone()
+            },
+        ),
+        (
+            "too wide",
+            ExportPreset {
+                width: 16_386,
+                ..preset.clone()
+            },
+        ),
+        (
+            "too tall",
+            ExportPreset {
+                height: 16_386,
+                ..preset.clone()
+            },
+        ),
+        (
+            "huge frame",
+            ExportPreset {
+                width: 16_384,
+                height: 16_384,
+                ..preset.clone()
+            },
+        ),
+        (
+            "fps 0",
+            ExportPreset {
+                fps: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "fps 241",
+            ExportPreset {
+                fps: 241,
+                ..preset.clone()
+            },
+        ),
+        (
+            "bitrate 0",
+            ExportPreset {
+                video_bitrate_kbps: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "bitrate too high",
+            ExportPreset {
+                video_bitrate_kbps: 2_000_001,
+                ..preset.clone()
+            },
+        ),
+        (
+            "rate 0",
+            ExportPreset {
+                sample_rate: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "rate too high",
+            ExportPreset {
+                sample_rate: 384_001,
+                ..preset.clone()
+            },
+        ),
+        (
+            "channels 0",
+            ExportPreset {
+                channels: 0,
+                ..preset.clone()
+            },
+        ),
+        (
+            "channels 33",
+            ExportPreset {
+                channels: 33,
+                ..preset.clone()
+            },
+        ),
         (
             "png with h264",
             ExportPreset {
@@ -659,13 +886,63 @@ fn export_preset_validation_and_persistence() -> Result<(), Box<dyn std::error::
         );
     }
     // Boundary values are accepted.
-    assert!(ExportPreset { fps: 240, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { fps: 1, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { video_bitrate_kbps: 2_000_000, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { video_bitrate_kbps: 1, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { sample_rate: 384_000, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { channels: 32, ..preset.clone() }.validate().is_ok());
-    assert!(ExportPreset { width: 16_382, height: 2, ..preset.clone() }.validate().is_ok());
+    assert!(
+        ExportPreset {
+            fps: 240,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            fps: 1,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            video_bitrate_kbps: 2_000_000,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            video_bitrate_kbps: 1,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            sample_rate: 384_000,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            channels: 32,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        ExportPreset {
+            width: 16_382,
+            height: 2,
+            ..preset.clone()
+        }
+        .validate()
+        .is_ok()
+    );
     assert!(png_preset("PNG", 640, 360, 24, false).validate().is_ok());
     assert!(
         ExportPreset {
@@ -689,23 +966,41 @@ fn export_preset_validation_and_persistence() -> Result<(), Box<dyn std::error::
     let loaded = ExportPreset::load_from_file(&path)?;
     assert_eq!(loaded, custom);
     // Invalid presets are never persisted.
-    let bad = ExportPreset { fps: 0, ..custom.clone() };
-    assert!(matches!(bad.save_to_file(&dir.join("bad.json")), Err(ExportError::InvalidPreset(_))));
+    let bad = ExportPreset {
+        fps: 0,
+        ..custom.clone()
+    };
+    assert!(matches!(
+        bad.save_to_file(&dir.join("bad.json")),
+        Err(ExportError::InvalidPreset(_))
+    ));
     assert!(!dir.join("bad.json").exists());
 
     // Load failures: missing file, corrupt JSON, invalid values, oversized file.
-    assert!(matches!(ExportPreset::load_from_file(&dir.join("missing.json")), Err(ExportError::Io(_))));
+    assert!(matches!(
+        ExportPreset::load_from_file(&dir.join("missing.json")),
+        Err(ExportError::Io(_))
+    ));
     let corrupt = dir.join("corrupt.json");
     fs::write(&corrupt, "{ not valid json")?;
-    assert!(matches!(ExportPreset::load_from_file(&corrupt), Err(ExportError::Json(_))));
+    assert!(matches!(
+        ExportPreset::load_from_file(&corrupt),
+        Err(ExportError::Json(_))
+    ));
     let invalid_json = dir.join("invalid.json");
     let mut invalid_value = custom.clone();
     invalid_value.fps = 0;
     fs::write(&invalid_json, serde_json::to_string(&invalid_value)?)?;
-    assert!(matches!(ExportPreset::load_from_file(&invalid_json), Err(ExportError::InvalidPreset(_))));
+    assert!(matches!(
+        ExportPreset::load_from_file(&invalid_json),
+        Err(ExportError::InvalidPreset(_))
+    ));
     let huge = dir.join("huge.json");
     fs::write(&huge, vec![b' '; 1024 * 1024 + 16])?;
-    assert!(matches!(ExportPreset::load_from_file(&huge), Err(ExportError::InvalidPreset(_))));
+    assert!(matches!(
+        ExportPreset::load_from_file(&huge),
+        Err(ExportError::InvalidPreset(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -741,10 +1036,20 @@ fn smart_preset() -> ExportPreset {
 
 fn assert_rejected(asset: &MediaAsset, preset: &ExportPreset, graded: bool, needle: &str) {
     let report = smart_copy_check(asset, preset, graded);
-    assert!(!report.allowed, "expected Smart Copy rejection mentioning '{needle}': {report:?}");
-    assert_ne!(report.policy, nle_core::RenderPolicy::SmartStreamCopy, "rejected copy must re-encode");
     assert!(
-        report.reasons.iter().any(|r| r.to_lowercase().contains(&needle.to_lowercase())),
+        !report.allowed,
+        "expected Smart Copy rejection mentioning '{needle}': {report:?}"
+    );
+    assert_ne!(
+        report.policy,
+        nle_core::RenderPolicy::SmartStreamCopy,
+        "rejected copy must re-encode"
+    );
+    assert!(
+        report
+            .reasons
+            .iter()
+            .any(|r| r.to_lowercase().contains(&needle.to_lowercase())),
         "reasons {:?} should mention '{needle}'",
         report.reasons
     );
@@ -773,42 +1078,71 @@ fn smart_copy_is_strict_across_every_stream_property() -> Result<(), Box<dyn std
     assert_eq!(ok, profile_copy, "decision is deterministic");
 
     // Policy opt-out, grade/FX and offline media.
-    assert_rejected(&asset, &ExportPreset { prefer_smart_copy: false, ..preset.clone() }, false, "smart copy");
+    assert_rejected(
+        &asset,
+        &ExportPreset {
+            prefer_smart_copy: false,
+            ..preset.clone()
+        },
+        false,
+        "smart copy",
+    );
     let graded = smart_copy_check(&asset, &preset, true);
     assert!(!graded.allowed);
     assert_ne!(graded.policy, nle_core::RenderPolicy::SmartStreamCopy);
     assert!(graded.reasons.iter().any(|r| r.contains("grade")));
     assert_rejected(&make_asset(None), &preset, false, "offline");
-    assert_rejected(&make_asset(Some(dir.join("missing.mov"))), &preset, false, "offline");
+    assert_rejected(
+        &make_asset(Some(dir.join("missing.mov"))),
+        &preset,
+        false,
+        "offline",
+    );
 
     // Container / codec / bit depth / resolution / fps mismatches.
     assert_rejected(
         &asset,
-        &ExportPreset { container: ContainerFormat::Mp4, ..preset.clone() },
+        &ExportPreset {
+            container: ContainerFormat::Mp4,
+            ..preset.clone()
+        },
         false,
         "container mismatch",
     );
     assert_rejected(
         &asset,
-        &ExportPreset { codec: CodecFamily::H264, ..preset.clone() },
+        &ExportPreset {
+            codec: CodecFamily::H264,
+            ..preset.clone()
+        },
         false,
         "codec mismatch",
     );
     assert_rejected(
         &asset,
-        &ExportPreset { bit_depth: BitDepth::Bit8, ..preset.clone() },
+        &ExportPreset {
+            bit_depth: BitDepth::Bit8,
+            ..preset.clone()
+        },
         false,
         "bit depth mismatch",
     );
     assert_rejected(
         &asset,
-        &ExportPreset { width: 1280, height: 720, ..preset.clone() },
+        &ExportPreset {
+            width: 1280,
+            height: 720,
+            ..preset.clone()
+        },
         false,
         "resolution mismatch",
     );
     assert_rejected(
         &asset,
-        &ExportPreset { fps: 25, ..preset.clone() },
+        &ExportPreset {
+            fps: 25,
+            ..preset.clone()
+        },
         false,
         "fps mismatch",
     );
@@ -822,7 +1156,10 @@ fn smart_copy_is_strict_across_every_stream_property() -> Result<(), Box<dyn std
     );
     assert_rejected(
         &asset,
-        &ExportPreset { color: None, ..preset.clone() },
+        &ExportPreset {
+            color: None,
+            ..preset.clone()
+        },
         false,
         "does not declare color",
     );
@@ -841,26 +1178,53 @@ fn smart_copy_is_strict_across_every_stream_property() -> Result<(), Box<dyn std
     // Audio mismatch only applies when the asset carries audio.
     assert_rejected(
         &asset,
-        &ExportPreset { sample_rate: 44_100, ..preset.clone() },
+        &ExportPreset {
+            sample_rate: 44_100,
+            ..preset.clone()
+        },
         false,
         "audio mismatch",
     );
     assert_rejected(
         &asset,
-        &ExportPreset { channels: 1, ..preset.clone() },
+        &ExportPreset {
+            channels: 1,
+            ..preset.clone()
+        },
         false,
         "audio mismatch",
     );
     let mut silent_asset = asset.clone();
     silent_asset.has_audio = false;
-    let no_audio = smart_copy_check(&silent_asset, &ExportPreset { sample_rate: 44_100, channels: 1, ..preset.clone() }, false);
-    assert!(no_audio.allowed, "video-only source ignores audio preset fields: {no_audio:?}");
+    let no_audio = smart_copy_check(
+        &silent_asset,
+        &ExportPreset {
+            sample_rate: 44_100,
+            channels: 1,
+            ..preset.clone()
+        },
+        false,
+    );
+    assert!(
+        no_audio.allowed,
+        "video-only source ignores audio preset fields: {no_audio:?}"
+    );
 
     // Both sides lacking color metadata is acceptable when everything else matches.
     let mut no_color_asset = asset.clone();
     no_color_asset.color = None;
-    let no_color = smart_copy_check(&no_color_asset, &ExportPreset { color: None, ..preset.clone() }, false);
-    assert!(no_color.allowed, "matching absence of color tags should copy: {no_color:?}");
+    let no_color = smart_copy_check(
+        &no_color_asset,
+        &ExportPreset {
+            color: None,
+            ..preset.clone()
+        },
+        false,
+    );
+    assert!(
+        no_color.allowed,
+        "matching absence of color tags should copy: {no_color:?}"
+    );
 
     // Multiple mismatches report every cause, not just the first.
     let multi = smart_copy_check(
@@ -877,7 +1241,11 @@ fn smart_copy_is_strict_across_every_stream_property() -> Result<(), Box<dyn std
         true,
     );
     assert!(!multi.allowed);
-    assert!(multi.reasons.len() >= 7, "expected all mismatches listed: {:?}", multi.reasons);
+    assert!(
+        multi.reasons.len() >= 7,
+        "expected all mismatches listed: {:?}",
+        multi.reasons
+    );
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -902,7 +1270,13 @@ struct ConstantSource {
 }
 
 impl RenderSource for ConstantSource {
-    fn frame_at(&mut self, _asset_id: u64, _source_frame: i64, width: u32, height: u32) -> Option<nle_core::RgbaImage> {
+    fn frame_at(
+        &mut self,
+        _asset_id: u64,
+        _source_frame: i64,
+        width: u32,
+        height: u32,
+    ) -> Option<nle_core::RgbaImage> {
         if width != self.width || height != self.height {
             return None;
         }
@@ -920,23 +1294,62 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
     assert!(base.validate().is_ok());
 
     // Invalid ranges and invalid embedded presets are rejected.
-    assert!(matches!(ExportJob { start_frame: -1, ..base.clone() }.validate(), Err(ExportError::InvalidRange(_))));
-    assert!(matches!(ExportJob { end_frame: -1, start_frame: -1, ..base.clone() }.validate(), Err(ExportError::InvalidRange(_))));
-    assert!(matches!(ExportJob { start_frame: 5, end_frame: 4, ..base.clone() }.validate(), Err(ExportError::InvalidRange(_))));
     assert!(matches!(
-        ExportJob { start_frame: 0, end_frame: nle_core::export::MAX_EXPORT_FRAMES, ..base.clone() }.validate(),
+        ExportJob {
+            start_frame: -1,
+            ..base.clone()
+        }
+        .validate(),
         Err(ExportError::InvalidRange(_))
     ));
     assert!(matches!(
         ExportJob {
-            preset: ExportPreset { fps: 0, ..base.preset.clone() },
+            end_frame: -1,
+            start_frame: -1,
+            ..base.clone()
+        }
+        .validate(),
+        Err(ExportError::InvalidRange(_))
+    ));
+    assert!(matches!(
+        ExportJob {
+            start_frame: 5,
+            end_frame: 4,
+            ..base.clone()
+        }
+        .validate(),
+        Err(ExportError::InvalidRange(_))
+    ));
+    assert!(matches!(
+        ExportJob {
+            start_frame: 0,
+            end_frame: nle_core::export::MAX_EXPORT_FRAMES,
+            ..base.clone()
+        }
+        .validate(),
+        Err(ExportError::InvalidRange(_))
+    ));
+    assert!(matches!(
+        ExportJob {
+            preset: ExportPreset {
+                fps: 0,
+                ..base.preset.clone()
+            },
             ..base.clone()
         }
         .validate(),
         Err(ExportError::InvalidPreset(_))
     ));
     // Single-frame range is valid.
-    assert!(ExportJob { start_frame: 4, end_frame: 4, ..base.clone() }.validate().is_ok());
+    assert!(
+        ExportJob {
+            start_frame: 4,
+            end_frame: 4,
+            ..base.clone()
+        }
+        .validate()
+        .is_ok()
+    );
 
     // Real frame rendering through the synthetic source.
     let pipeline = nle_core::ColorPipeline::default();
@@ -948,7 +1361,10 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
     assert_eq!(frame_a.data.len(), 96 * 54 * 4);
     assert!(frame_a.data.chunks_exact(4).all(|px| px[3] == 255));
     assert_eq!(frame_a, frame_b, "rendering must be deterministic");
-    assert_ne!(frame_a.data, frame_c.data, "moving marker band should change between frames");
+    assert_ne!(
+        frame_a.data, frame_c.data,
+        "moving marker band should change between frames"
+    );
     // Different canvas size works too.
     let small = render_timeline_frame(&mut source, &project, 0, 16, 16, &pipeline);
     assert_eq!((small.width, small.height), (16, 16));
@@ -1024,8 +1440,14 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
     let fallback = render_timeline_frame(&mut declining, &project_on, 15, 16, 9, &pipeline);
     let expected_fallback = nle_core::export::generated_pattern(5, 5, 16, 9);
     assert_eq!(fallback.data, expected_fallback.data);
-    assert_eq!(outside.data, nle_core::export::generated_pattern(0, 25, 16, 9).data);
-    assert_eq!(muted_15.data, nle_core::export::generated_pattern(0, 15, 16, 9).data);
+    assert_eq!(
+        outside.data,
+        nle_core::export::generated_pattern(0, 25, 16, 9).data
+    );
+    assert_eq!(
+        muted_15.data,
+        nle_core::export::generated_pattern(0, 15, 16, 9).data
+    );
     // A global non-identity pipeline (gain 0.5) darkens the rendered canvas.
     let darker_pipeline = nle_core::ColorPipeline {
         working_space: nle_core::WorkingSpace::LinearRec709,
@@ -1057,23 +1479,35 @@ fn render_queue_runs_png_sequence_reports_progress_and_handles_failure_and_cance
     assert!(queue.wait_idle(Duration::from_millis(50)));
     assert!(!queue.cancel(42));
     assert!(matches!(
-        queue.submit(ExportJob { start_frame: 3, end_frame: 1, ..png_job(&project, &dir.join("bad"), 3, 1) }),
+        queue.submit(ExportJob {
+            start_frame: 3,
+            end_frame: 1,
+            ..png_job(&project, &dir.join("bad"), 3, 1)
+        }),
         Err(ExportError::InvalidRange(_))
     ));
     assert!(matches!(
         queue.submit(ExportJob {
-            preset: ExportPreset { fps: 0, ..png_preset("bad", 16, 16, 0, false) },
+            preset: ExportPreset {
+                fps: 0,
+                ..png_preset("bad", 16, 16, 0, false)
+            },
             ..png_job(&project, &dir.join("bad2"), 0, 0)
         }),
         Err(ExportError::InvalidPreset(_))
     ));
-    assert!(queue.all_jobs().is_empty(), "rejected jobs must not be recorded");
+    assert!(
+        queue.all_jobs().is_empty(),
+        "rejected jobs must not be recorded"
+    );
 
     // Successful 3-frame PNG sequence.
     let out_dir = dir.join("png_out");
     let done_id = queue.submit(png_job(&project, &out_dir, 0, 2))?;
     assert_eq!(done_id, 1);
-    let status = queue.wait_for(done_id, Duration::from_secs(20)).expect("job status exists");
+    let status = queue
+        .wait_for(done_id, Duration::from_secs(20))
+        .expect("job status exists");
     assert_eq!(status.state, JobState::Done, "status: {status:?}");
     assert_eq!(status.frames_done, 3);
     assert_eq!(status.total_frames, 3);
@@ -1099,7 +1533,9 @@ fn render_queue_runs_png_sequence_reports_progress_and_handles_failure_and_cance
     let blocker = dir.join("not_a_directory");
     fs::write(&blocker, b"file")?;
     let fail_id = queue.submit(png_job(&project, &blocker, 0, 0))?;
-    let failed = queue.wait_for(fail_id, Duration::from_secs(10)).expect("failed job status");
+    let failed = queue
+        .wait_for(fail_id, Duration::from_secs(10))
+        .expect("failed job status");
     assert_eq!(failed.state, JobState::Failed, "status: {failed:?}");
     assert!(failed.error.as_deref().is_some_and(|e| !e.is_empty()));
     assert!(failed.output.is_none());
@@ -1117,8 +1553,14 @@ fn render_queue_runs_png_sequence_reports_progress_and_handles_failure_and_cance
         source_mode: ExportSourceMode::Synthetic,
     };
     let ffmpeg_id = queue.submit(ffmpeg_job)?;
-    let ffmpeg_status = queue.wait_for(ffmpeg_id, Duration::from_secs(15)).expect("ffmpeg job status");
-    assert_eq!(ffmpeg_status.state, JobState::Failed, "status: {ffmpeg_status:?}");
+    let ffmpeg_status = queue
+        .wait_for(ffmpeg_id, Duration::from_secs(15))
+        .expect("ffmpeg job status");
+    assert_eq!(
+        ffmpeg_status.state,
+        JobState::Failed,
+        "status: {ffmpeg_status:?}"
+    );
     let err = ffmpeg_status.error.unwrap_or_default();
     let lower = err.to_lowercase();
     assert!(
@@ -1148,27 +1590,44 @@ fn render_queue_runs_png_sequence_reports_progress_and_handles_failure_and_cance
                 observed_running = true;
                 break;
             }
-            if matches!(st.state, JobState::Done | JobState::Failed | JobState::Cancelled) {
+            if matches!(
+                st.state,
+                JobState::Done | JobState::Failed | JobState::Cancelled
+            ) {
                 break;
             }
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(observed_running, "long job should reach Running before cancellation");
+    assert!(
+        observed_running,
+        "long job should reach Running before cancellation"
+    );
     let queued_id = slow.submit(png_job(&project, &dir.join("queued_out"), 0, 1))?;
     // With the single worker busy, the second job is still queued and cancels immediately.
     assert!(slow.cancel(queued_id), "queued job must be cancellable");
     let queued_status = slow.job_status(queued_id).expect("queued status");
     assert_eq!(queued_status.state, JobState::Cancelled);
-    assert_eq!(queued_status.error.as_deref(), Some("cancelled before start"));
-    assert!(!slow.cancel(queued_id), "already cancelled job reports false");
+    assert_eq!(
+        queued_status.error.as_deref(),
+        Some("cancelled before start")
+    );
+    assert!(
+        !slow.cancel(queued_id),
+        "already cancelled job reports false"
+    );
     assert!(slow.cancel(running_id), "running job must be cancellable");
-    let running_status = slow.wait_for(running_id, Duration::from_secs(20)).expect("running status");
+    let running_status = slow
+        .wait_for(running_id, Duration::from_secs(20))
+        .expect("running status");
     assert!(
         matches!(running_status.state, JobState::Cancelled | JobState::Done),
         "status: {running_status:?}"
     );
-    assert!(running_status.frames_done < running_status.total_frames, "long job should stop early");
+    assert!(
+        running_status.frames_done < running_status.total_frames,
+        "long job should stop early"
+    );
     if running_status.state == JobState::Cancelled {
         assert_eq!(running_status.error.as_deref(), Some("cancelled"));
     }
@@ -1188,7 +1647,11 @@ fn render_queue_runs_png_sequence_reports_progress_and_handles_failure_and_cance
     assert_eq!(status.state, JobState::Done, "status: {status:?}");
     assert!(engine_out.join("frame_000001.png").is_file());
     assert!(matches!(
-        engine.queue_export(ExportJob { start_frame: 2, end_frame: 0, ..png_job(&engine_project, &dir.join("bad3"), 2, 0) }),
+        engine.queue_export(ExportJob {
+            start_frame: 2,
+            end_frame: 0,
+            ..png_job(&engine_project, &dir.join("bad3"), 2, 0)
+        }),
         Err(ExportError::InvalidRange(_))
     ));
     assert!(engine.render_queue().all_jobs().len() == 1);

@@ -92,11 +92,13 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         ui.close_menu();
                     }
                     if menu_row(ui, "New Bin", "Ctrl+Shift+N", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Media });
                         ui.close_menu();
                     }
                     if menu_row(ui, "New Smart Bin...", "", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Media });
                         ui.close_menu();
                     }
                     if menu_row(ui, "New Timeline...", "Ctrl+N", true) {
@@ -119,7 +121,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                             .current_project_path()
                             .map(std::path::Path::to_path_buf)
                             .unwrap_or_else(|| {
-                                let stem = nle_core::paths::sanitize_filename_stem(&mc.snap.project.name);
+                                let stem =
+                                    nle_core::paths::sanitize_filename_stem(&mc.snap.project.name);
                                 nle_core::paths::projects_dir().join(format!("{stem}.plp.json"))
                             });
                         let _ = mc.engine.save_project_atomic(&target);
@@ -127,7 +130,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     }
                     if menu_row(ui, "Save Project As...", "Ctrl+Shift+S", true) {
                         let stem = nle_core::paths::sanitize_filename_stem(&mc.snap.project.name);
-                        let target = nle_core::paths::projects_dir().join(format!("{stem}.copy.plp.json"));
+                        let target =
+                            nle_core::paths::projects_dir().join(format!("{stem}.copy.plp.json"));
                         let _ = mc.engine.save_project_atomic(&target);
                         ui.close_menu();
                     }
@@ -138,14 +142,19 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     ui.separator();
                     let has_path = mc.engine.current_project_path().is_some();
                     if menu_row(ui, "Revert to Last Saved Version...", "", has_path) {
-                        if let Some(p) = mc.engine.current_project_path().map(std::path::Path::to_path_buf) {
+                        if let Some(p) = mc
+                            .engine
+                            .current_project_path()
+                            .map(std::path::Path::to_path_buf)
+                        {
                             let _ = mc.engine.load_project_from_file(&p);
                         }
                         ui.close_menu();
                     }
                     ui.separator();
                     if menu_row(ui, "Import", ">", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Media });
                         ui.close_menu();
                     }
                     if menu_row(ui, "Import Project...", "", true) {
@@ -155,7 +164,9 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Import Metadata To", ">", false);
                     ui.separator();
                     if menu_row(ui, "Export", ">", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Deliver });
+                        mc.engine.apply_action(Action::SwitchPage {
+                            page: Page::Deliver,
+                        });
                         ui.close_menu();
                     }
                     if menu_row(ui, "Export Project...", "Ctrl+E", true) {
@@ -167,7 +178,9 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Export Metadata From", ">", false);
                     ui.separator();
                     if menu_row(ui, "Quick Export...", "", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Deliver });
+                        mc.engine.apply_action(Action::SwitchPage {
+                            page: Page::Deliver,
+                        });
                         ui.close_menu();
                     }
                     ui.separator();
@@ -261,19 +274,31 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     if menu_row(ui, "Insert", "F9", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
-                        mc.engine.insert_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        mc.engine.insert_media_asset(
+                            aid,
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                        );
                         ui.close_menu();
                     }
                     if menu_row(ui, "Overwrite", "F10", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
-                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        mc.engine.overwrite_media_asset(
+                            aid,
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                        );
                         ui.close_menu();
                     }
                     if menu_row(ui, "Replace", "F11", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
-                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        mc.engine.overwrite_media_asset(
+                            aid,
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                        );
                         ui.close_menu();
                     }
                     if menu_row(ui, "Place on Top", "F12", first_asset.is_some())
@@ -289,24 +314,40 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                             .find(|t| t.kind == nle_core::TrackKind::Video && !t.locked)
                             .map(|t| t.id)
                         {
-                            mc.engine.append_media_asset(aid, top_v, Some(mc.snap.project.timeline.playhead_frame));
+                            mc.engine.append_media_asset(
+                                aid,
+                                top_v,
+                                Some(mc.snap.project.timeline.playhead_frame),
+                            );
                         }
                         ui.close_menu();
                     }
                     if menu_row(ui, "Ripple Overwrite", "Shift+F10", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
-                        mc.engine.overwrite_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        mc.engine.overwrite_media_asset(
+                            aid,
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                        );
                         ui.close_menu();
                     }
                     if menu_row(ui, "Fit to Fill", "Shift+F11", first_asset.is_some())
                         && let Some(aid) = first_asset
                     {
-                        mc.engine.insert_media_asset(aid, 1, mc.snap.project.timeline.playhead_frame);
+                        mc.engine.insert_media_asset(
+                            aid,
+                            1,
+                            mc.snap.project.timeline.playhead_frame,
+                        );
                         ui.close_menu();
                     }
-                    if menu_row(ui, "Append to End of Timeline", "Shift+F12", first_asset.is_some())
-                        && let Some(aid) = first_asset
+                    if menu_row(
+                        ui,
+                        "Append to End of Timeline",
+                        "Shift+F12",
+                        first_asset.is_some(),
+                    ) && let Some(aid) = first_asset
                     {
                         mc.engine.append_media_asset(aid, 1, None);
                         ui.close_menu();
@@ -317,7 +358,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                 ui.menu_button("Trim", |ui| {
                     ui.set_min_width(220.0_f32);
                     if menu_row(ui, "Normal Edit Mode", "A", true) {
-                        mc.engine.apply_action(Action::SelectTool { tool: Tool::Select });
+                        mc.engine
+                            .apply_action(Action::SelectTool { tool: Tool::Select });
                         ui.close_menu();
                     }
                     let _ = menu_row(ui, "Trim Mode", "T", false);
@@ -325,7 +367,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Dynamic Trim Mode", "W", false);
                     let _ = menu_row(ui, "Toggle Slip/Slide Mode", "S", false);
                     if menu_row(ui, "Blade Edit Mode", "B", true) {
-                        mc.engine.apply_action(Action::SelectTool { tool: Tool::Blade });
+                        mc.engine
+                            .apply_action(Action::SelectTool { tool: Tool::Blade });
                         ui.close_menu();
                     }
                     ui.separator();
@@ -368,13 +411,13 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     if menu_row(ui, "Crossfade Selection", "", has_clip)
                         && let Some(id) = clip_id
                     {
-                        if let Some((tid, start)) = mc
-                            .snap
-                            .project
-                            .timeline
-                            .tracks
-                            .iter()
-                            .find_map(|t| t.clips.iter().find(|c| c.id == id).map(|c| (t.id, c.start_frame)))
+                        if let Some((tid, start)) =
+                            mc.snap.project.timeline.tracks.iter().find_map(|t| {
+                                t.clips
+                                    .iter()
+                                    .find(|c| c.id == id)
+                                    .map(|c| (t.id, c.start_frame))
+                            })
                         {
                             mc.engine.add_transition(tid, start, "Cross Dissolve", 12);
                         }
@@ -404,7 +447,12 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                             .find(|t| t.kind == nle_core::TrackKind::Video && !t.locked)
                             .map(|t| t.id)
                         {
-                            mc.engine.add_transition(vid, mc.snap.project.timeline.playhead_frame, "Cross Dissolve", 12);
+                            mc.engine.add_transition(
+                                vid,
+                                mc.snap.project.timeline.playhead_frame,
+                                "Cross Dissolve",
+                                12,
+                            );
                         }
                         ui.close_menu();
                     }
@@ -418,7 +466,12 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                             .find(|t| t.kind == nle_core::TrackKind::Audio && !t.locked)
                             .map(|t| t.id)
                         {
-                            mc.engine.add_transition(aid, mc.snap.project.timeline.playhead_frame, "Cross Fade", 12);
+                            mc.engine.add_transition(
+                                aid,
+                                mc.snap.project.timeline.playhead_frame,
+                                "Cross Fade",
+                                12,
+                            );
                         }
                         ui.close_menu();
                     }
@@ -439,12 +492,30 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     ui.separator();
                     let _ = menu_row(ui, "Match Frame", "F", false);
                     let snap_on = mc.engine.is_snapping();
-                    if menu_row(ui, if snap_on { "Snapping [ON]" } else { "Snapping [OFF]" }, "N", true) {
+                    if menu_row(
+                        ui,
+                        if snap_on {
+                            "Snapping [ON]"
+                        } else {
+                            "Snapping [OFF]"
+                        },
+                        "N",
+                        true,
+                    ) {
                         mc.engine.set_snapping(!snap_on);
                         ui.close_menu();
                     }
                     let link_on = mc.engine.is_linked_selection();
-                    if menu_row(ui, if link_on { "Linked Selection [ON]" } else { "Linked Selection [OFF]" }, "Ctrl+Shift+L", true) {
+                    if menu_row(
+                        ui,
+                        if link_on {
+                            "Linked Selection [ON]"
+                        } else {
+                            "Linked Selection [OFF]"
+                        },
+                        "Ctrl+Shift+L",
+                        true,
+                    ) {
                         mc.engine.set_linked_selection(!link_on);
                         ui.close_menu();
                     }
@@ -473,7 +544,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     ui.set_min_width(220.0_f32);
                     let _ = menu_row(ui, "New Compound Clip...", "", false);
                     if menu_row(ui, "New Compose Clip...", "", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Fusion });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Fusion });
                         ui.close_menu();
                     }
                     ui.separator();
@@ -492,7 +564,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     let _ = menu_row(ui, "Render Cache", ">", false);
                     ui.separator();
                     if menu_row(ui, "Find Clip in Media Pool", "Alt+F", has_clip) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Media });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Media });
                         ui.close_menu();
                     }
                 });
@@ -602,17 +675,23 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     }
                     ui.separator();
                     if menu_row(ui, "Go to Start", "Home", true) {
-                        mc.engine.apply_action(Action::JumpBoundary { to_end: false });
+                        mc.engine
+                            .apply_action(Action::JumpBoundary { to_end: false });
                         ui.close_menu();
                     }
                     if menu_row(ui, "Go to End", "End", true) {
-                        mc.engine.apply_action(Action::JumpBoundary { to_end: true });
+                        mc.engine
+                            .apply_action(Action::JumpBoundary { to_end: true });
                         ui.close_menu();
                     }
                     let is_loop = mc.engine.is_looping();
                     if menu_row(
                         ui,
-                        if is_loop { "Loop/Unloop [ON]" } else { "Loop/Unloop [OFF]" },
+                        if is_loop {
+                            "Loop/Unloop [ON]"
+                        } else {
+                            "Loop/Unloop [OFF]"
+                        },
                         "Ctrl+/",
                         true,
                     ) {
@@ -702,7 +781,8 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     }
                     ui.separator();
                     if menu_row(ui, "Video Scopes", ">", true) {
-                        mc.engine.apply_action(Action::SwitchPage { page: Page::Color });
+                        mc.engine
+                            .apply_action(Action::SwitchPage { page: Page::Color });
                         ui.close_menu();
                     }
                     let _ = menu_row(ui, "Console", "F6", false);

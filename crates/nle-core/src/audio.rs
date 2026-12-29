@@ -5,8 +5,8 @@ use crate::model::{Project, TrackKind};
 use crate::playback::AudioClock;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,9 @@ pub enum AudioError {
 impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLarge { bytes, limit } => write!(f, "audio payload is {bytes} bytes (limit {limit})"),
+            Self::TooLarge { bytes, limit } => {
+                write!(f, "audio payload is {bytes} bytes (limit {limit})")
+            }
             Self::InvalidFormat(msg) => write!(f, "invalid WAV: {msg}"),
             Self::Unsupported(msg) => write!(f, "unsupported audio: {msg}"),
             Self::Io(msg) => write!(f, "audio I/O error: {msg}"),
@@ -116,7 +118,10 @@ impl PcmBuffer {
 
 fn sample_mapped(samples: &[f32], src_ch: usize, frame: usize, dst_channel: usize) -> f32 {
     if dst_channel < src_ch {
-        samples.get(frame * src_ch + dst_channel).copied().unwrap_or(0.0)
+        samples
+            .get(frame * src_ch + dst_channel)
+            .copied()
+            .unwrap_or(0.0)
     } else if src_ch == 1 && dst_channel == 1 {
         // Mono -> stereo: duplicate the mono channel.
         samples.get(frame).copied().unwrap_or(0.0)
@@ -134,7 +139,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
         });
     }
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(AudioError::InvalidFormat("missing RIFF/WAVE header".to_owned()));
+        return Err(AudioError::InvalidFormat(
+            "missing RIFF/WAVE header".to_owned(),
+        ));
     }
     #[derive(Clone, Copy)]
     struct Fmt {
@@ -148,11 +155,20 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
     let mut pos = 12_usize;
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
-        let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+        let size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
         let start = pos + 8;
-        let end = start.checked_add(size).ok_or_else(|| AudioError::InvalidFormat("chunk size overflow".to_owned()))?;
+        let end = start
+            .checked_add(size)
+            .ok_or_else(|| AudioError::InvalidFormat("chunk size overflow".to_owned()))?;
         if end > bytes.len() {
-            return Err(AudioError::InvalidFormat("chunk extends past end of file".to_owned()));
+            return Err(AudioError::InvalidFormat(
+                "chunk extends past end of file".to_owned(),
+            ));
         }
         if id == b"fmt " {
             if size < 16 {
@@ -160,16 +176,25 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
             }
             let mut format = u16::from_le_bytes([bytes[start], bytes[start + 1]]);
             let channels = u16::from_le_bytes([bytes[start + 2], bytes[start + 3]]);
-            let sample_rate = u32::from_le_bytes([bytes[start + 4], bytes[start + 5], bytes[start + 6], bytes[start + 7]]);
+            let sample_rate = u32::from_le_bytes([
+                bytes[start + 4],
+                bytes[start + 5],
+                bytes[start + 6],
+                bytes[start + 7],
+            ]);
             let bits = u16::from_le_bytes([bytes[start + 14], bytes[start + 15]]);
             if format == 0xFFFE {
                 if size < 40 {
-                    return Err(AudioError::InvalidFormat("extensible fmt chunk too short".to_owned()));
+                    return Err(AudioError::InvalidFormat(
+                        "extensible fmt chunk too short".to_owned(),
+                    ));
                 }
                 format = u16::from_le_bytes([bytes[start + 24], bytes[start + 25]]);
             }
             if channels == 0 || channels > 32 || sample_rate == 0 || sample_rate > 768_000 {
-                return Err(AudioError::InvalidFormat("invalid channel count or sample rate".to_owned()));
+                return Err(AudioError::InvalidFormat(
+                    "invalid channel count or sample rate".to_owned(),
+                ));
             }
             fmt = Some(Fmt {
                 format,
@@ -186,13 +211,22 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
     let data = data.ok_or_else(|| AudioError::InvalidFormat("missing data chunk".to_owned()))?;
     let bytes_per_sample = usize::from(fmt.bits).div_ceil(8);
     if bytes_per_sample == 0 || !matches!(fmt.bits, 8 | 16 | 24 | 32 | 64) {
-        return Err(AudioError::Unsupported(format!("{}-bit WAV samples", fmt.bits)));
+        return Err(AudioError::Unsupported(format!(
+            "{}-bit WAV samples",
+            fmt.bits
+        )));
     }
     if fmt.format == 3 && !matches!(fmt.bits, 32 | 64) {
-        return Err(AudioError::Unsupported(format!("{}-bit float WAV", fmt.bits)));
+        return Err(AudioError::Unsupported(format!(
+            "{}-bit float WAV",
+            fmt.bits
+        )));
     }
     if !matches!(fmt.format, 1 | 3) {
-        return Err(AudioError::Unsupported(format!("WAV format tag {}", fmt.format)));
+        return Err(AudioError::Unsupported(format!(
+            "WAV format tag {}",
+            fmt.format
+        )));
     }
     let sample_count = data.len() / bytes_per_sample;
     if sample_count > MAX_AUDIO_SAMPLES {
@@ -210,9 +244,14 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
                 let v = i32::from_le_bytes([0, chunk[0], chunk[1], chunk[2]]) >> 8;
                 v as f32 / 8_388_608.0
             }
-            (1, 32) => i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f32 / 2_147_483_648.0,
+            (1, 32) => {
+                i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f32
+                    / 2_147_483_648.0
+            }
             (3, 32) => f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
-            (3, 64) => f64::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7]]) as f32,
+            (3, 64) => f64::from_le_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]) as f32,
             _ => 0.0,
         };
         samples.push(if value.is_finite() { value } else { 0.0 });
@@ -227,7 +266,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<PcmBuffer, AudioError> {
 /// Encodes a deterministic 16-bit PCM WAV file.
 pub fn encode_wav_pcm16(buffer: &PcmBuffer) -> Result<Vec<u8>, AudioError> {
     if buffer.channels == 0 || buffer.channels > 32 || buffer.sample_rate == 0 {
-        return Err(AudioError::InvalidFormat("invalid PCM buffer format".to_owned()));
+        return Err(AudioError::InvalidFormat(
+            "invalid PCM buffer format".to_owned(),
+        ));
     }
     let data_bytes = buffer.samples.len().saturating_mul(2);
     if data_bytes > MAX_AUDIO_BYTES {
@@ -287,7 +328,9 @@ pub fn mix_timeline_audio(
     let target_channels = channels.max(1);
     let fps = f64::from(project.timeline.fps.max(1));
     let total_frames = project.timeline.total_duration_frames().max(0) as f64;
-    let total_samples = ((total_frames / fps) * f64::from(target_rate)).ceil().max(0.0) as usize;
+    let total_samples = ((total_frames / fps) * f64::from(target_rate))
+        .ceil()
+        .max(0.0) as usize;
     let mut mix = vec![0.0_f32; total_samples.saturating_mul(usize::from(target_channels))];
     let any_solo = project
         .timeline
@@ -306,9 +349,12 @@ pub fn mix_timeline_audio(
                 continue;
             };
             let conformed = source.conform(target_rate, target_channels);
-            let dst_start = ((clip.start_frame.max(0) as f64 / fps) * f64::from(target_rate)).round() as usize;
-            let src_start = ((clip.source_in_frame.max(0) as f64 / fps) * f64::from(target_rate)).round() as usize;
-            let clip_frames = ((clip.duration_frames.max(0) as f64 / fps) * f64::from(target_rate)).round() as usize;
+            let dst_start =
+                ((clip.start_frame.max(0) as f64 / fps) * f64::from(target_rate)).round() as usize;
+            let src_start = ((clip.source_in_frame.max(0) as f64 / fps) * f64::from(target_rate))
+                .round() as usize;
+            let clip_frames = ((clip.duration_frames.max(0) as f64 / fps) * f64::from(target_rate))
+                .round() as usize;
             let ch = usize::from(target_channels);
             let src_total = conformed.frames();
             for i in 0..clip_frames {
@@ -522,7 +568,10 @@ pub fn limit_peak(buffer: &mut PcmBuffer, limit: f32) {
 
 #[must_use]
 pub fn peak_db(buffer: &PcmBuffer) -> f32 {
-    let peak = buffer.samples.iter().fold(0.0_f32, |acc, s| acc.max(s.abs()));
+    let peak = buffer
+        .samples
+        .iter()
+        .fold(0.0_f32, |acc, s| acc.max(s.abs()));
     if peak <= 1.0e-9 {
         -120.0
     } else {
@@ -535,7 +584,11 @@ pub fn rms_db(buffer: &PcmBuffer) -> f32 {
     if buffer.samples.is_empty() {
         return -120.0;
     }
-    let sum: f64 = buffer.samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+    let sum: f64 = buffer
+        .samples
+        .iter()
+        .map(|s| f64::from(*s) * f64::from(*s))
+        .sum();
     let rms = (sum / buffer.samples.len() as f64).sqrt() as f32;
     if rms <= 1.0e-9 {
         -120.0
@@ -556,7 +609,11 @@ pub fn pcm_peaks_f32(buffer: &PcmBuffer, bins: usize) -> Vec<f32> {
     }
     let chunk = mono.len().div_ceil(bins).max(1);
     mono.chunks(chunk)
-        .map(|c| c.iter().fold(0.0_f32, |acc, s| acc.max(s.abs())).clamp(0.0, 1.0))
+        .map(|c| {
+            c.iter()
+                .fold(0.0_f32, |acc, s| acc.max(s.abs()))
+                .clamp(0.0, 1.0)
+        })
         .collect()
 }
 
@@ -688,7 +745,8 @@ pub fn spawn_device_playback(
             let mut output = output;
             let ch = usize::from(buffer.channels.max(1));
             let total_frames = buffer.frames();
-            let remaining_frames = total_frames.saturating_sub(start_sample_frame.min(total_frames));
+            let remaining_frames =
+                total_frames.saturating_sub(start_sample_frame.min(total_frames));
             let mut frame = start_sample_frame.min(total_frames);
             let chunk_limit = output.max_chunk_frames().max(1);
             let mut last_error: Option<String> = None;
@@ -792,22 +850,23 @@ pub fn spawn_audio_playback(
                 let consumed = (end - frame) as u64;
                 clock.advance(consumed);
                 frame = end;
-                let due = Duration::from_secs_f64((end - start_sample_frame) as f64 / f64::from(rate));
+                let due =
+                    Duration::from_secs_f64((end - start_sample_frame) as f64 / f64::from(rate));
                 let now = start_wall.elapsed();
                 if due > now {
                     let wait = due - now;
                     let deadline = Instant::now() + wait;
                     while !cancel_worker.load(Ordering::SeqCst) && Instant::now() < deadline {
-                        thread::sleep(Duration::from_millis(2).min(deadline.saturating_duration_since(Instant::now())));
+                        thread::sleep(
+                            Duration::from_millis(2)
+                                .min(deadline.saturating_duration_since(Instant::now())),
+                        );
                     }
                 }
             }
         })
         .ok();
-    AudioPlaybackHandle {
-        cancel,
-        handle,
-    }
+    AudioPlaybackHandle { cancel, handle }
 }
 
 /// Reorderable Fairlight track signal chain stage (`FX`, `DY`, `EQ`).
@@ -1025,7 +1084,12 @@ impl LoudnessMeter {
         let short_e = self.short_term_energy();
 
         // Absolute gate at -70 LUFS (~1e-7 mean square).
-        let gated: Vec<f64> = self.block_energies.iter().copied().filter(|&e| e > 1e-7).collect();
+        let gated: Vec<f64> = self
+            .block_energies
+            .iter()
+            .copied()
+            .filter(|&e| e > 1e-7)
+            .collect();
         let integrated_e = if gated.is_empty() {
             0.0
         } else {
@@ -1194,7 +1258,8 @@ pub fn apply_studio_audio_fx(
                 for c in 0..ch {
                     let idx = f * ch + c;
                     let src = src_f * ch + c;
-                    samples[idx] = (orig[idx] * (1.0 - 0.5 * amt) + orig[src] * 0.5 * amt).clamp(-1.0, 1.0);
+                    samples[idx] =
+                        (orig[idx] * (1.0 - 0.5 * amt) + orig[src] * 0.5 * amt).clamp(-1.0, 1.0);
                 }
             }
         }
@@ -1202,7 +1267,10 @@ pub fn apply_studio_audio_fx(
             let rate_hz = 2.0 + amt * 8.0;
             let total_frames = samples.len() / ch;
             for f in 0..total_frames {
-                let m = 1.0 - amt * 0.5 * (1.0 - (2.0 * std::f32::consts::PI * rate_hz * f as f32 / sr).sin());
+                let m = 1.0
+                    - amt
+                        * 0.5
+                        * (1.0 - (2.0 * std::f32::consts::PI * rate_hz * f as f32 / sr).sin());
                 for c in 0..ch {
                     samples[f * ch + c] *= m;
                 }

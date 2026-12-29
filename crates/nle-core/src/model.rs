@@ -430,7 +430,10 @@ impl MediaAsset {
             CodecFamily::ProRes
         } else if codec_text.contains("dnx") {
             CodecFamily::DnxHr
-        } else if codec_text.contains("hevc") || codec_text.contains("h265") || codec_text.contains("h.265") {
+        } else if codec_text.contains("hevc")
+            || codec_text.contains("h265")
+            || codec_text.contains("h.265")
+        {
             CodecFamily::Hevc
         } else if codec_text.contains("av1") {
             CodecFamily::Av1
@@ -545,8 +548,7 @@ impl Project {
                 .filter(|c| c.asset_id == Some(asset_id))
                 .count()
         };
-        count_in(&self.timeline)
-            + self.extra_timelines.iter().map(count_in).sum::<usize>()
+        count_in(&self.timeline) + self.extra_timelines.iter().map(count_in).sum::<usize>()
     }
 }
 
@@ -953,9 +955,18 @@ mod tests {
         let tc = Timecode { fps: 24 };
         assert_eq!(tc.format_frames(0), "00:00:00:00");
         assert_eq!(tc.format_frames(25), "00:00:01:01");
-        assert_eq!(tc.format_timeline_frames(0, DEFAULT_TIMELINE_START_HOUR), "01:00:00:00");
-        assert_eq!(tc.format_timeline_frames(25, DEFAULT_TIMELINE_START_HOUR), "01:00:01:01");
-        assert_eq!(Timecode::format_drop_frame_2997(0, DEFAULT_TIMELINE_START_HOUR), "01:00:00;00");
+        assert_eq!(
+            tc.format_timeline_frames(0, DEFAULT_TIMELINE_START_HOUR),
+            "01:00:00:00"
+        );
+        assert_eq!(
+            tc.format_timeline_frames(25, DEFAULT_TIMELINE_START_HOUR),
+            "01:00:01:01"
+        );
+        assert_eq!(
+            Timecode::format_drop_frame_2997(0, DEFAULT_TIMELINE_START_HOUR),
+            "01:00:00;00"
+        );
         // At 29.97 DF, frame 1800 skips 00:01:00;00 and 00:01:00;01 -> lands on 00:01:00;02.
         assert_eq!(Timecode::format_drop_frame_2997(1800, 0), "00:01:00;02");
     }

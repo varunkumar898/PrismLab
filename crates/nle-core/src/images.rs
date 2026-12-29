@@ -28,9 +28,14 @@ impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(msg) => write!(f, "image I/O error: {msg}"),
-            Self::TooLarge { bytes, limit } => write!(f, "image payload is {bytes} bytes (limit {limit})"),
+            Self::TooLarge { bytes, limit } => {
+                write!(f, "image payload is {bytes} bytes (limit {limit})")
+            }
             Self::InvalidDimensions { width, height } => {
-                write!(f, "image dimensions {width}x{height} are invalid or exceed limits")
+                write!(
+                    f,
+                    "image dimensions {width}x{height} are invalid or exceed limits"
+                )
             }
             Self::Unsupported(msg) => write!(f, "unsupported image feature: {msg}"),
             Self::Decode(msg) => write!(f, "image decode error: {msg}"),
@@ -153,7 +158,11 @@ pub fn load_image_file(path: &Path) -> Result<RgbaImage, ImageError> {
 }
 
 /// Saves an RGBA image. Supports PNG, JPEG (flattened opaque), TIFF, WebP, EXR and DPX 10-bit.
-pub fn save_image_file(path: &Path, image: &RgbaImage, format: ImageFormat) -> Result<(), ImageError> {
+pub fn save_image_file(
+    path: &Path,
+    image: &RgbaImage,
+    format: ImageFormat,
+) -> Result<(), ImageError> {
     validate_dimensions(image.width, image.height)?;
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -188,7 +197,9 @@ pub fn save_image_file(path: &Path, image: &RgbaImage, format: ImageFormat) -> R
             let bytes = encode_dpx_rgb10(image);
             fs::write(path, bytes).map_err(|e| ImageError::Io(e.to_string()))
         }
-        ImageFormat::Raw => Err(ImageError::Unsupported("Camera RAW export is not supported".to_owned())),
+        ImageFormat::Raw => Err(ImageError::Unsupported(
+            "Camera RAW export is not supported".to_owned(),
+        )),
     }
 }
 
@@ -251,7 +262,11 @@ pub fn exr_to_rgba(exr: &ExrImage) -> RgbaImage {
 
 fn f32_to_f16(value: f32) -> u16 {
     if !value.is_finite() {
-        return if value.is_sign_negative() { 0xFC00 } else { 0x7C00 };
+        return if value.is_sign_negative() {
+            0xFC00
+        } else {
+            0x7C00
+        };
     }
     let bits = value.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
@@ -347,12 +362,22 @@ pub fn encode_exr_half(exr: &ExrImage) -> Vec<u8> {
     push_exr_attr(&mut out, "dataWindow", "box2i", &data_window);
     push_exr_attr(&mut out, "displayWindow", "box2i", &data_window);
     push_exr_attr(&mut out, "lineOrder", "lineOrder", &[0_u8]);
-    push_exr_attr(&mut out, "pixelAspectRatio", "float", &1.0_f32.to_le_bytes());
+    push_exr_attr(
+        &mut out,
+        "pixelAspectRatio",
+        "float",
+        &1.0_f32.to_le_bytes(),
+    );
     let mut center = Vec::new();
     center.extend_from_slice(&0.0_f32.to_le_bytes());
     center.extend_from_slice(&0.0_f32.to_le_bytes());
     push_exr_attr(&mut out, "screenWindowCenter", "v2f", &center);
-    push_exr_attr(&mut out, "screenWindowWidth", "float", &1.0_f32.to_le_bytes());
+    push_exr_attr(
+        &mut out,
+        "screenWindowWidth",
+        "float",
+        &1.0_f32.to_le_bytes(),
+    );
     out.push(0); // end of header
 
     let scanline_payload = 8 + 4 * (w as usize) * 2;
@@ -381,7 +406,9 @@ fn read_cstr<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a str, ImageError
         *pos += 1;
     }
     if *pos >= bytes.len() {
-        return Err(ImageError::Decode("unterminated EXR attribute name".to_owned()));
+        return Err(ImageError::Decode(
+            "unterminated EXR attribute name".to_owned(),
+        ));
     }
     let s = std::str::from_utf8(&bytes[start..*pos])
         .map_err(|_| ImageError::Decode("non-UTF8 EXR header".to_owned()))?;
@@ -414,13 +441,18 @@ pub fn decode_exr(bytes: &[u8]) -> Result<ExrImage, ImageError> {
     }
     let version_field = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     if version_field & 0xFF != EXR_VERSION {
-        return Err(ImageError::Unsupported(format!("EXR version {}", version_field & 0xFF)));
+        return Err(ImageError::Unsupported(format!(
+            "EXR version {}",
+            version_field & 0xFF
+        )));
     }
     if version_field & 0x200 != 0 {
         return Err(ImageError::Unsupported("tiled EXR files".to_owned()));
     }
     if version_field & 0x400 != 0 || version_field & 0x800 != 0 || version_field & 0x1000 != 0 {
-        return Err(ImageError::Unsupported("deep/multipart EXR files".to_owned()));
+        return Err(ImageError::Unsupported(
+            "deep/multipart EXR files".to_owned(),
+        ));
     }
     let mut pos = 8_usize;
     let mut channels: Vec<(String, i32)> = Vec::new();
@@ -506,7 +538,9 @@ pub fn decode_exr(bytes: &[u8]) -> Result<ExrImage, ImageError> {
         .and_then(|n| pos.checked_add(n))
         .ok_or_else(|| ImageError::Decode("EXR offset table overflow".to_owned()))?;
     if offsets_bytes > bytes.len() {
-        return Err(ImageError::Decode("truncated EXR scanline offset table".to_owned()));
+        return Err(ImageError::Decode(
+            "truncated EXR scanline offset table".to_owned(),
+        ));
     }
     let mut pixels = vec![[0.0_f32; 4]; w * h];
     let channel_bytes_per_pixel: usize = channels
@@ -630,12 +664,20 @@ pub fn decode_dpx(bytes: &[u8]) -> Result<RgbaImage, ImageError> {
         });
     }
     if bytes.len() < 2048 {
-        return Err(ImageError::Decode("DPX file shorter than header".to_owned()));
+        return Err(ImageError::Decode(
+            "DPX file shorter than header".to_owned(),
+        ));
     }
     let (be, data_offset) = if &bytes[0..4] == b"SDPX" {
-        (true, u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize)
+        (
+            true,
+            u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize,
+        )
     } else if &bytes[0..4] == b"XPDS" {
-        (false, u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize)
+        (
+            false,
+            u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize,
+        )
     } else {
         return Err(ImageError::Decode("bad DPX magic".to_owned()));
     };
@@ -655,7 +697,9 @@ pub fn decode_dpx(bytes: &[u8]) -> Result<RgbaImage, ImageError> {
     };
     let elements = u16_at(770);
     if elements != 1 {
-        return Err(ImageError::Unsupported(format!("DPX with {elements} image elements")));
+        return Err(ImageError::Unsupported(format!(
+            "DPX with {elements} image elements"
+        )));
     }
     let width = u32_at(772);
     let height = u32_at(776);

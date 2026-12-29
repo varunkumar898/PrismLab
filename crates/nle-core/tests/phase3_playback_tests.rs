@@ -130,7 +130,8 @@ fn av_sync_classifies_show_drop_repeat_with_bounded_repeats() {
 }
 
 #[test]
-fn playback_session_streams_frames_seeks_and_reports_stats() -> Result<(), Box<dyn std::error::Error>> {
+fn playback_session_streams_frames_seeks_and_reports_stats()
+-> Result<(), Box<dyn std::error::Error>> {
     let info = stream_info(48);
     let config = PlaybackConfig {
         queue_depth: 4,
@@ -146,7 +147,10 @@ fn playback_session_streams_frames_seeks_and_reports_stats() -> Result<(), Box<d
         12,
         RationalFps { num: 24, den: 1 },
         move || -> Box<dyn MediaDecoder> {
-            Box::new(SyntheticFrameDecoder::new(factory_info.clone(), PixelFormat::Rgba8))
+            Box::new(SyntheticFrameDecoder::new(
+                factory_info.clone(),
+                PixelFormat::Rgba8,
+            ))
         },
         config,
     );
@@ -196,8 +200,16 @@ fn playback_session_streams_frames_seeks_and_reports_stats() -> Result<(), Box<d
     assert_eq!(sought, vec![20, 21, 22]);
 
     let stats = session.stats();
-    assert!(stats.decoded_frames >= 16, "decoded {}", stats.decoded_frames);
-    assert!(stats.presented_frames >= 16, "presented {}", stats.presented_frames);
+    assert!(
+        stats.decoded_frames >= 16,
+        "decoded {}",
+        stats.decoded_frames
+    );
+    assert!(
+        stats.presented_frames >= 16,
+        "presented {}",
+        stats.presented_frames
+    );
     assert_eq!(stats.dropped_frames, 0);
     assert_eq!(stats.repeated_frames, 0);
     assert_eq!(stats.generation, 2);
@@ -211,16 +223,24 @@ fn playback_session_streams_frames_seeks_and_reports_stats() -> Result<(), Box<d
     // After stop the pipeline drains and closes; no new frames should arrive.
     let drain_deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < drain_deadline {
-        if session.next_frame_timeout(Duration::from_millis(30)).is_none() {
+        if session
+            .next_frame_timeout(Duration::from_millis(30))
+            .is_none()
+        {
             break;
         }
     }
-    assert!(session.next_frame_timeout(Duration::from_millis(60)).is_none());
+    assert!(
+        session
+            .next_frame_timeout(Duration::from_millis(60))
+            .is_none()
+    );
     Ok(())
 }
 
 #[test]
-fn playback_session_audio_master_clock_advances_without_deadlock() -> Result<(), Box<dyn std::error::Error>> {
+fn playback_session_audio_master_clock_advances_without_deadlock()
+-> Result<(), Box<dyn std::error::Error>> {
     let info = stream_info(24);
     let config = PlaybackConfig {
         queue_depth: 3,
@@ -237,7 +257,8 @@ fn playback_session_audio_master_clock_advances_without_deadlock() -> Result<(),
         RationalFps { num: 24, den: 1 },
         move || -> Box<dyn MediaDecoder> {
             Box::new(
-                SyntheticFrameDecoder::new(factory_info.clone(), PixelFormat::Rgba8).with_audio(true),
+                SyntheticFrameDecoder::new(factory_info.clone(), PixelFormat::Rgba8)
+                    .with_audio(true),
             )
         },
         config,
@@ -245,18 +266,27 @@ fn playback_session_audio_master_clock_advances_without_deadlock() -> Result<(),
     let deadline = Instant::now() + Duration::from_secs(4);
     let mut seen = 0_usize;
     while seen < 6 && Instant::now() < deadline {
-        if session.next_frame_timeout(Duration::from_millis(200)).is_some() {
+        if session
+            .next_frame_timeout(Duration::from_millis(200))
+            .is_some()
+        {
             seen += 1;
         }
     }
-    assert!(seen >= 6, "audio-master session produced only {seen} frames");
+    assert!(
+        seen >= 6,
+        "audio-master session produced only {seen} frames"
+    );
     // The audio worker runs on its own thread; wait briefly for it to account for decoded audio.
     let audio_deadline = Instant::now() + Duration::from_secs(2);
     while session.stats().audio_sample_frames == 0 && Instant::now() < audio_deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     let stats = session.stats();
-    assert!(stats.audio_sample_frames > 0, "audio master session decoded no audio");
+    assert!(
+        stats.audio_sample_frames > 0,
+        "audio master session decoded no audio"
+    );
     assert!(session.audio_clock().is_active());
     assert!(session.audio_clock().position_seconds() > 0.0);
     // Dropped + repeated telemetry must be internally consistent and monotonic.
@@ -279,7 +309,10 @@ fn descriptor_to_rgba_converts_nv12_with_plane_offsets() {
     for px in rgba.chunks_exact(4) {
         assert_eq!(px[3], 255);
         for channel in &px[..3] {
-            assert!((i32::from(*channel) - 128).abs() <= 3, "grey channel {channel}");
+            assert!(
+                (i32::from(*channel) - 128).abs() <= 3,
+                "grey channel {channel}"
+            );
         }
     }
     // Truncated buffer yields no pixels rather than panicking.

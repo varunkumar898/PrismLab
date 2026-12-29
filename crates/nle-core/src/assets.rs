@@ -103,7 +103,12 @@ const fn default_version() -> u32 {
 impl AssetRecord {
     /// Creates a version-1 asset record.
     #[must_use]
-    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: AssetKind, path: PathBuf) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        kind: AssetKind,
+        path: PathBuf,
+    ) -> Self {
         let path_display = path.clone();
         Self {
             id: id.into(),
@@ -136,19 +141,29 @@ impl AssetRecord {
 
     pub fn validate(&self) -> Result<(), AssetError> {
         if self.id.trim().is_empty() || self.id.len() > 256 || self.id.contains('\0') {
-            return Err(AssetError::Invalid("asset id must be 1..=256 characters".to_owned()));
+            return Err(AssetError::Invalid(
+                "asset id must be 1..=256 characters".to_owned(),
+            ));
         }
         if self.name.trim().is_empty() || self.name.len() > 512 {
-            return Err(AssetError::Invalid("asset name must be 1..=512 characters".to_owned()));
+            return Err(AssetError::Invalid(
+                "asset name must be 1..=512 characters".to_owned(),
+            ));
         }
         if self.path.as_os_str().is_empty() {
-            return Err(AssetError::Invalid("asset path must not be empty".to_owned()));
+            return Err(AssetError::Invalid(
+                "asset path must not be empty".to_owned(),
+            ));
         }
         if self.versions.len() > MAX_ASSET_VERSIONS {
-            return Err(AssetError::Invalid("asset has too many versions".to_owned()));
+            return Err(AssetError::Invalid(
+                "asset has too many versions".to_owned(),
+            ));
         }
         if self.current_version == 0 {
-            return Err(AssetError::Invalid("current_version must be >= 1".to_owned()));
+            return Err(AssetError::Invalid(
+                "current_version must be >= 1".to_owned(),
+            ));
         }
         if self.tags.len() > 256 {
             return Err(AssetError::Invalid("asset has too many tags".to_owned()));
@@ -199,9 +214,16 @@ impl AssetLibrary {
     }
 
     /// Appends a new version to an asset and makes it current; returns the assigned version number.
-    pub fn add_version(&mut self, id: &str, new_path: PathBuf, note: &str) -> Result<u32, AssetError> {
+    pub fn add_version(
+        &mut self,
+        id: &str,
+        new_path: PathBuf,
+        note: &str,
+    ) -> Result<u32, AssetError> {
         if new_path.as_os_str().is_empty() {
-            return Err(AssetError::Invalid("new version path must not be empty".to_owned()));
+            return Err(AssetError::Invalid(
+                "new version path must not be empty".to_owned(),
+            ));
         }
         let asset = self
             .assets
@@ -209,9 +231,17 @@ impl AssetLibrary {
             .find(|a| a.id == id)
             .ok_or_else(|| AssetError::NotFound(id.to_owned()))?;
         if asset.versions.len() >= MAX_ASSET_VERSIONS {
-            return Err(AssetError::Invalid("asset version limit reached".to_owned()));
+            return Err(AssetError::Invalid(
+                "asset version limit reached".to_owned(),
+            ));
         }
-        let next = asset.versions.iter().map(|v| v.version).max().unwrap_or(0).saturating_add(1);
+        let next = asset
+            .versions
+            .iter()
+            .map(|v| v.version)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         asset.versions.push(AssetVersion {
             version: next,
             path: new_path.clone(),
@@ -259,7 +289,10 @@ impl AssetLibrary {
                     || asset.name.to_ascii_lowercase().contains(&needle)
                     || asset.kind.label().to_ascii_lowercase().contains(&needle)
                     || asset.license.to_ascii_lowercase().contains(&needle)
-                    || asset.tags.iter().any(|t| t.to_ascii_lowercase().contains(&needle))
+                    || asset
+                        .tags
+                        .iter()
+                        .any(|t| t.to_ascii_lowercase().contains(&needle))
             })
             .collect()
     }
@@ -287,26 +320,39 @@ impl AssetLibrary {
         max_dimension: u32,
     ) -> Result<PathBuf, AssetError> {
         if image.width == 0 || image.height == 0 {
-            return Err(AssetError::Thumbnail("cannot thumbnail an empty image".to_owned()));
+            return Err(AssetError::Thumbnail(
+                "cannot thumbnail an empty image".to_owned(),
+            ));
         }
         let max_dim = max_dimension.clamp(16, 1024);
-        let scale = (max_dim as f32 / image.width as f32).min(max_dim as f32 / image.height as f32).min(1.0);
+        let scale = (max_dim as f32 / image.width as f32)
+            .min(max_dim as f32 / image.height as f32)
+            .min(1.0);
         let tw = ((image.width as f32 * scale).round() as u32).max(1);
         let th = ((image.height as f32 * scale).round() as u32).max(1);
         let mut thumb = RgbaImage::new(tw, th, [0, 0, 0, 255]);
         for y in 0..th {
-            let sy = ((u64::from(y) * u64::from(image.height)) / u64::from(th)).min(u64::from(image.height - 1)) as u32;
+            let sy = ((u64::from(y) * u64::from(image.height)) / u64::from(th))
+                .min(u64::from(image.height - 1)) as u32;
             for x in 0..tw {
-                let sx = ((u64::from(x) * u64::from(image.width)) / u64::from(tw)).min(u64::from(image.width - 1)) as u32;
+                let sx = ((u64::from(x) * u64::from(image.width)) / u64::from(tw))
+                    .min(u64::from(image.width - 1)) as u32;
                 thumb.set_pixel(x, y, image.pixel(sx, sy));
             }
         }
         let safe_id: String = id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let path = thumbnails_dir.join(format!("{safe_id}.png"));
-        save_image_file(&path, &thumb, ImageFormat::Png).map_err(|e| AssetError::Thumbnail(e.to_string()))?;
+        save_image_file(&path, &thumb, ImageFormat::Png)
+            .map_err(|e| AssetError::Thumbnail(e.to_string()))?;
         let asset = self
             .assets
             .iter_mut()
@@ -318,7 +364,9 @@ impl AssetLibrary {
 
     /// Adds or replaces an export preset by name.
     pub fn add_preset(&mut self, preset: ExportPreset) -> Result<(), AssetError> {
-        preset.validate().map_err(|e| AssetError::Invalid(e.to_string()))?;
+        preset
+            .validate()
+            .map_err(|e| AssetError::Invalid(e.to_string()))?;
         if let Some(existing) = self.presets.iter_mut().find(|p| p.name == preset.name) {
             *existing = preset;
         } else {
@@ -335,8 +383,12 @@ impl AssetLibrary {
             .filter(|p| {
                 needle.is_empty()
                     || p.name.to_ascii_lowercase().contains(&needle)
-                    || format!("{:?}", p.codec).to_ascii_lowercase().contains(&needle)
-                    || format!("{:?}", p.container).to_ascii_lowercase().contains(&needle)
+                    || format!("{:?}", p.codec)
+                        .to_ascii_lowercase()
+                        .contains(&needle)
+                    || format!("{:?}", p.container)
+                        .to_ascii_lowercase()
+                        .contains(&needle)
             })
             .collect()
     }
@@ -368,7 +420,8 @@ impl AssetLibrary {
             });
         }
         let text = fs::read_to_string(path).map_err(|e| AssetError::Io(e.to_string()))?;
-        let library: Self = serde_json::from_str(&text).map_err(|e| AssetError::Json(e.to_string()))?;
+        let library: Self =
+            serde_json::from_str(&text).map_err(|e| AssetError::Json(e.to_string()))?;
         library.validate()?;
         Ok(library)
     }
@@ -379,7 +432,8 @@ impl AssetLibrary {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| AssetError::Io(e.to_string()))?;
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| AssetError::Json(e.to_string()))?;
+        let json =
+            serde_json::to_string_pretty(self).map_err(|e| AssetError::Json(e.to_string()))?;
         if json.len() > MAX_LIBRARY_BYTES {
             return Err(AssetError::TooLarge {
                 bytes: json.len(),

@@ -11,11 +11,11 @@ use nle_core::color::{
     decode_to_working, encode_from_working, grade_working_rgb, linear_to_srgb, parse_ocio_config,
     srgb_to_linear,
 };
+use nle_core::gpu::{GpuGrader, GradeBackend, grade_with_fallback};
 use nle_core::graph::{
     ExecGraph, ExecLink, ExecNode, GraphError, GraphNodeKind, Param, blur_image, merge_over,
     transform_image,
 };
-use nle_core::gpu::{GradeBackend, GpuGrader, grade_with_fallback};
 use nle_core::{ColorGrade, EditorEngine};
 use std::fs;
 use std::path::PathBuf;
@@ -74,10 +74,7 @@ fn chain_graph(cc_gain: f32) -> ExecGraph {
             cc,
             ExecNode::new(1, "In", GraphNodeKind::MediaIn),
         ],
-        links: vec![
-            ExecLink { from: 1, to: 2 },
-            ExecLink { from: 2, to: 3 },
-        ],
+        links: vec![ExecLink { from: 1, to: 2 }, ExecLink { from: 2, to: 3 }],
     }
 }
 
@@ -103,9 +100,20 @@ fn cube_and_3dl_luts_parse_interpolate_and_load() -> Result<(), Box<dyn std::err
     let invert = Lut3d::parse_cube(&cube_invert_2())?;
     assert_eq!(invert.title, "Invert");
     let mapped = invert.apply_rgb([0.1, 0.2, 0.9]);
-    assert!(approx_rgb(mapped, [0.9, 0.8, 0.1], 1e-5), "mapped {mapped:?}");
-    assert!(approx_rgb(invert.apply_rgb([0.0, 0.0, 0.0]), [1.0, 1.0, 1.0], 1e-6));
-    assert!(approx_rgb(invert.apply_rgb([1.0, 1.0, 1.0]), [0.0, 0.0, 0.0], 1e-6));
+    assert!(
+        approx_rgb(mapped, [0.9, 0.8, 0.1], 1e-5),
+        "mapped {mapped:?}"
+    );
+    assert!(approx_rgb(
+        invert.apply_rgb([0.0, 0.0, 0.0]),
+        [1.0, 1.0, 1.0],
+        1e-6
+    ));
+    assert!(approx_rgb(
+        invert.apply_rgb([1.0, 1.0, 1.0]),
+        [0.0, 0.0, 0.0],
+        1e-6
+    ));
 
     // DOMAIN_MIN / DOMAIN_MAX remap inputs before lookup: domain [0, 2] halves the input.
     let domain_cube = Lut3d::parse_cube(&format!(
@@ -117,16 +125,22 @@ fn cube_and_3dl_luts_parse_interpolate_and_load() -> Result<(), Box<dyn std::err
             .join("\n")
     ))?;
     assert_eq!(domain_cube.domain_max, [2.0, 2.0, 2.0]);
-    assert!(approx_rgb(domain_cube.apply_rgb([1.0, 1.0, 1.0]), [0.5, 0.5, 0.5], 1e-6));
+    assert!(approx_rgb(
+        domain_cube.apply_rgb([1.0, 1.0, 1.0]),
+        [0.5, 0.5, 0.5],
+        1e-6
+    ));
 
     // 1D LUT is resampled to a 33^3 cube and applied per channel.
-    let one_d = Lut3d::parse_cube(
-        "TITLE \"Inv1D\"\nLUT_1D_SIZE 3\n1 1 1\n0.5 0.5 0.5\n0 0 0\n",
-    )?;
+    let one_d = Lut3d::parse_cube("TITLE \"Inv1D\"\nLUT_1D_SIZE 3\n1 1 1\n0.5 0.5 0.5\n0 0 0\n")?;
     assert_eq!(one_d.title, "Inv1D");
     assert_eq!(one_d.size, 33);
     assert_eq!(one_d.data.len(), 33 * 33 * 33);
-    assert!(approx_rgb(one_d.apply_rgb([0.25, 0.5, 0.75]), [0.75, 0.5, 0.25], 1e-5));
+    assert!(approx_rgb(
+        one_d.apply_rgb([0.25, 0.5, 0.75]),
+        [0.75, 0.5, 0.25],
+        1e-5
+    ));
 
     // `.3dl`: integer rows on the 12-bit grid with optional headers.
     let mut dl = String::from("3DLUTCONFIG 1.2\n3DMESH\n# 2x2x2 invert grid\n");
@@ -146,8 +160,16 @@ fn cube_and_3dl_luts_parse_interpolate_and_load() -> Result<(), Box<dyn std::err
     assert_eq!(parsed_3dl.size, 2);
     assert_eq!(parsed_3dl.data.len(), 8);
     assert_eq!(parsed_3dl.title, "3DL");
-    assert!(approx_rgb(parsed_3dl.apply_rgb([0.2, 0.4, 0.6]), [0.8, 0.6, 0.4], 1e-4));
-    assert!(approx_rgb(parsed_3dl.apply_rgb([0.0, 1.0, 0.0]), [1.0, 0.0, 1.0], 1e-6));
+    assert!(approx_rgb(
+        parsed_3dl.apply_rgb([0.2, 0.4, 0.6]),
+        [0.8, 0.6, 0.4],
+        1e-4
+    ));
+    assert!(approx_rgb(
+        parsed_3dl.apply_rgb([0.0, 1.0, 0.0]),
+        [1.0, 0.0, 1.0],
+        1e-6
+    ));
 
     // Loading by extension enforces `.cube` / `.3dl` and rejects missing files or other extensions.
     let dir = temp_dir("lut_load")?;
@@ -161,7 +183,10 @@ fn cube_and_3dl_luts_parse_interpolate_and_load() -> Result<(), Box<dyn std::err
     assert_eq!(loaded_dl.size, 2);
     let txt_path = dir.join("look.txt");
     fs::write(&txt_path, cube_identity_2())?;
-    assert!(matches!(Lut3d::load(&txt_path), Err(ColorError::LutParse(_))));
+    assert!(matches!(
+        Lut3d::load(&txt_path),
+        Err(ColorError::LutParse(_))
+    ));
     let missing = dir.join("nope.cube");
     assert!(matches!(Lut3d::load(&missing), Err(ColorError::Io(_))));
     fs::remove_dir_all(&dir)?;
@@ -201,7 +226,8 @@ fn lut_parsers_reject_malformed_inputs() {
         // 9 entries is not a perfect cube.
         (0..9).map(|i| format!("{i} {i} {i}\n")).collect::<String>(),
         "3DMESH\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 0\n".to_owned(),
-        "0 0 0\n0 0 4095\n0 4095 0\n0 4095 4095\n4095 0 0\n4095 0 4095\n4095 4095 0\n70000 0 0\n".to_owned(),
+        "0 0 0\n0 0 4095\n0 4095 0\n0 4095 4095\n4095 0 0\n4095 0 4095\n4095 4095 0\n70000 0 0\n"
+            .to_owned(),
         "0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n-5 1 1\n".to_owned(),
         "0.5 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n".to_owned(),
     ];
@@ -224,7 +250,10 @@ fn golden_grade_math_and_srgb_roundtrip() {
     let input = [0.4_f32, 0.2, 0.8];
     for space in [WorkingSpace::LinearRec709, WorkingSpace::AcesCg] {
         let unchanged = grade_working_rgb(input, &identity, space);
-        assert!(approx_rgb(unchanged, input, 1e-6), "identity changed input: {unchanged:?}");
+        assert!(
+            approx_rgb(unchanged, input, 1e-6),
+            "identity changed input: {unchanged:?}"
+        );
     }
 
     // gain 0.8 then lift 0.1: v' = v * g + lift * (1 - v * g).
@@ -295,7 +324,10 @@ fn golden_grade_math_and_srgb_roundtrip() {
         },
         WorkingSpace::LinearRec709,
     );
-    assert!(approx_rgb(dark, [0.16, 0.04, 0.64], 1e-6), "gamma -1 {dark:?}");
+    assert!(
+        approx_rgb(dark, [0.16, 0.04, 0.64], 1e-6),
+        "gamma -1 {dark:?}"
+    );
 
     // Saturation 0 collapses to the working-space luma; weights differ for ACEScg (AP1).
     let grey_grade = ColorGrade {
@@ -333,7 +365,10 @@ fn golden_grade_math_and_srgb_roundtrip() {
         },
         WorkingSpace::LinearRec709,
     );
-    assert!(clamped.iter().all(|v| (0.0..=1.0).contains(v)), "clamped {clamped:?}");
+    assert!(
+        clamped.iter().all(|v| (0.0..=1.0).contains(v)),
+        "clamped {clamped:?}"
+    );
 
     // Non-finite parameters fall back to neutrals instead of propagating NaN.
     let nan_grade = ColorGrade {
@@ -345,7 +380,10 @@ fn golden_grade_math_and_srgb_roundtrip() {
         saturation: f32::NAN,
     };
     let out = grade_working_rgb(input, &nan_grade, WorkingSpace::LinearRec709);
-    assert!(out.iter().all(|v| v.is_finite()), "non-finite grade output {out:?}");
+    assert!(
+        out.iter().all(|v| v.is_finite()),
+        "non-finite grade output {out:?}"
+    );
 
     // sRGB transfer round-trip across the full 8-bit range stays within 1 code value.
     for v in 0..=255_u16 {
@@ -371,13 +409,17 @@ fn golden_grade_math_and_srgb_roundtrip() {
 }
 
 #[test]
-fn engine_lut_and_working_space_bump_revision_and_change_preview() -> Result<(), Box<dyn std::error::Error>> {
+fn engine_lut_and_working_space_bump_revision_and_change_preview()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("engine_lut")?;
     let mut engine = EditorEngine::new_demo()?;
     let base_preview = engine.preview_frame(64, 36);
     let base_revision = engine.revision();
     assert_eq!(engine.lut_name(), None);
-    assert_eq!(engine.color_pipeline().working_space, WorkingSpace::LinearRec709);
+    assert_eq!(
+        engine.color_pipeline().working_space,
+        WorkingSpace::LinearRec709
+    );
 
     // Loading a real LUT bumps the revision, records its name and changes rendered pixels.
     let lut_path = dir.join("look.cube");
@@ -387,22 +429,42 @@ fn engine_lut_and_working_space_bump_revision_and_change_preview() -> Result<(),
     assert_eq!(engine.lut_name(), Some("look.cube"));
     assert_eq!(engine.revision(), base_revision + 1);
     let lut_preview = engine.preview_frame(64, 36);
-    assert_ne!(base_preview, lut_preview, "inverting LUT must change real pixels");
+    assert_ne!(
+        base_preview, lut_preview,
+        "inverting LUT must change real pixels"
+    );
     // Cached preview is returned unchanged for the same revision/frame/size.
     assert_eq!(lut_preview, engine.preview_frame(64, 36));
     // Invert cube maps near-black test bars to near-white, so luminance rises on average.
-    let mean_before: u64 = base_preview.data.chunks_exact(4).map(|p| u64::from(p[1])).sum();
-    let mean_after: u64 = lut_preview.data.chunks_exact(4).map(|p| u64::from(p[1])).sum();
-    assert!(mean_after > mean_before, "before {mean_before} after {mean_after}");
+    let mean_before: u64 = base_preview
+        .data
+        .chunks_exact(4)
+        .map(|p| u64::from(p[1]))
+        .sum();
+    let mean_after: u64 = lut_preview
+        .data
+        .chunks_exact(4)
+        .map(|p| u64::from(p[1]))
+        .sum();
+    assert!(
+        mean_after > mean_before,
+        "before {mean_before} after {mean_after}"
+    );
 
     // A malformed LUT is rejected without touching revision, name or preview pipeline.
     let bad_path = dir.join("broken.cube");
     fs::write(&bad_path, "LUT_3D_SIZE 2\n0 0 0\n")?;
-    assert!(matches!(engine.load_lut_file(&bad_path), Err(ColorError::LutParse(_))));
+    assert!(matches!(
+        engine.load_lut_file(&bad_path),
+        Err(ColorError::LutParse(_))
+    ));
     assert_eq!(engine.revision(), base_revision + 1);
     assert_eq!(engine.lut_name(), Some("look.cube"));
     let missing_path = dir.join("missing.cube");
-    assert!(matches!(engine.load_lut_file(&missing_path), Err(ColorError::Io(_))));
+    assert!(matches!(
+        engine.load_lut_file(&missing_path),
+        Err(ColorError::Io(_))
+    ));
     assert_eq!(engine.revision(), base_revision + 1);
 
     // Switching the working space bumps revision exactly once per real change. Because the LUT
@@ -421,7 +483,10 @@ fn engine_lut_and_working_space_bump_revision_and_change_preview() -> Result<(),
         .map(|(a, b)| (i32::from(*a) - i32::from(*b)).unsigned_abs())
         .max()
         .unwrap_or(0);
-    assert!(max_diff <= 1, "ACEScg LUT round-trip drifted by {max_diff} code values");
+    assert!(
+        max_diff <= 1,
+        "ACEScg LUT round-trip drifted by {max_diff} code values"
+    );
 
     // With a real grade the working space changes the result (saturation uses AP1 luma weights).
     let graded_rec = ColorPipeline {
@@ -442,12 +507,19 @@ fn engine_lut_and_working_space_bump_revision_and_change_preview() -> Result<(),
         lut: None,
     }
     .process_pixel([200, 80, 40, 255]);
-    assert!(graded_rec != graded_aces, "working space must affect graded pixels");
+    assert!(
+        graded_rec != graded_aces,
+        "working space must affect graded pixels"
+    );
     assert!(graded_rec[0] == graded_rec[1] && graded_rec[1] == graded_rec[2]);
     assert!(graded_aces[0] == graded_aces[1] && graded_aces[1] == graded_aces[2]);
 
     engine.set_working_space(WorkingSpace::AcesCg);
-    assert_eq!(engine.revision(), base_revision + 2, "same working space must not bump");
+    assert_eq!(
+        engine.revision(),
+        base_revision + 2,
+        "same working space must not bump"
+    );
     engine.set_working_space(WorkingSpace::LinearRec709);
     assert_eq!(engine.revision(), base_revision + 3);
     assert_eq!(engine.preview_frame(64, 36), lut_preview);
@@ -494,8 +566,18 @@ fn engine_lut_and_working_space_bump_revision_and_change_preview() -> Result<(),
     let darker = graded.process_image(&img);
     assert_eq!(darker.width, img.width);
     assert_eq!(darker.height, img.height);
-    assert!(darker.data[..3].iter().zip(&img.data[..3]).all(|(a, b)| a <= b));
-    assert!(darker.data[..3].iter().zip(&img.data[..3]).any(|(a, b)| a < b));
+    assert!(
+        darker.data[..3]
+            .iter()
+            .zip(&img.data[..3])
+            .all(|(a, b)| a <= b)
+    );
+    assert!(
+        darker.data[..3]
+            .iter()
+            .zip(&img.data[..3])
+            .any(|(a, b)| a < b)
+    );
     assert_eq!(darker.pixel(0, 0)[3], 255);
 
     fs::remove_dir_all(&dir)?;
@@ -533,7 +615,14 @@ fn scope_data_measures_real_pixel_distribution() {
     assert_eq!(scope.max_rgb, [255, 0, 255]);
     // 32 sampled pixels: 16 red + 16 blue -> averages are 127.
     assert_eq!(scope.average_rgb, [127, 0, 127]);
-    assert_eq!(scope.luma_histogram.iter().map(|&c| u64::from(c)).sum::<u64>(), 32);
+    assert_eq!(
+        scope
+            .luma_histogram
+            .iter()
+            .map(|&c| u64::from(c))
+            .sum::<u64>(),
+        32
+    );
     // Rec.709 luma of pure red = round(54.213) = 54; pure blue = round(18.411) = 18.
     assert_eq!(scope.luma_histogram[54], 16);
     assert_eq!(scope.luma_histogram[18], 16);
@@ -551,7 +640,14 @@ fn scope_data_measures_real_pixel_distribution() {
     assert_eq!(empty.min_rgb, [0, 0, 0]);
     assert_eq!(empty.max_rgb, [0, 0, 0]);
     assert_eq!(empty.average_rgb, [0, 0, 0]);
-    assert_eq!(empty.luma_histogram.iter().map(|&c| u64::from(c)).sum::<u64>(), 0);
+    assert_eq!(
+        empty
+            .luma_histogram
+            .iter()
+            .map(|&c| u64::from(c))
+            .sum::<u64>(),
+        0
+    );
 
     // Opaque alpha is ignored; the blue channel is what is measured.
     let luma = ScopeData::from_image(&RgbaImage::new(4, 4, [100, 150, 200, 7]), 2);
@@ -593,9 +689,18 @@ colorspaces:
     assert!(info.is_aces);
     assert_eq!(info.roles.len(), 4);
     assert_eq!(info.roles[0], ("default".to_owned(), "ACEScg".to_owned()));
-    assert!(info.roles.contains(&("scene_linear".to_owned(), "ACEScg".to_owned())));
-    assert_eq!(info.displays, vec!["sRGB".to_owned(), "Rec.1886".to_owned()]);
-    assert_eq!(info.colorspaces, vec!["ACEScg".to_owned(), "sRGB".to_owned()]);
+    assert!(
+        info.roles
+            .contains(&("scene_linear".to_owned(), "ACEScg".to_owned()))
+    );
+    assert_eq!(
+        info.displays,
+        vec!["sRGB".to_owned(), "Rec.1886".to_owned()]
+    );
+    assert_eq!(
+        info.colorspaces,
+        vec!["ACEScg".to_owned(), "sRGB".to_owned()]
+    );
 
     let plain = parse_ocio_config("ocio_profile_version: 2\ndisplays:\n  sRGB:\n")
         .expect("plain config parses");
@@ -605,16 +710,23 @@ colorspaces:
     assert_eq!(plain.displays, vec!["sRGB".to_owned()]);
     assert!(plain.colorspaces.is_empty());
     // Comments and blank lines are ignored.
-    let commented = parse_ocio_config("# header\nroles:\n  # default: nope\n  aces_interchange: ACES2065-1\n")
-        .expect("commented config parses");
-    assert_eq!(commented.roles, vec![("aces_interchange".to_owned(), "ACES2065-1".to_owned())]);
+    let commented =
+        parse_ocio_config("# header\nroles:\n  # default: nope\n  aces_interchange: ACES2065-1\n")
+            .expect("commented config parses");
+    assert_eq!(
+        commented.roles,
+        vec![("aces_interchange".to_owned(), "ACES2065-1".to_owned())]
+    );
     assert!(commented.is_aces);
 }
 
 #[test]
 fn exec_graph_topological_order_and_validation_errors() {
     let chain = chain_graph(1.0);
-    assert_eq!(chain.topological_order().expect("chain is acyclic"), vec![1, 2, 3]);
+    assert_eq!(
+        chain.topological_order().expect("chain is acyclic"),
+        vec![1, 2, 3]
+    );
 
     // Diamond graph resolves deterministically in ascending id order.
     let diamond = ExecGraph {
@@ -631,11 +743,17 @@ fn exec_graph_topological_order_and_validation_errors() {
             ExecLink { from: 2, to: 4 },
         ],
     };
-    assert_eq!(diamond.topological_order().expect("diamond is acyclic"), vec![1, 2, 3, 4]);
+    assert_eq!(
+        diamond.topological_order().expect("diamond is acyclic"),
+        vec![1, 2, 3, 4]
+    );
 
     let empty = ExecGraph::default();
     assert_eq!(empty.topological_order(), Err(GraphError::EmptyGraph));
-    assert_eq!(empty.evaluate(&RgbaImage::new(2, 2, [0; 4]), 0), Err(GraphError::EmptyGraph));
+    assert_eq!(
+        empty.evaluate(&RgbaImage::new(2, 2, [0; 4]), 0),
+        Err(GraphError::EmptyGraph)
+    );
 
     let duplicate = ExecGraph {
         nodes: vec![
@@ -644,22 +762,37 @@ fn exec_graph_topological_order_and_validation_errors() {
         ],
         links: Vec::new(),
     };
-    assert_eq!(duplicate.topological_order(), Err(GraphError::DuplicateNode(1)));
+    assert_eq!(
+        duplicate.topological_order(),
+        Err(GraphError::DuplicateNode(1))
+    );
 
     let mut missing_from = chain.clone();
     missing_from.links.push(ExecLink { from: 9, to: 3 });
-    assert_eq!(missing_from.topological_order(), Err(GraphError::MissingNode(9)));
+    assert_eq!(
+        missing_from.topological_order(),
+        Err(GraphError::MissingNode(9))
+    );
     let mut missing_to = chain.clone();
     missing_to.links.push(ExecLink { from: 3, to: 8 });
-    assert_eq!(missing_to.topological_order(), Err(GraphError::MissingNode(8)));
+    assert_eq!(
+        missing_to.topological_order(),
+        Err(GraphError::MissingNode(8))
+    );
 
     let mut self_loop = chain.clone();
     self_loop.links.push(ExecLink { from: 2, to: 2 });
-    assert_eq!(self_loop.topological_order(), Err(GraphError::Cycle(vec![2])));
+    assert_eq!(
+        self_loop.topological_order(),
+        Err(GraphError::Cycle(vec![2]))
+    );
 
     let mut two_cycle = chain.clone();
     two_cycle.links.push(ExecLink { from: 3, to: 1 });
-    assert_eq!(two_cycle.topological_order(), Err(GraphError::Cycle(vec![1, 2, 3])));
+    assert_eq!(
+        two_cycle.topological_order(),
+        Err(GraphError::Cycle(vec![1, 2, 3]))
+    );
     let message = two_cycle
         .topological_order()
         .err()
@@ -681,14 +814,19 @@ fn exec_graph_evaluates_frames_params_bypass_and_errors() {
             ..ColorGrade::default()
         },
     );
-    assert_eq!(out, half, "graph ColorCorrect must match the shared grading kernel");
+    assert_eq!(
+        out, half,
+        "graph ColorCorrect must match the shared grading kernel"
+    );
     assert!(out.pixel(0, 0)[0] < input.pixel(0, 0)[0]);
     assert_eq!(out.pixel(0, 0)[3], 255);
 
     // A bypassed node passes its upstream image through untouched, even at a different gain.
     let mut bypassed = chain_graph(0.1);
     bypassed.nodes[1].bypassed = true;
-    let out = bypassed.evaluate(&input, 0).expect("bypassed chain evaluates");
+    let out = bypassed
+        .evaluate(&input, 0)
+        .expect("bypassed chain evaluates");
     assert_eq!(out, input);
 
     // Missing MediaOut falls back to the last node in topological order.
@@ -701,7 +839,9 @@ fn exec_graph_evaluates_frames_params_bypass_and_errors() {
     };
     let mut no_out = no_out;
     no_out.nodes[1].params.color.saturation = 0.0;
-    let out = no_out.evaluate(&input, 0).expect("graph without MediaOut evaluates");
+    let out = no_out
+        .evaluate(&input, 0)
+        .expect("graph without MediaOut evaluates");
     // Saturation 0 collapses every channel to the same working-space luma (opaque alpha kept).
     let grey = apply_grade_rgba(
         &input,
@@ -738,17 +878,17 @@ fn exec_graph_evaluates_frames_params_bypass_and_errors() {
             ExecNode::new(2, "Transform", GraphNodeKind::Transform),
             ExecNode::new(3, "Out", GraphNodeKind::MediaOut),
         ],
-        links: vec![
-            ExecLink { from: 1, to: 2 },
-            ExecLink { from: 2, to: 3 },
-        ],
+        links: vec![ExecLink { from: 1, to: 2 }, ExecLink { from: 2, to: 3 }],
     };
     transform.nodes[1].params.scale = Param {
         value: 1.0,
         keyframes: vec![(0, 1.0), (5, 0.0), (10, 1.0)],
     };
     assert!(
-        matches!(transform.evaluate(&input, 5), Err(GraphError::InvalidParameter(_))),
+        matches!(
+            transform.evaluate(&input, 5),
+            Err(GraphError::InvalidParameter(_))
+        ),
         "scale 0 at frame 5 must be rejected"
     );
     let ok_frame = transform.evaluate(&input, 0).expect("scale 1 at frame 0");
@@ -759,10 +899,7 @@ fn exec_graph_evaluates_frames_params_bypass_and_errors() {
             ExecNode::new(2, "Transform", GraphNodeKind::Transform),
             ExecNode::new(3, "Out", GraphNodeKind::MediaOut),
         ],
-        links: vec![
-            ExecLink { from: 1, to: 2 },
-            ExecLink { from: 2, to: 3 },
-        ],
+        links: vec![ExecLink { from: 1, to: 2 }, ExecLink { from: 2, to: 3 }],
     };
     let mut zero_scale = zero_scale;
     zero_scale.nodes[1].params.scale = Param::constant(0.000_01);
@@ -832,7 +969,9 @@ fn exec_graph_evaluates_frames_params_bypass_and_errors() {
     };
     merge_graph.nodes[1].params.color.gain = 0.0;
     merge_graph.nodes[2].params.opacity = Param::constant(0.5);
-    let merged = merge_graph.evaluate(&input, 0).expect("merge graph evaluates");
+    let merged = merge_graph
+        .evaluate(&input, 0)
+        .expect("merge graph evaluates");
     // fg (input * 0) = black; opacity 0.5 over the input -> half of input channels (rounded).
     assert_eq!(merged.pixel(0, 0), [100, 50, 25, 255]);
     merge_graph.nodes[2].params.opacity = Param::constant(f32::NAN);
@@ -878,7 +1017,10 @@ fn gpu_grader_falls_back_to_cpu_and_matches_pipeline() {
                     .map(|(a, b)| (i32::from(*a) - i32::from(*b)).unsigned_abs())
                     .max()
                     .unwrap_or(0);
-                assert!(max_diff <= 3, "GPU vs CPU max channel difference {max_diff}");
+                assert!(
+                    max_diff <= 3,
+                    "GPU vs CPU max channel difference {max_diff}"
+                );
             }
             GradeBackend::CpuFallback => {
                 assert_eq!(result.image, expected);
@@ -933,7 +1075,8 @@ LUT_3D_SIZE 2
 
     // Viewer frame vs export render_timeline_frame must agree pixel-for-pixel.
     let viewer = engine.preview_frame(64, 36);
-    let mut export_src = nle_core::export::FfmpegRenderSource::from_project(&engine.snapshot().project);
+    let mut export_src =
+        nle_core::export::FfmpegRenderSource::from_project(&engine.snapshot().project);
     let exported = nle_core::export::render_timeline_frame(
         &mut export_src,
         &engine.snapshot().project,
@@ -949,7 +1092,10 @@ LUT_3D_SIZE 2
         .map(|(a, b)| (i32::from(*a) - i32::from(*b)).unsigned_abs())
         .max()
         .unwrap_or(0);
-    assert!(max_diff <= 1, "viewer vs export max channel diff {max_diff}");
+    assert!(
+        max_diff <= 1,
+        "viewer vs export max channel diff {max_diff}"
+    );
 
     // Project save/load preserves grade and lut_path.
     let proj_file = dir.join("color_parity.plp.json");
@@ -971,7 +1117,8 @@ LUT_3D_SIZE 2
 #[test]
 #[allow(clippy::unwrap_used)]
 fn transform_opacity_crop_and_transition_affect_preview_and_export() {
-    let dir = std::env::temp_dir().join(format!("prismlab_transform_parity_{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("prismlab_transform_parity_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let png = dir.join("solid_red.png");
     nle_core::images::save_image_file(
@@ -982,7 +1129,10 @@ fn transform_opacity_crop_and_transition_affect_preview_and_export() {
     .unwrap();
 
     let mut engine = nle_core::EditorEngine::new_empty().unwrap();
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png)).len(), 1);
+    assert_eq!(
+        engine.import_media_paths(std::slice::from_ref(&png)).len(),
+        1
+    );
     let aid = engine.snapshot().project.media_pool[0].id;
     let cid = engine.append_media_asset(aid, 1, None).unwrap();
     engine.select_clip(Some(cid));
@@ -1009,8 +1159,15 @@ fn transform_opacity_crop_and_transition_affect_preview_and_export() {
     tr.crop_left = 0.5;
     engine.update_selected_transform(tr.clone());
     let cropped = engine.preview_frame(64, 36);
-    assert_eq!(cropped.pixel(4, 18)[0], 0, "cropped left margin should be black");
-    assert!(cropped.pixel(56, 18)[0] > 200, "uncropped right side should stay red");
+    assert_eq!(
+        cropped.pixel(4, 18)[0],
+        0,
+        "cropped left margin should be black"
+    );
+    assert!(
+        cropped.pixel(56, 18)[0] > 200,
+        "uncropped right side should stay red"
+    );
 
     // Cross Dissolve at frame 0 fades incoming clip from 0 -> 1.
     tr.crop_left = 0.0;

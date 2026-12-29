@@ -19,7 +19,12 @@ fn phase8_hundred_clip_timeline_save_reopen_and_perf() {
     .expect("write stress PNG");
 
     let mut engine = EditorEngine::new_empty_named("Stress100").expect("engine");
-    assert_eq!(engine.import_media_paths(std::slice::from_ref(&png_path)).len(), 1);
+    assert_eq!(
+        engine
+            .import_media_paths(std::slice::from_ref(&png_path))
+            .len(),
+        1
+    );
     let aid = engine.snapshot().project.media_pool[0].id;
     let v2 = engine.add_track("Video 2", TrackKind::Video);
 
@@ -43,7 +48,9 @@ fn phase8_hundred_clip_timeline_save_reopen_and_perf() {
 
     let load_start = Instant::now();
     let mut reopened = EditorEngine::new_empty().expect("reopen engine");
-    reopened.load_project_from_file(&proj).expect("load project");
+    reopened
+        .load_project_from_file(&proj)
+        .expect("load project");
     let load_ms = load_start.elapsed().as_millis();
 
     let snap = reopened.snapshot();

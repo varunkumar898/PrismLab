@@ -232,7 +232,11 @@ pub struct UserPermission {
 impl UserPermission {
     /// Creates an Admin permission with full access to all drives and settings.
     #[must_use]
-    pub fn admin(user_id: impl Into<String>, display_name: impl Into<String>, token: impl Into<String>) -> Self {
+    pub fn admin(
+        user_id: impl Into<String>,
+        display_name: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Self {
         Self {
             user_id: user_id.into(),
             display_name: display_name.into(),
@@ -292,7 +296,10 @@ impl UserPermission {
     #[must_use]
     pub fn can_access_drive(&self, drive_id: &str) -> bool {
         self.role == Role::Admin
-            || self.allowed_drives.iter().any(|d| d == "*" || d == drive_id)
+            || self
+                .allowed_drives
+                .iter()
+                .any(|d| d == "*" || d == drive_id)
     }
 
     /// Returns a copy with the bearer token redacted for API responses.
@@ -335,20 +342,39 @@ pub struct ClipLock {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum MeshOp {
-    LockClip { clip_id: u64, ttl_ms: Option<u64> },
-    UnlockClip { clip_id: u64 },
+    LockClip {
+        clip_id: u64,
+        ttl_ms: Option<u64>,
+    },
+    UnlockClip {
+        clip_id: u64,
+    },
     /// Forward-compatible action payload (serialized `nle_core::Action` or future op JSON).
-    GenericAction { label: String, payload_json: String },
+    GenericAction {
+        label: String,
+        payload_json: String,
+    },
     /// Forward-compatible project snapshot/patch payload.
-    ProjectPatch { label: String, patch_json: String },
+    ProjectPatch {
+        label: String,
+        patch_json: String,
+    },
     /// Admin/storage manager registers or updates a storage drive on the mesh.
-    UpsertDrive { drive: StorageDrive },
+    UpsertDrive {
+        drive: StorageDrive,
+    },
     /// Admin/storage manager removes a drive from the mesh.
-    RemoveDrive { drive_id: String },
+    RemoveDrive {
+        drive_id: String,
+    },
     /// Admin grants or updates a user's RBAC permissions.
-    UpsertUser { user: UserPermission },
+    UpsertUser {
+        user: UserPermission,
+    },
     /// Admin removes a user from the mesh.
-    RemoveUser { user_id: String },
+    RemoveUser {
+        user_id: String,
+    },
 }
 
 /// Versioned envelope wrapping any mesh operation or reply.
@@ -416,7 +442,11 @@ impl MeshConfig {
             d.refresh_status();
         }
         if cfg.users.is_empty() {
-            cfg.users.push(UserPermission::admin("admin", "Host Admin", generate_lan_token()));
+            cfg.users.push(UserPermission::admin(
+                "admin",
+                "Host Admin",
+                generate_lan_token(),
+            ));
         }
         cfg
     }
@@ -582,7 +612,9 @@ impl MeshState {
         match &op {
             MeshOp::LockClip { clip_id, ttl_ms } => {
                 if !user.can_edit_timeline {
-                    return Err(MeshError::Forbidden("timeline edit permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "timeline edit permission required".to_owned(),
+                    ));
                 }
                 if let Some(existing) = self.locks.get(clip_id)
                     && existing.holder_id != user.user_id
@@ -609,18 +641,24 @@ impl MeshState {
                     && existing.holder_id != user.user_id
                     && user.role != Role::Admin
                 {
-                    return Err(MeshError::Forbidden("only lock holder or Admin can unlock".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "only lock holder or Admin can unlock".to_owned(),
+                    ));
                 }
                 self.locks.remove(clip_id);
             }
             MeshOp::GenericAction { .. } | MeshOp::ProjectPatch { .. } => {
                 if !user.can_edit_timeline {
-                    return Err(MeshError::Forbidden("timeline edit permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "timeline edit permission required".to_owned(),
+                    ));
                 }
             }
             MeshOp::UpsertDrive { drive } => {
                 if !user.can_manage_storage {
-                    return Err(MeshError::Forbidden("storage management permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "storage management permission required".to_owned(),
+                    ));
                 }
                 if drive.id.trim().is_empty() {
                     return Err(MeshError::BadRequest("drive id cannot be empty".to_owned()));
@@ -636,7 +674,9 @@ impl MeshState {
             }
             MeshOp::RemoveDrive { drive_id } => {
                 if !user.can_manage_storage {
-                    return Err(MeshError::Forbidden("storage management permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "storage management permission required".to_owned(),
+                    ));
                 }
                 let before = self.drives.len();
                 self.drives.retain(|d| &d.id != drive_id);
@@ -647,12 +687,17 @@ impl MeshState {
             }
             MeshOp::UpsertUser { user: target } => {
                 if !user.can_manage_users {
-                    return Err(MeshError::Forbidden("user management permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "user management permission required".to_owned(),
+                    ));
                 }
                 if target.user_id.trim().is_empty() || target.token.trim().is_empty() {
-                    return Err(MeshError::BadRequest("user_id and token cannot be empty".to_owned()));
+                    return Err(MeshError::BadRequest(
+                        "user_id and token cannot be empty".to_owned(),
+                    ));
                 }
-                if let Some(existing) = self.users.iter_mut().find(|u| u.user_id == target.user_id) {
+                if let Some(existing) = self.users.iter_mut().find(|u| u.user_id == target.user_id)
+                {
                     *existing = target.clone();
                 } else {
                     self.users.push(target.clone());
@@ -661,10 +706,14 @@ impl MeshState {
             }
             MeshOp::RemoveUser { user_id: target_id } => {
                 if !user.can_manage_users {
-                    return Err(MeshError::Forbidden("user management permission required".to_owned()));
+                    return Err(MeshError::Forbidden(
+                        "user management permission required".to_owned(),
+                    ));
                 }
                 if target_id == &user.user_id {
-                    return Err(MeshError::BadRequest("cannot remove currently authenticated admin".to_owned()));
+                    return Err(MeshError::BadRequest(
+                        "cannot remove currently authenticated admin".to_owned(),
+                    ));
                 }
                 let before = self.users.len();
                 self.users.retain(|u| &u.user_id != target_id);
@@ -829,7 +878,11 @@ impl Drop for MeshServer {
     }
 }
 
-fn handle_mesh_connection(mut stream: TcpStream, peer_addr: SocketAddr, state: Arc<RwLock<MeshState>>) {
+fn handle_mesh_connection(
+    mut stream: TcpStream,
+    peer_addr: SocketAddr,
+    state: Arc<RwLock<MeshState>>,
+) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(MESH_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(MESH_IO_TIMEOUT));
@@ -894,7 +947,10 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, ()> {
                     return Err(());
                 }
             } else if kl == "authorization" {
-                if let Some(stripped) = vt.strip_prefix("Bearer ").or_else(|| vt.strip_prefix("bearer ")) {
+                if let Some(stripped) = vt
+                    .strip_prefix("Bearer ")
+                    .or_else(|| vt.strip_prefix("bearer "))
+                {
                     auth_token = Some(stripped.trim().to_owned());
                 } else {
                     auth_token = Some(vt.to_owned());
@@ -944,10 +1000,18 @@ fn route_mesh_request(
     let token = req.auth_token.as_deref().unwrap_or("");
     let auth_user = {
         let Ok(mut st) = state.write() else {
-            return (500, "Internal Server Error", serde_json::json!({ "error": "lock poisoned" }));
+            return (
+                500,
+                "Internal Server Error",
+                serde_json::json!({ "error": "lock poisoned" }),
+            );
         };
         let Some(u) = st.authenticate(token).cloned() else {
-            return (401, "Unauthorized", serde_json::json!({ "error": "invalid or missing bearer token" }));
+            return (
+                401,
+                "Unauthorized",
+                serde_json::json!({ "error": "invalid or missing bearer token" }),
+            );
         };
         st.touch_peer(&u, remote_addr);
         u
@@ -956,7 +1020,11 @@ fn route_mesh_request(
     match (req.method.as_str(), path_only) {
         ("GET", "/api/mesh/state") => {
             let Ok(st) = state.read() else {
-                return (500, "Internal Server Error", serde_json::json!({ "error": "lock poisoned" }));
+                return (
+                    500,
+                    "Internal Server Error",
+                    serde_json::json!({ "error": "lock poisoned" }),
+                );
             };
             let snap = st.snapshot_for(&auth_user);
             (200, "OK", serde_json::to_value(snap).unwrap_or_default())
@@ -964,7 +1032,11 @@ fn route_mesh_request(
         ("GET", "/api/mesh/ops") => {
             let since = parse_query_u64(&req.path, "since").unwrap_or(0);
             let Ok(st) = state.read() else {
-                return (500, "Internal Server Error", serde_json::json!({ "error": "lock poisoned" }));
+                return (
+                    500,
+                    "Internal Server Error",
+                    serde_json::json!({ "error": "lock poisoned" }),
+                );
             };
             let ops: Vec<MeshOpRecord> = st
                 .op_log
@@ -984,10 +1056,18 @@ fn route_mesh_request(
         }
         ("POST", "/api/mesh/ops") => {
             let Ok(op) = serde_json::from_slice::<MeshOp>(&req.body) else {
-                return (400, "Bad Request", serde_json::json!({ "error": "invalid MeshOp JSON" }));
+                return (
+                    400,
+                    "Bad Request",
+                    serde_json::json!({ "error": "invalid MeshOp JSON" }),
+                );
             };
             let Ok(mut st) = state.write() else {
-                return (500, "Internal Server Error", serde_json::json!({ "error": "lock poisoned" }));
+                return (
+                    500,
+                    "Internal Server Error",
+                    serde_json::json!({ "error": "lock poisoned" }),
+                );
             };
             match st.apply_op(&auth_user.user_id, op) {
                 Ok(rec) => (200, "OK", serde_json::to_value(rec).unwrap_or_default()),
@@ -999,13 +1079,21 @@ fn route_mesh_request(
                         MeshError::NotFound(_) => (404, "Not Found"),
                         MeshError::BadRequest(_) => (400, "Bad Request"),
                     };
-                    (code, reason, serde_json::json!({ "error": err.to_string() }))
+                    (
+                        code,
+                        reason,
+                        serde_json::json!({ "error": err.to_string() }),
+                    )
                 }
             }
         }
         ("GET", "/api/mesh/drives") => {
             let Ok(st) = state.read() else {
-                return (500, "Internal Server Error", serde_json::json!({ "error": "lock poisoned" }));
+                return (
+                    500,
+                    "Internal Server Error",
+                    serde_json::json!({ "error": "lock poisoned" }),
+                );
             };
             (
                 200,
@@ -1013,7 +1101,11 @@ fn route_mesh_request(
                 serde_json::json!({ "drives": st.drives_for(&auth_user) }),
             )
         }
-        _ => (404, "Not Found", serde_json::json!({ "error": "unknown mesh endpoint" })),
+        _ => (
+            404,
+            "Not Found",
+            serde_json::json!({ "error": "unknown mesh endpoint" }),
+        ),
     }
 }
 
@@ -1052,7 +1144,11 @@ fn parse_host_port(url: &str) -> Result<String, String> {
         return Err("TLS/HTTPS client not configured for raw LAN ping; use http://<lan-ip>:<port> on trusted Wi-Fi.".to_owned());
     }
     let without_scheme = trimmed.strip_prefix("http://").unwrap_or(trimmed);
-    let authority = without_scheme.split('/').next().unwrap_or(without_scheme).trim();
+    let authority = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or(without_scheme)
+        .trim();
     if authority.is_empty() {
         return Err("empty host URL".to_owned());
     }
@@ -1067,7 +1163,8 @@ fn parse_host_port(url: &str) -> Result<String, String> {
 pub fn mesh_ping_ms(base_url: &str, timeout: Duration) -> Result<(f64, MeshPing), String> {
     let authority = parse_host_port(base_url)?;
     let t0 = Instant::now();
-    let (status, body) = raw_http_request(&authority, "GET", "/api/mesh/ping", None, None, timeout)?;
+    let (status, body) =
+        raw_http_request(&authority, "GET", "/api/mesh/ping", None, None, timeout)?;
     let rtt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
     if status != 200 {
         return Err(format!("server returned HTTP {status}"));
@@ -1085,8 +1182,14 @@ pub fn mesh_fetch_state(
 ) -> Result<(f64, MeshSnapshot), String> {
     let authority = parse_host_port(base_url)?;
     let t0 = Instant::now();
-    let (status, body) =
-        raw_http_request(&authority, "GET", "/api/mesh/state", Some(token), None, timeout)?;
+    let (status, body) = raw_http_request(
+        &authority,
+        "GET",
+        "/api/mesh/state",
+        Some(token),
+        None,
+        timeout,
+    )?;
     let rtt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
     if status != 200 {
         return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&body)));

@@ -1,6 +1,6 @@
 use crate::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BORDER,
-    BORDER_STRONG, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BORDER, BORDER_STRONG, TEXT_MUTED,
+    TEXT_PRIMARY,
 };
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -68,11 +68,41 @@ impl NodeGraph {
     pub fn fusion_default() -> Self {
         Self {
             nodes: vec![
-                GraphNode { id: 1, name: "MediaIn1".to_owned(), kind: NodeKind::MediaIn, pos: Pos2::new(60.0_f32, 120.0_f32), bypassed: false },
-                GraphNode { id: 2, name: "Transform1".to_owned(), kind: NodeKind::Transform, pos: Pos2::new(230.0_f32, 120.0_f32), bypassed: false },
-                GraphNode { id: 3, name: "ColorCorrect1".to_owned(), kind: NodeKind::ColorCorrect, pos: Pos2::new(400.0_f32, 120.0_f32), bypassed: false },
-                GraphNode { id: 4, name: "Merge1".to_owned(), kind: NodeKind::Merge, pos: Pos2::new(570.0_f32, 120.0_f32), bypassed: false },
-                GraphNode { id: 5, name: "MediaOut1".to_owned(), kind: NodeKind::MediaOut, pos: Pos2::new(740.0_f32, 120.0_f32), bypassed: false },
+                GraphNode {
+                    id: 1,
+                    name: "MediaIn1".to_owned(),
+                    kind: NodeKind::MediaIn,
+                    pos: Pos2::new(60.0_f32, 120.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 2,
+                    name: "Transform1".to_owned(),
+                    kind: NodeKind::Transform,
+                    pos: Pos2::new(230.0_f32, 120.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 3,
+                    name: "ColorCorrect1".to_owned(),
+                    kind: NodeKind::ColorCorrect,
+                    pos: Pos2::new(400.0_f32, 120.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 4,
+                    name: "Merge1".to_owned(),
+                    kind: NodeKind::Merge,
+                    pos: Pos2::new(570.0_f32, 120.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 5,
+                    name: "MediaOut1".to_owned(),
+                    kind: NodeKind::MediaOut,
+                    pos: Pos2::new(740.0_f32, 120.0_f32),
+                    bypassed: false,
+                },
             ],
             links: vec![
                 NodeLink { from: 1, to: 2 },
@@ -88,10 +118,34 @@ impl NodeGraph {
     pub fn color_default() -> Self {
         Self {
             nodes: vec![
-                GraphNode { id: 1, name: "In".to_owned(), kind: NodeKind::MediaIn, pos: Pos2::new(24.0_f32, 64.0_f32), bypassed: false },
-                GraphNode { id: 2, name: "01 Balance".to_owned(), kind: NodeKind::ColorCorrect, pos: Pos2::new(150.0_f32, 64.0_f32), bypassed: false },
-                GraphNode { id: 3, name: "02 Look".to_owned(), kind: NodeKind::ColorCorrect, pos: Pos2::new(280.0_f32, 64.0_f32), bypassed: false },
-                GraphNode { id: 4, name: "Out".to_owned(), kind: NodeKind::MediaOut, pos: Pos2::new(410.0_f32, 64.0_f32), bypassed: false },
+                GraphNode {
+                    id: 1,
+                    name: "In".to_owned(),
+                    kind: NodeKind::MediaIn,
+                    pos: Pos2::new(24.0_f32, 64.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 2,
+                    name: "01 Balance".to_owned(),
+                    kind: NodeKind::ColorCorrect,
+                    pos: Pos2::new(150.0_f32, 64.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 3,
+                    name: "02 Look".to_owned(),
+                    kind: NodeKind::ColorCorrect,
+                    pos: Pos2::new(280.0_f32, 64.0_f32),
+                    bypassed: false,
+                },
+                GraphNode {
+                    id: 4,
+                    name: "Out".to_owned(),
+                    kind: NodeKind::MediaOut,
+                    pos: Pos2::new(410.0_f32, 64.0_f32),
+                    bypassed: false,
+                },
             ],
             links: vec![
                 NodeLink { from: 1, to: 2 },
@@ -135,7 +189,11 @@ impl NodeGraph {
         let Some(id) = self.selected else {
             return;
         };
-        if self.nodes.iter().any(|n| n.id == id && matches!(n.kind, NodeKind::MediaIn | NodeKind::MediaOut)) {
+        if self
+            .nodes
+            .iter()
+            .any(|n| n.id == id && matches!(n.kind, NodeKind::MediaIn | NodeKind::MediaOut))
+        {
             return;
         }
         self.nodes.retain(|n| n.id != id);
@@ -205,7 +263,12 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
     let painter = ui.painter_at(rect);
 
     painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(20, 21, 24));
-    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0_f32, BORDER),
+        StrokeKind::Inside,
+    );
 
     // Subtle blueprint line grid (minor 24px, major 120px)
     let step = 24.0_f32;
@@ -237,8 +300,14 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
         let from = graph.nodes.iter().find(|n| n.id == link.from);
         let to = graph.nodes.iter().find(|n| n.id == link.to);
         if let (Some(a), Some(b)) = (from, to) {
-            let p0 = Pos2::new(rect.left() + a.pos.x + node_w, rect.top() + a.pos.y + node_h * 0.5_f32);
-            let p3 = Pos2::new(rect.left() + b.pos.x, rect.top() + b.pos.y + node_h * 0.5_f32);
+            let p0 = Pos2::new(
+                rect.left() + a.pos.x + node_w,
+                rect.top() + a.pos.y + node_h * 0.5_f32,
+            );
+            let p3 = Pos2::new(
+                rect.left() + b.pos.x,
+                rect.top() + b.pos.y + node_h * 0.5_f32,
+            );
             let dx = ((p3.x - p0.x).abs() * 0.42_f32).max(20.0_f32);
             let p1 = Pos2::new(p0.x + dx, p0.y);
             let p2 = Pos2::new(p3.x - dx, p3.y);
@@ -258,7 +327,14 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
                 [p0, p1, p2, p3],
                 false,
                 Color32::TRANSPARENT,
-                Stroke::new(1.8_f32, if a.bypassed { BORDER_STRONG } else { wire_yellow }),
+                Stroke::new(
+                    1.8_f32,
+                    if a.bypassed {
+                        BORDER_STRONG
+                    } else {
+                        wire_yellow
+                    },
+                ),
             );
             painter.add(curve);
         }
@@ -275,7 +351,11 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
         );
         // Drop shadow for crisp panel depth
         let sh_rect = n_rect.translate(Vec2::new(0.0_f32, 2.0_f32));
-        painter.rect_filled(sh_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+        painter.rect_filled(
+            sh_rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+        );
 
         let fill = if node.bypassed {
             Color32::from_rgb(24, 24, 28)
@@ -289,7 +369,11 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
             Pos2::new(n_rect.left() + 1.0_f32, n_rect.top() + 3.0_f32),
             Vec2::new(3.0_f32, node_h - 6.0_f32),
         );
-        let bar_col = if node.bypassed { BORDER_STRONG } else { node.kind.accent() };
+        let bar_col = if node.bypassed {
+            BORDER_STRONG
+        } else {
+            node.kind.accent()
+        };
         painter.rect_filled(bar_rect, CornerRadius::same(1), bar_col);
 
         let selected = graph.selected == Some(node.id);
@@ -312,7 +396,10 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
             Stroke::NONE,
         ));
         painter.rect_filled(
-            Rect::from_center_size(Pos2::new(n_rect.right() + 1.0_f32, n_rect.center().y), Vec2::splat(6.0_f32)),
+            Rect::from_center_size(
+                Pos2::new(n_rect.right() + 1.0_f32, n_rect.center().y),
+                Vec2::splat(6.0_f32),
+            ),
             CornerRadius::same(1),
             Color32::from_rgb(176, 180, 190),
         );
@@ -320,12 +407,24 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
         painter.text(
             Pos2::new(n_rect.center().x + 2.0_f32, n_rect.center().y),
             Align2::CENTER_CENTER,
-            if node.bypassed { format!("{} (OFF)", node.name) } else { node.name.clone() },
+            if node.bypassed {
+                format!("{} (OFF)", node.name)
+            } else {
+                node.name.clone()
+            },
             FontId::proportional(10.0_f32),
-            if node.bypassed { TEXT_MUTED } else { TEXT_PRIMARY },
+            if node.bypassed {
+                TEXT_MUTED
+            } else {
+                TEXT_PRIMARY
+            },
         );
 
-        let resp = ui.interact(n_rect, ui.id().with((id_salt, node.id)), Sense::click_and_drag());
+        let resp = ui.interact(
+            n_rect,
+            ui.id().with((id_salt, node.id)),
+            Sense::click_and_drag(),
+        );
         if resp.clicked() {
             clicked_id = Some(node.id);
         }
@@ -340,7 +439,9 @@ pub fn draw_node_graph(ui: &mut Ui, graph: &mut NodeGraph, id_salt: &str, size: 
     if let Some((id, delta)) = dragged_delta
         && let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id)
     {
-        node.pos.x = (node.pos.x + delta.x).clamp(6.0_f32, (rect.width() - node_w - 6.0_f32).max(6.0_f32));
-        node.pos.y = (node.pos.y + delta.y).clamp(6.0_f32, (rect.height() - node_h - 6.0_f32).max(6.0_f32));
+        node.pos.x =
+            (node.pos.x + delta.x).clamp(6.0_f32, (rect.width() - node_w - 6.0_f32).max(6.0_f32));
+        node.pos.y =
+            (node.pos.y + delta.y).clamp(6.0_f32, (rect.height() - node_h - 6.0_f32).max(6.0_f32));
     }
 }

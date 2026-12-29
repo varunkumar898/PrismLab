@@ -20,7 +20,10 @@ pub fn app_data_dir() -> PathBuf {
         return PathBuf::from(xdg).join("prismlab");
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".local").join("share").join("prismlab");
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("prismlab");
     }
     if let Some(userprofile) = std::env::var_os("USERPROFILE") {
         return PathBuf::from(userprofile).join(".prismlab");

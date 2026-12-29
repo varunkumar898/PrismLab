@@ -110,10 +110,14 @@ impl PluginManifest {
     /// Validates required identity fields and rejects path traversal in `entry`.
     pub fn validate(&self) -> Result<(), PluginError> {
         if self.id.trim().is_empty() {
-            return Err(PluginError::InvalidManifest("id must not be empty".to_owned()));
+            return Err(PluginError::InvalidManifest(
+                "id must not be empty".to_owned(),
+            ));
         }
         if self.name.trim().is_empty() {
-            return Err(PluginError::InvalidManifest("name must not be empty".to_owned()));
+            return Err(PluginError::InvalidManifest(
+                "name must not be empty".to_owned(),
+            ));
         }
         if !is_semver_like(&self.version) {
             return Err(PluginError::InvalidManifest(format!(
@@ -122,18 +126,26 @@ impl PluginManifest {
             )));
         }
         if self.vendor.trim().is_empty() {
-            return Err(PluginError::InvalidManifest("vendor must not be empty".to_owned()));
+            return Err(PluginError::InvalidManifest(
+                "vendor must not be empty".to_owned(),
+            ));
         }
         if let Some(entry) = &self.entry {
             let path = Path::new(entry);
-            if entry.trim().is_empty() || path.is_absolute() || entry.contains("..") || entry.contains('\0') {
+            if entry.trim().is_empty()
+                || path.is_absolute()
+                || entry.contains("..")
+                || entry.contains('\0')
+            {
                 return Err(PluginError::InvalidManifest(
                     "entry must be a relative path inside the bundle without '..'".to_owned(),
                 ));
             }
         }
         if self.capabilities.len() > 128 || self.name.len() > 256 || self.id.len() > 256 {
-            return Err(PluginError::InvalidManifest("manifest field exceeds size limits".to_owned()));
+            return Err(PluginError::InvalidManifest(
+                "manifest field exceeds size limits".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -160,7 +172,10 @@ impl PluginManifest {
 fn is_semver_like(version: &str) -> bool {
     let core = version.split(['-', '+']).next().unwrap_or("");
     let parts: Vec<&str> = core.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,10 +212,16 @@ fn detect_format(path: &Path) -> Option<PluginFormat> {
 }
 
 fn manifest_candidates(bundle: &Path) -> [PathBuf; 2] {
-    [bundle.join("manifest.json"), bundle.join("Contents").join("manifest.json")]
+    [
+        bundle.join("manifest.json"),
+        bundle.join("Contents").join("manifest.json"),
+    ]
 }
 
-fn load_bundle_manifest(bundle: &Path, format: PluginFormat) -> Result<PluginManifest, PluginError> {
+fn load_bundle_manifest(
+    bundle: &Path,
+    format: PluginFormat,
+) -> Result<PluginManifest, PluginError> {
     for candidate in manifest_candidates(bundle) {
         if candidate.is_file() {
             let meta = fs::metadata(&candidate).map_err(|e| PluginError::Io(e.to_string()))?;
@@ -210,9 +231,10 @@ fn load_bundle_manifest(bundle: &Path, format: PluginFormat) -> Result<PluginMan
                     limit: MAX_PLUGIN_MANIFEST_BYTES,
                 });
             }
-            let text = fs::read_to_string(&candidate).map_err(|e| PluginError::Io(e.to_string()))?;
-            let mut manifest: PluginManifest =
-                serde_json::from_str(&text).map_err(|e| PluginError::InvalidManifest(e.to_string()))?;
+            let text =
+                fs::read_to_string(&candidate).map_err(|e| PluginError::Io(e.to_string()))?;
+            let mut manifest: PluginManifest = serde_json::from_str(&text)
+                .map_err(|e| PluginError::InvalidManifest(e.to_string()))?;
             if manifest.id.trim().is_empty() {
                 manifest.id = bundle
                     .file_name()
@@ -240,7 +262,11 @@ fn load_bundle_manifest(bundle: &Path, format: PluginFormat) -> Result<PluginMan
             PluginFormat::PrismLabWorker => "worker",
         },
         name.chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .map(|c| if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            })
             .collect::<String>()
     );
     let manifest = PluginManifest {
@@ -289,7 +315,9 @@ pub fn discover_plugins(search_dirs: &[PathBuf]) -> Vec<PluginEntry> {
                 .unwrap_or_default();
             let format = if let Some(fmt) = detect_format(&path) {
                 fmt
-            } else if name_lower.ends_with(".prismlab-plugin") || path.join("manifest.json").is_file() {
+            } else if name_lower.ends_with(".prismlab-plugin")
+                || path.join("manifest.json").is_file()
+            {
                 PluginFormat::PrismLabWorker
             } else {
                 continue;
@@ -442,7 +470,11 @@ impl PluginRegistry {
     }
 
     /// Runs a request against an enabled worker plugin using the manifest timeout.
-    pub fn invoke(&mut self, id: &str, request: &PluginRequest) -> Result<PluginResponse, PluginError> {
+    pub fn invoke(
+        &mut self,
+        id: &str,
+        request: &PluginRequest,
+    ) -> Result<PluginResponse, PluginError> {
         let idx = self
             .entries
             .iter()
@@ -466,7 +498,13 @@ impl PluginRegistry {
         let result = invoke_worker(&program, &[], request, timeout);
         if result.is_err() {
             if let Some(entry) = self.entries.get_mut(idx) {
-                entry.last_error = Some(result.as_ref().err().map(ToString::to_string).unwrap_or_default());
+                entry.last_error = Some(
+                    result
+                        .as_ref()
+                        .err()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                );
             }
         }
         result
@@ -529,7 +567,8 @@ pub fn invoke_worker(
             program.display()
         )));
     }
-    let line = serde_json::to_string(request).map_err(|e| PluginError::IoProtocol(e.to_string()))?;
+    let line =
+        serde_json::to_string(request).map_err(|e| PluginError::IoProtocol(e.to_string()))?;
     if line.len() > 1024 * 1024 {
         return Err(PluginError::TooLarge {
             bytes: line.len(),
@@ -544,7 +583,11 @@ pub fn invoke_worker(
         .spawn()
         .map_err(|e| PluginError::Spawn(e.to_string()))?;
     if let Some(mut stdin) = child.stdin.take() {
-        if let Err(err) = stdin.write_all(line.as_bytes()).and_then(|()| stdin.write_all(b"\n")).and_then(|()| stdin.flush()) {
+        if let Err(err) = stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| stdin.write_all(b"\n"))
+            .and_then(|()| stdin.flush())
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(PluginError::IoProtocol(err.to_string()));
@@ -553,7 +596,9 @@ pub fn invoke_worker(
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(PluginError::IoProtocol("worker stdout was not piped".to_owned()));
+        return Err(PluginError::IoProtocol(
+            "worker stdout was not piped".to_owned(),
+        ));
     };
     let (tx, rx) = mpsc::channel();
     let reader = thread::Builder::new()
@@ -611,12 +656,17 @@ pub fn invoke_worker(
     let text = String::from_utf8_lossy(&output);
     let first_line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     if first_line.trim().is_empty() {
-        return Err(PluginError::MalformedResponse("worker produced no output".to_owned()));
+        return Err(PluginError::MalformedResponse(
+            "worker produced no output".to_owned(),
+        ));
     }
-    let response: PluginResponse =
-        serde_json::from_str(first_line).map_err(|e| PluginError::MalformedResponse(e.to_string()))?;
+    let response: PluginResponse = serde_json::from_str(first_line)
+        .map_err(|e| PluginError::MalformedResponse(e.to_string()))?;
     if !response.ok {
-        let msg = response.error.clone().unwrap_or_else(|| "plugin reported failure".to_owned());
+        let msg = response
+            .error
+            .clone()
+            .unwrap_or_else(|| "plugin reported failure".to_owned());
         return Err(PluginError::Rejected(msg));
     }
     Ok(response)
@@ -653,7 +703,9 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 pub fn base64_decode(text: &str) -> Result<Vec<u8>, PluginError> {
     let filtered: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if filtered.len() % 4 != 0 {
-        return Err(PluginError::MalformedResponse("base64 length is not a multiple of 4".to_owned()));
+        return Err(PluginError::MalformedResponse(
+            "base64 length is not a multiple of 4".to_owned(),
+        ));
     }
     let value = |b: u8| -> Option<u32> {
         match b {
@@ -670,14 +722,20 @@ pub fn base64_decode(text: &str) -> Result<Vec<u8>, PluginError> {
         let pad = chunk.iter().filter(|&&b| b == b'=').count();
         let last = ci + 1 == filtered.len() / 4;
         if pad > 0 && !last {
-            return Err(PluginError::MalformedResponse("base64 padding before final quad".to_owned()));
+            return Err(PluginError::MalformedResponse(
+                "base64 padding before final quad".to_owned(),
+            ));
         }
         if pad > 2 {
-            return Err(PluginError::MalformedResponse("invalid base64 padding".to_owned()));
+            return Err(PluginError::MalformedResponse(
+                "invalid base64 padding".to_owned(),
+            ));
         }
         let mut n = 0_u32;
         for &b in &chunk[..4 - pad] {
-            let v = value(b).ok_or_else(|| PluginError::MalformedResponse("invalid base64 character".to_owned()))?;
+            let v = value(b).ok_or_else(|| {
+                PluginError::MalformedResponse("invalid base64 character".to_owned())
+            })?;
             n = (n << 6) | v;
         }
         n <<= 6 * pad as u32;

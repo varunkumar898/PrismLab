@@ -22,7 +22,10 @@ impl fmt::Display for ColorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidBuffer { expected, actual } => {
-                write!(f, "RGBA buffer mismatch: expected {expected} bytes, got {actual}")
+                write!(
+                    f,
+                    "RGBA buffer mismatch: expected {expected} bytes, got {actual}"
+                )
             }
             Self::InvalidImage(msg) => write!(f, "invalid image: {msg}"),
             Self::LutTooLarge { bytes, limit } => {
@@ -47,11 +50,19 @@ pub struct RgbaImage {
 impl RgbaImage {
     #[must_use]
     pub fn new(width: u32, height: u32, fill: [u8; 4]) -> Self {
-        let mut data = Vec::with_capacity((width as usize).saturating_mul(height as usize).saturating_mul(4));
+        let mut data = Vec::with_capacity(
+            (width as usize)
+                .saturating_mul(height as usize)
+                .saturating_mul(4),
+        );
         for _ in 0..width as usize * height as usize {
             data.extend_from_slice(&fill);
         }
-        Self { width, height, data }
+        Self {
+            width,
+            height,
+            data,
+        }
     }
 
     /// Builds a deterministic color-bars test pattern (used when a project has no online media yet).
@@ -99,7 +110,11 @@ impl RgbaImage {
                 actual: data.len(),
             });
         }
-        Ok(Self { width, height, data })
+        Ok(Self {
+            width,
+            height,
+            data,
+        })
     }
 
     #[must_use]
@@ -127,7 +142,11 @@ impl RgbaImage {
     /// Bilinear sample with normalized UV coordinates; returns transparent black outside `[0,1]`.
     #[must_use]
     pub fn sample_bilinear(&self, u: f32, v: f32) -> [u8; 4] {
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) || self.width == 0 || self.height == 0 {
+        if !(0.0..=1.0).contains(&u)
+            || !(0.0..=1.0).contains(&v)
+            || self.width == 0
+            || self.height == 0
+        {
             return [0, 0, 0, 0];
         }
         let fx = u * (self.width.saturating_sub(1)) as f32;
@@ -240,33 +259,57 @@ fn acescg_to_rec709(c: [f32; 3]) -> [f32; 3] {
 #[must_use]
 pub fn grade_working_rgb(mut c: [f32; 3], grade: &ColorGrade, space: WorkingSpace) -> [f32; 3] {
     // Gain in linear light.
-    let gain = if grade.gain.is_finite() { grade.gain.max(0.0) } else { 1.0 };
+    let gain = if grade.gain.is_finite() {
+        grade.gain.max(0.0)
+    } else {
+        1.0
+    };
     for v in &mut c {
         *v *= gain;
     }
     // Lift scales the toe toward white (positive) or toward black (negative).
-    let lift = if grade.lift.is_finite() { grade.lift.clamp(-1.0, 1.0) } else { 0.0 };
+    let lift = if grade.lift.is_finite() {
+        grade.lift.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
     for v in &mut c {
         *v += lift * (1.0 - *v).max(0.0);
     }
     // Offset is a linear-light pedestal.
-    let offset = if grade.offset.is_finite() { grade.offset.clamp(-1.0, 1.0) } else { 0.0 };
+    let offset = if grade.offset.is_finite() {
+        grade.offset.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
     for v in &mut c {
         *v += offset;
     }
     // Contrast pivots around 18% linear grey so mid-grey remains stable.
-    let contrast = if grade.contrast.is_finite() { grade.contrast.max(0.0) } else { 1.0 };
+    let contrast = if grade.contrast.is_finite() {
+        grade.contrast.max(0.0)
+    } else {
+        1.0
+    };
     for v in &mut c {
         *v = (*v - 0.18) * contrast + 0.18;
     }
     // Gamma adjustment: +1 brightens, -1 darkens; applied to clamped normalized signal.
-    let gamma = if grade.gamma.is_finite() { grade.gamma.clamp(-1.0, 1.0) } else { 0.0 };
+    let gamma = if grade.gamma.is_finite() {
+        grade.gamma.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
     let exponent = 2.0_f32.powf(-gamma);
     for v in &mut c {
         *v = v.clamp(0.0, 1.0).powf(exponent);
     }
     // Saturation around working-space luma.
-    let saturation = if grade.saturation.is_finite() { grade.saturation.max(0.0) } else { 1.0 };
+    let saturation = if grade.saturation.is_finite() {
+        grade.saturation.max(0.0)
+    } else {
+        1.0
+    };
     let luma_weights = match space {
         WorkingSpace::LinearRec709 => [0.212_6_f32, 0.715_2, 0.072_2],
         WorkingSpace::AcesCg => [0.272_2_f32, 0.674_1, 0.053_7],
@@ -342,7 +385,9 @@ impl Lut3d {
                     .split_whitespace()
                     .nth(1)
                     .and_then(|s| s.parse::<usize>().ok())
-                    .ok_or_else(|| ColorError::LutParse(format!("line {}: bad LUT_3D_SIZE", line_no + 1)))?;
+                    .ok_or_else(|| {
+                        ColorError::LutParse(format!("line {}: bad LUT_3D_SIZE", line_no + 1))
+                    })?;
                 if !(2..=MAX_LUT_SIZE).contains(&n) {
                     return Err(ColorError::LutParse(format!(
                         "line {}: LUT_3D_SIZE {n} outside 2..={MAX_LUT_SIZE}",
@@ -357,9 +402,14 @@ impl Lut3d {
                     .split_whitespace()
                     .nth(1)
                     .and_then(|s| s.parse::<usize>().ok())
-                    .ok_or_else(|| ColorError::LutParse(format!("line {}: bad LUT_1D_SIZE", line_no + 1)))?;
+                    .ok_or_else(|| {
+                        ColorError::LutParse(format!("line {}: bad LUT_1D_SIZE", line_no + 1))
+                    })?;
                 if !(2..=65_536).contains(&n) {
-                    return Err(ColorError::LutParse(format!("line {}: LUT_1D_SIZE {n} outside bounds", line_no + 1)));
+                    return Err(ColorError::LutParse(format!(
+                        "line {}: LUT_1D_SIZE {n} outside bounds",
+                        line_no + 1
+                    )));
                 }
                 size_1d = Some(n);
                 continue;
@@ -378,7 +428,11 @@ impl Lut3d {
                     .skip(1)
                     .filter_map(|s| s.parse::<f32>().ok())
                     .collect();
-                if nums.len() == 2 && nums[0].is_finite() && nums[1].is_finite() && nums[1] > nums[0] {
+                if nums.len() == 2
+                    && nums[0].is_finite()
+                    && nums[1].is_finite()
+                    && nums[1] > nums[0]
+                {
                     domain_min = [nums[0]; 3];
                     domain_max = [nums[1]; 3];
                 }
@@ -392,7 +446,9 @@ impl Lut3d {
         }
         for c in 0..3 {
             if domain_max[c] <= domain_min[c] {
-                return Err(ColorError::LutParse("DOMAIN_MAX must exceed DOMAIN_MIN".to_owned()));
+                return Err(ColorError::LutParse(
+                    "DOMAIN_MAX must exceed DOMAIN_MIN".to_owned(),
+                ));
             }
         }
         if let Some(n) = size_3d {
@@ -442,7 +498,9 @@ impl Lut3d {
                 domain_max,
             });
         }
-        Err(ColorError::LutParse("missing LUT_3D_SIZE or LUT_1D_SIZE".to_owned()))
+        Err(ColorError::LutParse(
+            "missing LUT_3D_SIZE or LUT_1D_SIZE".to_owned(),
+        ))
     }
 
     /// Parses a `.3dl` LUT: optional `3DMESH` header followed by integer RGB rows in blue-plane order.
@@ -466,8 +524,9 @@ impl Lut3d {
             let vals: Vec<i64> = line
                 .split_whitespace()
                 .map(|s| {
-                    s.parse::<i64>()
-                        .map_err(|_| ColorError::LutParse(format!("line {}: non-integer 3dl value", line_no + 1)))
+                    s.parse::<i64>().map_err(|_| {
+                        ColorError::LutParse(format!("line {}: non-integer 3dl value", line_no + 1))
+                    })
                 })
                 .collect::<Result<_, _>>()?;
             if vals.len() != 3 {
@@ -478,7 +537,10 @@ impl Lut3d {
                 )));
             }
             if vals.iter().any(|&v| !(0..=65_535).contains(&v)) {
-                return Err(ColorError::LutParse(format!("line {}: 3dl value out of range", line_no + 1)));
+                return Err(ColorError::LutParse(format!(
+                    "line {}: 3dl value out of range",
+                    line_no + 1
+                )));
             }
             rows_discrete.push([vals[0], vals[1], vals[2]]);
             if rows_discrete.len() > MAX_LUT_SIZE * MAX_LUT_SIZE * MAX_LUT_SIZE {
@@ -487,7 +549,9 @@ impl Lut3d {
         }
         let count = rows_discrete.len();
         if count < 8 {
-            return Err(ColorError::LutParse("3dl LUT has too few entries".to_owned()));
+            return Err(ColorError::LutParse(
+                "3dl LUT has too few entries".to_owned(),
+            ));
         }
         let mut size = 2_usize;
         while size * size * size < count && size <= MAX_LUT_SIZE {
@@ -508,7 +572,13 @@ impl Lut3d {
             .max(1) as f32;
         let data = rows_discrete
             .iter()
-            .map(|row| [row[0] as f32 / max_val, row[1] as f32 / max_val, row[2] as f32 / max_val])
+            .map(|row| {
+                [
+                    row[0] as f32 / max_val,
+                    row[1] as f32 / max_val,
+                    row[2] as f32 / max_val,
+                ]
+            })
             .collect();
         Ok(Self {
             title: "3DL".to_owned(),
@@ -529,10 +599,17 @@ impl Lut3d {
             });
         }
         let text = std::fs::read_to_string(path).map_err(|e| ColorError::Io(e.to_string()))?;
-        match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("cube") => Self::parse_cube(&text),
             Some("3dl") => Self::parse_3dl(&text),
-            _ => Err(ColorError::LutParse("unsupported LUT extension (expected .cube or .3dl)".to_owned())),
+            _ => Err(ColorError::LutParse(
+                "unsupported LUT extension (expected .cube or .3dl)".to_owned(),
+            )),
         }
     }
 
@@ -558,7 +635,11 @@ impl Lut3d {
             (i0[1] + 1).min(n - 1),
             (i0[2] + 1).min(n - 1),
         ];
-        let f = [pos[0] - i0[0] as f32, pos[1] - i0[1] as f32, pos[2] - i0[2] as f32];
+        let f = [
+            pos[0] - i0[0] as f32,
+            pos[1] - i0[1] as f32,
+            pos[2] - i0[2] as f32,
+        ];
         let at = |r: usize, g: usize, b: usize| -> [f32; 3] {
             self.data
                 .get((b * n + g) * n + r)
@@ -744,11 +825,17 @@ impl ScopeData {
                 red[col] = red[col].max(f32::from(r) / 255.0);
                 green[col] = green[col].max(f32::from(g) / 255.0);
                 blue[col] = blue[col].max(f32::from(b) / 255.0);
-                let luma = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)).round().clamp(0.0, 255.0) as usize;
+                let luma = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b))
+                    .round()
+                    .clamp(0.0, 255.0) as usize;
                 luma_waveform[col] = luma_waveform[col].max(luma as f32 / 255.0);
                 luma_histogram[luma] = luma_histogram[luma].saturating_add(1);
                 let channels = [r, g, b];
-                let sums = [sum[0] + u64::from(r), sum[1] + u64::from(g), sum[2] + u64::from(b)];
+                let sums = [
+                    sum[0] + u64::from(r),
+                    sum[1] + u64::from(g),
+                    sum[2] + u64::from(b),
+                ];
                 sum = sums;
                 for c in 0..3 {
                     min_rgb[c] = min_rgb[c].min(channels[c]);
@@ -790,7 +877,9 @@ pub struct OcioConfigInfo {
 /// Parses the top-level structure of an OCIO `config.ocio` text without executing anything.
 pub fn parse_ocio_config(text: &str) -> Result<OcioConfigInfo, ColorError> {
     if text.len() > 4 * 1024 * 1024 {
-        return Err(ColorError::LutParse("OCIO config exceeds 4 MiB limit".to_owned()));
+        return Err(ColorError::LutParse(
+            "OCIO config exceeds 4 MiB limit".to_owned(),
+        ));
     }
     let mut info = OcioConfigInfo::default();
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -836,7 +925,11 @@ pub fn parse_ocio_config(text: &str) -> Result<OcioConfigInfo, ColorError> {
             Section::Roles => {
                 if let Some((role, target)) = trimmed.split_once(':') {
                     let role = role.trim().trim_matches('"').to_owned();
-                    let target = target.trim().trim_matches('"').trim_start_matches('!').to_owned();
+                    let target = target
+                        .trim()
+                        .trim_matches('"')
+                        .trim_start_matches('!')
+                        .to_owned();
                     if !role.is_empty() && !target.is_empty() {
                         info.roles.push((role, target));
                     }
@@ -844,7 +937,11 @@ pub fn parse_ocio_config(text: &str) -> Result<OcioConfigInfo, ColorError> {
             }
             Section::Displays => {
                 if indent == 2 && trimmed.ends_with(':') {
-                    let name = trimmed.trim_end_matches(':').trim().trim_matches('"').to_owned();
+                    let name = trimmed
+                        .trim_end_matches(':')
+                        .trim()
+                        .trim_matches('"')
+                        .to_owned();
                     if !name.is_empty() {
                         info.displays.push(name);
                     }
@@ -852,7 +949,11 @@ pub fn parse_ocio_config(text: &str) -> Result<OcioConfigInfo, ColorError> {
             }
             Section::Colorspaces => {
                 if indent == 2 && trimmed.ends_with(':') {
-                    let name = trimmed.trim_end_matches(':').trim().trim_matches('"').to_owned();
+                    let name = trimmed
+                        .trim_end_matches(':')
+                        .trim()
+                        .trim_matches('"')
+                        .to_owned();
                     if !name.is_empty() {
                         info.colorspaces.push(name);
                     }

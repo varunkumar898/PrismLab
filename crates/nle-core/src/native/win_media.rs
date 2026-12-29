@@ -26,34 +26,34 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_SDK_VERSION, ID3D11Device,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+    D3D11CreateDevice, ID3D11Device,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 use windows::Win32::Media::MediaFoundation::{
     IMF2DBuffer, IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaType, IMFSample,
-    IMFSinkWriter, IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_Float, MFAudioFormat_PCM,
-    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL, MFMediaType_Audio,
-    MFMediaType_Video, MFTEnumEx, MFShutdown, MFStartup, MFVideoFormat_AV1, MFVideoFormat_H264,
-    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_VP90, MFVideoInterlace_Progressive,
-    MFSTARTUP_LITE, MFT_CATEGORY_AUDIO_ENCODER, MFT_CATEGORY_VIDEO_DECODER,
-    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE,
-    MFT_ENUM_FLAG_SORTANDFILTER, MFT_FRIENDLY_NAME_Attribute, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-    MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
-    MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE,
+    IMFSinkWriter, IMFSourceReader, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
+    MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+    MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE,
     MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
-    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
     MF_SOURCE_READER_D3D_MANAGER, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
     MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
-    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_Float,
+    MFAudioFormat_PCM, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFCreateSourceReaderFromURL,
+    MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFShutdown, MFStartup,
+    MFT_CATEGORY_AUDIO_ENCODER, MFT_CATEGORY_VIDEO_DECODER, MFT_CATEGORY_VIDEO_ENCODER,
+    MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_FRIENDLY_NAME_Attribute, MFTEnumEx, MFVideoFormat_AV1, MFVideoFormat_H264,
+    MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_VP90, MFVideoInterlace_Progressive,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantToUInt64,
 };
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Variant::VT_I8;
 use windows::core::{GUID, HSTRING, Interface, PWSTR};
 
@@ -128,7 +128,9 @@ unsafe fn enumerate_hardware_category(category: GUID) -> Vec<String> {
         };
         if got.is_ok() && !name_ptr.0.is_null() {
             let slice = unsafe { std::slice::from_raw_parts(name_ptr.0, len as usize) };
-            let text: String = String::from_utf16_lossy(slice).trim_end_matches('\0').to_owned();
+            let text: String = String::from_utf16_lossy(slice)
+                .trim_end_matches('\0')
+                .to_owned();
             if !text.is_empty() {
                 names.push(text);
             }
@@ -216,7 +218,8 @@ unsafe fn create_dxgi_manager() -> Result<(ID3D11Device, IMFDXGIDeviceManager), 
     let mut manager: Option<IMFDXGIDeviceManager> = None;
     unsafe { MFCreateDXGIDeviceManager(&mut token, &mut manager) }
         .map_err(|e| map_hresult("MFCreateDXGIDeviceManager", e))?;
-    let manager = manager.ok_or_else(|| "MFCreateDXGIDeviceManager returned no manager".to_owned())?;
+    let manager =
+        manager.ok_or_else(|| "MFCreateDXGIDeviceManager returned no manager".to_owned())?;
     unsafe { manager.ResetDevice(&device, token) }
         .map_err(|e| map_hresult("IMFDXGIDeviceManager::ResetDevice", e))?;
     Ok((device, manager))
@@ -314,15 +317,14 @@ impl WmfDecoder {
         if try_hardware {
             match unsafe { create_dxgi_manager() } {
                 Ok((_device, manager)) => {
-                    let attached = unsafe { attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &manager) };
+                    let attached =
+                        unsafe { attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &manager) };
                     hardware_path = attached.is_ok();
                 }
                 Err(_) => hardware_path = false,
             }
         }
-        let reader = match unsafe {
-            MFCreateSourceReaderFromURL(&url, None::<&IMFAttributes>)
-        } {
+        let reader = match unsafe { MFCreateSourceReaderFromURL(&url, None::<&IMFAttributes>) } {
             Ok(reader) => reader,
             Err(_) => unsafe { MFCreateSourceReaderFromURL(&url, &attrs) }
                 .map_err(|e| map_hresult("MFCreateSourceReaderFromURL", e))?,
@@ -379,8 +381,13 @@ impl WmfDecoder {
                     num: unpack_high(rate),
                     den: unpack_low(rate),
                 };
-                if candidate_w > 0 && candidate_h > 0 && candidate_fps.num > 0 && candidate_fps.den > 0 {
-                    let (vis_w, vis_h) = read_visible_dimensions(&current, candidate_w, candidate_h);
+                if candidate_w > 0
+                    && candidate_h > 0
+                    && candidate_fps.num > 0
+                    && candidate_fps.den > 0
+                {
+                    let (vis_w, vis_h) =
+                        read_visible_dimensions(&current, candidate_w, candidate_h);
                     width = vis_w;
                     height = vis_h;
                     video_coded_height = candidate_h;
@@ -419,10 +426,12 @@ impl WmfDecoder {
             if configured.is_ok()
                 && let Ok(current) = unsafe { reader.GetCurrentMediaType(first_audio) }
             {
-                let rate = unsafe { current.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.unwrap_or(0);
+                let rate =
+                    unsafe { current.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.unwrap_or(0);
                 let ch = unsafe { current.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.unwrap_or(0);
                 let bits = unsafe { current.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE) }.unwrap_or(16);
-                let subtype = unsafe { current.GetGUID(&MF_MT_SUBTYPE) }.unwrap_or(MFAudioFormat_PCM);
+                let subtype =
+                    unsafe { current.GetGUID(&MF_MT_SUBTYPE) }.unwrap_or(MFAudioFormat_PCM);
                 if rate > 0 && ch > 0 && ch <= 32 {
                     sample_rate_hz = rate;
                     channels = ch as u16;
@@ -688,12 +697,14 @@ impl WmfDecoder {
             }
             .map_err(|e| MediaError::DecodeFailed(map_hresult("ReadSample(audio)", e)))?;
             if let Some(sample) = sample {
-                let buffer = unsafe { sample.ConvertToContiguousBuffer() }
-                    .map_err(|e| MediaError::DecodeFailed(map_hresult("ConvertToContiguousBuffer", e)))?;
+                let buffer = unsafe { sample.ConvertToContiguousBuffer() }.map_err(|e| {
+                    MediaError::DecodeFailed(map_hresult("ConvertToContiguousBuffer", e))
+                })?;
                 let mut ptr: *mut u8 = std::ptr::null_mut();
                 let mut length = 0_u32;
-                unsafe { buffer.Lock(&mut ptr, None, Some(&mut length)) }
-                    .map_err(|e| MediaError::DecodeFailed(map_hresult("IMFMediaBuffer::Lock", e)))?;
+                unsafe { buffer.Lock(&mut ptr, None, Some(&mut length)) }.map_err(|e| {
+                    MediaError::DecodeFailed(map_hresult("IMFMediaBuffer::Lock", e))
+                })?;
                 let raw = if ptr.is_null() || length == 0 {
                     Vec::new()
                 } else {
@@ -812,7 +823,9 @@ impl MediaDecoder for WmfDecoder {
         }
         let all = self.decode_all_audio().ok()?;
         let channels = usize::from(all.channels.max(1));
-        let start = (pts_frame as usize).checked_mul(self.samples_per_video_frame())?.checked_mul(channels)?;
+        let start = (pts_frame as usize)
+            .checked_mul(self.samples_per_video_frame())?
+            .checked_mul(channels)?;
         if start >= all.samples.len() {
             return None;
         }
@@ -930,7 +943,10 @@ fn make_sample(bytes: &[u8]) -> Result<IMFSample, ExportError> {
     Ok(sample)
 }
 
-unsafe fn configure_type(media_type: &IMFMediaType, entries: &[(&GUID, TypeValue)]) -> Result<(), String> {
+unsafe fn configure_type(
+    media_type: &IMFMediaType,
+    entries: &[(&GUID, TypeValue)],
+) -> Result<(), String> {
     for (key, value) in entries {
         let result = unsafe {
             match value {
@@ -995,7 +1011,10 @@ impl WmfEncoder {
     ) -> Result<Self, ExportError> {
         preset.validate()?;
         mf_ready().map_err(ExportError::Encoder)?;
-        if !matches!(preset.container, crate::media_engine::ContainerFormat::Mp4 | crate::media_engine::ContainerFormat::Mov) {
+        if !matches!(
+            preset.container,
+            crate::media_engine::ContainerFormat::Mp4 | crate::media_engine::ContainerFormat::Mov
+        ) {
             return Err(ExportError::Encoder(
                 "Media Foundation encoder writes MP4/MOV containers only".to_owned(),
             ));
@@ -1021,7 +1040,9 @@ impl WmfEncoder {
         let mut attrs_out: Option<IMFAttributes> = None;
         unsafe { MFCreateAttributes(&mut attrs_out, 4) }
             .map_err(|e| ExportError::Encoder(map_hresult("MFCreateAttributes", e)))?;
-        let attrs = attrs_out.ok_or_else(|| ExportError::Encoder("MFCreateAttributes returned no attributes".to_owned()))?;
+        let attrs = attrs_out.ok_or_else(|| {
+            ExportError::Encoder("MFCreateAttributes returned no attributes".to_owned())
+        })?;
         unsafe {
             attrs
                 .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)
@@ -1029,8 +1050,14 @@ impl WmfEncoder {
             let _ = attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1);
         }
         let url = HSTRING::from(output.to_string_lossy().as_ref());
-        let writer = unsafe { MFCreateSinkWriterFromURL(&url, None::<&windows::Win32::Media::MediaFoundation::IMFByteStream>, &attrs) }
-            .map_err(|e| ExportError::Encoder(map_hresult("MFCreateSinkWriterFromURL", e)))?;
+        let writer = unsafe {
+            MFCreateSinkWriterFromURL(
+                &url,
+                None::<&windows::Win32::Media::MediaFoundation::IMFByteStream>,
+                &attrs,
+            )
+        }
+        .map_err(|e| ExportError::Encoder(map_hresult("MFCreateSinkWriterFromURL", e)))?;
 
         let fps = preset.fps.max(1);
         // Output video type.
@@ -1042,10 +1069,19 @@ impl WmfEncoder {
                 &[
                     (&MF_MT_MAJOR_TYPE, TypeValue::Guid(MFMediaType_Video)),
                     (&MF_MT_SUBTYPE, TypeValue::Guid(video_subtype)),
-                    (&MF_MT_AVG_BITRATE, TypeValue::U32(preset.video_bitrate_kbps.saturating_mul(1000))),
-                    (&MF_MT_FRAME_SIZE, TypeValue::U64(packed_u64(preset.width, preset.height))),
+                    (
+                        &MF_MT_AVG_BITRATE,
+                        TypeValue::U32(preset.video_bitrate_kbps.saturating_mul(1000)),
+                    ),
+                    (
+                        &MF_MT_FRAME_SIZE,
+                        TypeValue::U64(packed_u64(preset.width, preset.height)),
+                    ),
                     (&MF_MT_FRAME_RATE, TypeValue::U64(packed_u64(fps, 1))),
-                    (&MF_MT_INTERLACE_MODE, TypeValue::U32(MFVideoInterlace_Progressive.0 as u32)),
+                    (
+                        &MF_MT_INTERLACE_MODE,
+                        TypeValue::U32(MFVideoInterlace_Progressive.0 as u32),
+                    ),
                     (&MF_MT_PIXEL_ASPECT_RATIO, TypeValue::U64(packed_u64(1, 1))),
                 ],
             )
@@ -1063,9 +1099,15 @@ impl WmfEncoder {
                 &[
                     (&MF_MT_MAJOR_TYPE, TypeValue::Guid(MFMediaType_Video)),
                     (&MF_MT_SUBTYPE, TypeValue::Guid(MFVideoFormat_NV12)),
-                    (&MF_MT_FRAME_SIZE, TypeValue::U64(packed_u64(preset.width, preset.height))),
+                    (
+                        &MF_MT_FRAME_SIZE,
+                        TypeValue::U64(packed_u64(preset.width, preset.height)),
+                    ),
                     (&MF_MT_FRAME_RATE, TypeValue::U64(packed_u64(fps, 1))),
-                    (&MF_MT_INTERLACE_MODE, TypeValue::U32(MFVideoInterlace_Progressive.0 as u32)),
+                    (
+                        &MF_MT_INTERLACE_MODE,
+                        TypeValue::U32(MFVideoInterlace_Progressive.0 as u32),
+                    ),
                     (&MF_MT_PIXEL_ASPECT_RATIO, TypeValue::U64(packed_u64(1, 1))),
                     (&MF_MT_DEFAULT_STRIDE, TypeValue::U32(preset.width)),
                 ],
@@ -1073,7 +1115,9 @@ impl WmfEncoder {
         }
         .map_err(ExportError::Encoder)?;
         unsafe { writer.SetInputMediaType(video_stream, &in_video, None::<&IMFAttributes>) }
-            .map_err(|e| ExportError::Encoder(map_hresult("IMFSinkWriter::SetInputMediaType(video)", e)))?;
+            .map_err(|e| {
+                ExportError::Encoder(map_hresult("IMFSinkWriter::SetInputMediaType(video)", e))
+            })?;
 
         // Optional AAC audio stream.
         let mut audio_stream = None;
@@ -1094,14 +1138,18 @@ impl WmfEncoder {
                             (&MF_MT_SUBTYPE, TypeValue::Guid(MFAudioFormat_AAC)),
                             (&MF_MT_AUDIO_BITS_PER_SAMPLE, TypeValue::U32(16)),
                             (&MF_MT_AUDIO_SAMPLES_PER_SECOND, TypeValue::U32(rate)),
-                            (&MF_MT_AUDIO_NUM_CHANNELS, TypeValue::U32(u32::from(channels))),
+                            (
+                                &MF_MT_AUDIO_NUM_CHANNELS,
+                                TypeValue::U32(u32::from(channels)),
+                            ),
                             (&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, TypeValue::U32(avg_bytes)),
                         ],
                     )
                 }
                 .map_err(ExportError::Encoder)?;
-                let stream = unsafe { writer.AddStream(&out_audio) }
-                    .map_err(|e| ExportError::Encoder(map_hresult("IMFSinkWriter::AddStream(audio)", e)))?;
+                let stream = unsafe { writer.AddStream(&out_audio) }.map_err(|e| {
+                    ExportError::Encoder(map_hresult("IMFSinkWriter::AddStream(audio)", e))
+                })?;
                 let in_audio = unsafe { MFCreateMediaType() }
                     .map_err(|e| ExportError::Encoder(map_hresult("MFCreateMediaType", e)))?;
                 let block_align = channels.saturating_mul(2);
@@ -1113,8 +1161,14 @@ impl WmfEncoder {
                             (&MF_MT_SUBTYPE, TypeValue::Guid(MFAudioFormat_PCM)),
                             (&MF_MT_AUDIO_BITS_PER_SAMPLE, TypeValue::U32(16)),
                             (&MF_MT_AUDIO_SAMPLES_PER_SECOND, TypeValue::U32(rate)),
-                            (&MF_MT_AUDIO_NUM_CHANNELS, TypeValue::U32(u32::from(channels))),
-                            (&MF_MT_AUDIO_BLOCK_ALIGNMENT, TypeValue::U32(u32::from(block_align))),
+                            (
+                                &MF_MT_AUDIO_NUM_CHANNELS,
+                                TypeValue::U32(u32::from(channels)),
+                            ),
+                            (
+                                &MF_MT_AUDIO_BLOCK_ALIGNMENT,
+                                TypeValue::U32(u32::from(block_align)),
+                            ),
                             (
                                 &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
                                 TypeValue::U32(rate.saturating_mul(u32::from(block_align))),
@@ -1124,7 +1178,12 @@ impl WmfEncoder {
                 }
                 .map_err(ExportError::Encoder)?;
                 unsafe { writer.SetInputMediaType(stream, &in_audio, None::<&IMFAttributes>) }
-                    .map_err(|e| ExportError::Encoder(map_hresult("IMFSinkWriter::SetInputMediaType(audio)", e)))?;
+                    .map_err(|e| {
+                        ExportError::Encoder(map_hresult(
+                            "IMFSinkWriter::SetInputMediaType(audio)",
+                            e,
+                        ))
+                    })?;
                 audio_stream = Some(stream);
                 audio_state = Some(AudioTrackState {
                     pcm: conformed,
@@ -1179,21 +1238,28 @@ impl WmfEncoder {
             let mut bytes = Vec::with_capacity(chunk_frames * ch * 2);
             for frame in start..start + chunk_frames {
                 for c in 0..ch {
-                    let sample = state.pcm.samples.get(frame * ch + c).copied().unwrap_or(0.0);
+                    let sample = state
+                        .pcm
+                        .samples
+                        .get(frame * ch + c)
+                        .copied()
+                        .unwrap_or(0.0);
                     let scaled = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
                     bytes.extend_from_slice(&scaled.to_le_bytes());
                 }
             }
             let sample = make_sample(&bytes)?;
-            let time = (start as i64).saturating_mul(REFERENCE_TIME_PER_SECOND) / i64::from(state.rate.max(1));
-            let duration = (chunk_frames as i64).saturating_mul(REFERENCE_TIME_PER_SECOND) / i64::from(state.rate.max(1));
+            let time = (start as i64).saturating_mul(REFERENCE_TIME_PER_SECOND)
+                / i64::from(state.rate.max(1));
+            let duration = (chunk_frames as i64).saturating_mul(REFERENCE_TIME_PER_SECOND)
+                / i64::from(state.rate.max(1));
             unsafe {
                 sample
                     .SetSampleTime(time)
                     .map_err(|e| ExportError::Encoder(map_hresult("SetSampleTime(audio)", e)))?;
-                sample
-                    .SetSampleDuration(duration)
-                    .map_err(|e| ExportError::Encoder(map_hresult("SetSampleDuration(audio)", e)))?;
+                sample.SetSampleDuration(duration).map_err(|e| {
+                    ExportError::Encoder(map_hresult("SetSampleDuration(audio)", e))
+                })?;
                 self.writer
                     .WriteSample(stream, &sample)
                     .map_err(|e| ExportError::Encoder(map_hresult("WriteSample(audio)", e)))?;
@@ -1246,7 +1312,8 @@ impl FrameEncoder for WmfEncoder {
             return Err(ExportError::Encoder("no frames were written".to_owned()));
         }
         if let Some(state) = &self.audio {
-            let end = ((self.frames_written as f64 / f64::from(self.fps.max(1))) * f64::from(state.rate)) as usize;
+            let end = ((self.frames_written as f64 / f64::from(self.fps.max(1)))
+                * f64::from(state.rate)) as usize;
             self.write_audio_until(end)?;
         }
         self.finished = true;

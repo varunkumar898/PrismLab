@@ -39,7 +39,9 @@ impl DeliverPageState {
     pub fn new() -> Self {
         Self {
             file_name: "Untitled".to_owned(),
-            location: nle_core::paths::default_export_dir().to_string_lossy().into_owned(),
+            location: nle_core::paths::default_export_dir()
+                .to_string_lossy()
+                .into_owned(),
             settings_tab: 0,
             container: ContainerFormat::Mp4,
             codec: CodecFamily::H264,
@@ -73,7 +75,11 @@ pub fn draw_deliver_toolbar(ui: &mut egui::Ui, snap: &EditorSnapshot) {
                 .selectable_label(true, "Render Queue")
                 .on_hover_text("Queued export jobs");
             ui.separator();
-            ui.label(egui::RichText::new(&snap.project.name).size(11.0_f32).color(theme::TEXT_SECONDARY));
+            ui.label(
+                egui::RichText::new(&snap.project.name)
+                    .size(11.0_f32)
+                    .color(theme::TEXT_SECONDARY),
+            );
         });
     });
 }
@@ -107,7 +113,8 @@ pub fn draw_deliver_page(
 ) {
     let avail = ui.available_size();
     let left_w = (avail.x * state.left_ratio).clamp(210.0_f32, (avail.x * 0.42_f32).max(240.0_f32));
-    let right_w = (avail.x * state.right_ratio).clamp(170.0_f32, (avail.x * 0.36_f32).max(190.0_f32));
+    let right_w =
+        (avail.x * state.right_ratio).clamp(170.0_f32, (avail.x * 0.36_f32).max(190.0_f32));
     let mid_w = (avail.x - left_w - right_w - 12.0_f32).max(220.0_f32);
 
     ui.horizontal(|ui| {
@@ -502,7 +509,8 @@ fn draw_v_splitter(ui: &mut egui::Ui, height: f32, mut on_drag: impl FnMut(f32))
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(5.0_f32, height), Sense::drag());
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::ZERO, theme::BORDER_STRONG);
     }
     if resp.dragged() {
         on_drag(resp.drag_delta().x);
@@ -513,7 +521,8 @@ fn draw_h_splitter(ui: &mut egui::Ui, width: f32, mut on_drag: impl FnMut(f32)) 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 5.0_f32), Sense::drag());
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-        ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::BORDER_STRONG);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::ZERO, theme::BORDER_STRONG);
     }
     if resp.dragged() {
         on_drag(resp.drag_delta().y);

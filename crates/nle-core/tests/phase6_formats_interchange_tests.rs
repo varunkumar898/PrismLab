@@ -87,14 +87,20 @@ fn raster_image_formats_roundtrip_through_memory_and_files()
         let bytes = fs::read(&path)?;
         assert!(!bytes.is_empty(), "{ext} encode produced no bytes");
         assert_eq!(ImageFormat::from_extension(ext), Some(format));
-        assert_eq!(ImageFormat::from_extension(&ext.to_ascii_uppercase()), Some(format));
+        assert_eq!(
+            ImageFormat::from_extension(&ext.to_ascii_uppercase()),
+            Some(format)
+        );
         assert!(!format.label().is_empty());
         let from_memory = decode_image_bytes(&bytes, format)?;
         assert_eq!((from_memory.width, from_memory.height), (12, 8));
         let from_disk = load_image_file(&path)?;
         assert_eq!(from_memory, from_disk);
         let diff = max_channel_diff(&image, &from_disk);
-        assert!(diff <= tolerance, "{ext} roundtrip diff {diff} exceeds {tolerance}");
+        assert!(
+            diff <= tolerance,
+            "{ext} roundtrip diff {diff} exceeds {tolerance}"
+        );
         if tolerance == 0 {
             assert_eq!(from_disk, image, "{ext} must be lossless");
         }
@@ -102,10 +108,17 @@ fn raster_image_formats_roundtrip_through_memory_and_files()
         assert!(from_disk.data.chunks_exact(4).all(|px| px[3] == 255));
     }
     // Alternate extensions and RAW aliases are recognised; unknown ones are rejected.
-    assert_eq!(ImageFormat::from_extension(".JPEG"), Some(ImageFormat::Jpeg));
+    assert_eq!(
+        ImageFormat::from_extension(".JPEG"),
+        Some(ImageFormat::Jpeg)
+    );
     assert_eq!(ImageFormat::from_extension("tif"), Some(ImageFormat::Tiff));
     for raw_ext in ["raw", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2"] {
-        assert_eq!(ImageFormat::from_extension(raw_ext), Some(ImageFormat::Raw), "{raw_ext}");
+        assert_eq!(
+            ImageFormat::from_extension(raw_ext),
+            Some(ImageFormat::Raw),
+            "{raw_ext}"
+        );
     }
     assert_eq!(ImageFormat::from_extension("bmp"), None);
     assert_eq!(ImageFormat::from_extension(""), None);
@@ -185,8 +198,16 @@ fn openexr_roundtrip_preserves_hdr_half_floats_and_rejects_bad_files()
             );
         }
     }
-    assert!(decoded.pixel(0, 0)[0] > 1.9, "HDR value must not be clamped: {:?}", decoded.pixel(0, 0));
-    assert_eq!(decoded.pixel(9, 9), [0.0; 4], "out-of-bounds EXR pixel reads as zero");
+    assert!(
+        decoded.pixel(0, 0)[0] > 1.9,
+        "HDR value must not be clamped: {:?}",
+        decoded.pixel(0, 0)
+    );
+    assert_eq!(
+        decoded.pixel(9, 9),
+        [0.0; 4],
+        "out-of-bounds EXR pixel reads as zero"
+    );
 
     // RGBA8 -> EXR -> RGBA8 roundtrip goes through sRGB->linear->HALF->sRGB and stays close.
     let image = pattern_image();
@@ -194,7 +215,10 @@ fn openexr_roundtrip_preserves_hdr_half_floats_and_rejects_bad_files()
     let round = exr_to_rgba(&decode_exr(&exr_bytes)?);
     assert_eq!((round.width, round.height), (image.width, image.height));
     let diff = max_channel_diff(&image, &round);
-    assert!(diff <= 3, "RGBA8<->EXR roundtrip drifted by {diff} code values");
+    assert!(
+        diff <= 3,
+        "RGBA8<->EXR roundtrip drifted by {diff} code values"
+    );
     let via_decode = decode_image_bytes(&exr_bytes, ImageFormat::Exr)?;
     assert_eq!(via_decode, round);
 
@@ -214,10 +238,16 @@ fn openexr_roundtrip_preserves_hdr_half_floats_and_rejects_bad_files()
     assert!(matches!(decode_exr(&bad_magic), Err(ImageError::Decode(_))));
     let mut bad_version = exr_bytes.clone();
     bad_version[4] = 3;
-    assert!(matches!(decode_exr(&bad_version), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_exr(&bad_version),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut tiled = exr_bytes.clone();
     tiled[5] = 0x02;
-    assert!(matches!(decode_exr(&tiled), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_exr(&tiled),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut deep = exr_bytes.clone();
     deep[5] = 0x08;
     assert!(matches!(decode_exr(&deep), Err(ImageError::Unsupported(_))));
@@ -231,7 +261,10 @@ fn openexr_roundtrip_preserves_hdr_half_floats_and_rejects_bad_files()
     // The first attribute starts at byte 8: name("channels\0") + type("chlist\0") + i32 size.
     let size_offset = 8 + "channels".len() + 1 + "chlist".len() + 1;
     negative_attr[size_offset..size_offset + 4].copy_from_slice(&(-1_i32).to_le_bytes());
-    assert!(matches!(decode_exr(&negative_attr), Err(ImageError::Decode(_))));
+    assert!(matches!(
+        decode_exr(&negative_attr),
+        Err(ImageError::Decode(_))
+    ));
     // Unsupported compression id (RLE = 1).
     let comp_pos = exr_bytes
         .windows(b"compression".len())
@@ -240,7 +273,10 @@ fn openexr_roundtrip_preserves_hdr_half_floats_and_rejects_bad_files()
     let mut compressed = exr_bytes.clone();
     let value_pos = comp_pos + "compression".len() + 1 + "compression".len() + 1 + 4;
     compressed[value_pos] = 1;
-    assert!(matches!(decode_exr(&compressed), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_exr(&compressed),
+        Err(ImageError::Unsupported(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -253,16 +289,28 @@ fn dpx_rgb10_roundtrip_header_and_malformed_cases() -> Result<(), Box<dyn std::e
     // Fixed 2048-byte header + 4 bytes per pixel.
     assert_eq!(bytes.len(), 2048 + 12 * 8 * 4);
     assert_eq!(&bytes[0..4], b"SDPX");
-    assert_eq!(u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 2048);
+    assert_eq!(
+        u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        2048
+    );
     assert_eq!(u16::from_be_bytes([bytes[770], bytes[771]]), 1);
-    assert_eq!(u32::from_be_bytes([bytes[772], bytes[773], bytes[774], bytes[775]]), 12);
-    assert_eq!(u32::from_be_bytes([bytes[776], bytes[777], bytes[778], bytes[779]]), 8);
+    assert_eq!(
+        u32::from_be_bytes([bytes[772], bytes[773], bytes[774], bytes[775]]),
+        12
+    );
+    assert_eq!(
+        u32::from_be_bytes([bytes[776], bytes[777], bytes[778], bytes[779]]),
+        8
+    );
     assert_eq!(bytes[836], 50);
     assert_eq!(bytes[839], 10);
     assert_eq!(u16::from_be_bytes([bytes[840], bytes[841]]), 1);
 
     let decoded = decode_dpx(&bytes)?;
-    assert_eq!(decoded, image, "DPX 10-bit roundtrip must be lossless for 8-bit sources");
+    assert_eq!(
+        decoded, image,
+        "DPX 10-bit roundtrip must be lossless for 8-bit sources"
+    );
     let via_decode = decode_image_bytes(&bytes, ImageFormat::Dpx)?;
     assert_eq!(via_decode, image);
 
@@ -275,31 +323,52 @@ fn dpx_rgb10_roundtrip_header_and_malformed_cases() -> Result<(), Box<dyn std::e
 
     // Malformed headers / unsupported variants.
     assert!(matches!(decode_dpx(&[]), Err(ImageError::Decode(_))));
-    assert!(matches!(decode_dpx(&[0_u8; 100]), Err(ImageError::Decode(_))));
+    assert!(matches!(
+        decode_dpx(&[0_u8; 100]),
+        Err(ImageError::Decode(_))
+    ));
     let mut bad_magic = bytes.clone();
     bad_magic[0..4].copy_from_slice(b"XXXX");
     assert!(matches!(decode_dpx(&bad_magic), Err(ImageError::Decode(_))));
     let mut bad_desc = bytes.clone();
     bad_desc[836] = 51;
-    assert!(matches!(decode_dpx(&bad_desc), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_dpx(&bad_desc),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut bad_bits = bytes.clone();
     bad_bits[839] = 8;
-    assert!(matches!(decode_dpx(&bad_bits), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_dpx(&bad_bits),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut bad_pack = bytes.clone();
     bad_pack[840..842].copy_from_slice(&2_u16.to_be_bytes());
-    assert!(matches!(decode_dpx(&bad_pack), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_dpx(&bad_pack),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut two_elements = bytes.clone();
     two_elements[770..772].copy_from_slice(&2_u16.to_be_bytes());
-    assert!(matches!(decode_dpx(&two_elements), Err(ImageError::Unsupported(_))));
+    assert!(matches!(
+        decode_dpx(&two_elements),
+        Err(ImageError::Unsupported(_))
+    ));
     let mut zero_width = bytes.clone();
     zero_width[772..776].copy_from_slice(&0_u32.to_be_bytes());
-    assert!(matches!(decode_dpx(&zero_width), Err(ImageError::InvalidDimensions { .. })));
+    assert!(matches!(
+        decode_dpx(&zero_width),
+        Err(ImageError::InvalidDimensions { .. })
+    ));
     let mut truncated = bytes.clone();
     truncated.truncate(bytes.len() - 1);
     assert!(matches!(decode_dpx(&truncated), Err(ImageError::Decode(_))));
     let mut bad_offset = bytes.clone();
     bad_offset[4..8].copy_from_slice(&(u32::MAX / 2).to_be_bytes());
-    assert!(matches!(decode_dpx(&bad_offset), Err(ImageError::Decode(_))));
+    assert!(matches!(
+        decode_dpx(&bad_offset),
+        Err(ImageError::Decode(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -328,7 +397,10 @@ fn srt_webvtt_and_ass_parse_export_and_lookup() {
     assert!(vtt_text.contains("00:00:01.000 --> 00:00:03.500"));
     assert_eq!(parse_webvtt(&vtt_text).expect("WebVTT reparse"), srt);
     // Caption format dispatch.
-    assert_eq!(parse_captions(sample_srt(), CaptionFormat::Srt).expect("dispatch srt"), srt);
+    assert_eq!(
+        parse_captions(sample_srt(), CaptionFormat::Srt).expect("dispatch srt"),
+        srt
+    );
     assert_eq!(
         parse_captions(&vtt_text, CaptionFormat::WebVtt).expect("dispatch vtt"),
         srt
@@ -360,39 +432,79 @@ fn srt_webvtt_and_ass_parse_export_and_lookup() {
     // Export -> reparse keeps centisecond-accurate timings and newline text.
     let exported_ass = export_ass(&ass_track);
     assert!(exported_ass.contains("[Events]"));
-    assert!(exported_ass.contains("Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,Hello\\NWorld now"));
+    assert!(
+        exported_ass
+            .contains("Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,Hello\\NWorld now")
+    );
     let reparsed_ass = parse_ass(&exported_ass).expect("exported ASS reparses");
     assert_eq!(reparsed_ass, ass_track);
-    assert_eq!(parse_captions(&exported_ass, CaptionFormat::Ass).expect("dispatch ass"), ass_track);
+    assert_eq!(
+        parse_captions(&exported_ass, CaptionFormat::Ass).expect("dispatch ass"),
+        ass_track
+    );
     // Custom Format column order (Text before Start/End, extra column ignored).
     let custom = "[Events]\nFormat: Layer, Style, Text, Start, End\nDialogue: 0,Default,Reordered,0:00:02.00,0:00:02.50\n";
     let custom_track = parse_ass(custom).expect("custom ASS Format parses");
     assert_eq!(custom_track.cues.len(), 1);
     assert_eq!(custom_track.cues[0].text, "Reordered");
-    assert_eq!((custom_track.cues[0].start_ms, custom_track.cues[0].end_ms), (2_000, 2_500));
+    assert_eq!(
+        (custom_track.cues[0].start_ms, custom_track.cues[0].end_ms),
+        (2_000, 2_500)
+    );
     // ASS file with no [Events] section or unknown sections parses as an empty track.
-    assert!(parse_ass("[Script Info]\nTitle: x\n").expect("empty ASS").cues.is_empty());
+    assert!(
+        parse_ass("[Script Info]\nTitle: x\n")
+            .expect("empty ASS")
+            .cues
+            .is_empty()
+    );
 
     // Empty documents are valid and yield no cues.
     assert!(parse_srt("").expect("empty SRT").cues.is_empty());
     assert!(parse_srt("\n\n").expect("blank SRT").cues.is_empty());
-    assert!(parse_webvtt("WEBVTT\n\n").expect("empty WebVTT").cues.is_empty());
+    assert!(
+        parse_webvtt("WEBVTT\n\n")
+            .expect("empty WebVTT")
+            .cues
+            .is_empty()
+    );
     assert!(parse_ass("").expect("empty ASS").cues.is_empty());
 
     // Half-open [start, end) lookup and frame conversion.
     assert_eq!(srt.lookup(0), None);
     assert_eq!(srt.lookup(999), None);
-    assert_eq!(srt.lookup(1_000).map(|c| c.text.as_str()), Some("PrismLab sample caption"));
-    assert_eq!(srt.lookup(3_499).map(|c| c.text.as_str()), Some("PrismLab sample caption"));
+    assert_eq!(
+        srt.lookup(1_000).map(|c| c.text.as_str()),
+        Some("PrismLab sample caption")
+    );
+    assert_eq!(
+        srt.lookup(3_499).map(|c| c.text.as_str()),
+        Some("PrismLab sample caption")
+    );
     assert_eq!(srt.lookup(3_500), None);
-    assert_eq!(srt.lookup(4_000).map(|c| c.text.as_str()), Some("Second line\nwith wrap"));
-    assert_eq!(srt.lookup(5_999).map(|c| c.text.as_str()), Some("Second line\nwith wrap"));
+    assert_eq!(
+        srt.lookup(4_000).map(|c| c.text.as_str()),
+        Some("Second line\nwith wrap")
+    );
+    assert_eq!(
+        srt.lookup(5_999).map(|c| c.text.as_str()),
+        Some("Second line\nwith wrap")
+    );
     assert_eq!(srt.lookup(6_000), None);
     assert_eq!(srt.lookup_frame(0, 24), None);
-    assert_eq!(srt.lookup_frame(24, 24).map(|c| c.text.as_str()), Some("PrismLab sample caption"));
-    assert_eq!(srt.lookup_frame(83, 24).map(|c| c.text.as_str()), Some("PrismLab sample caption"));
+    assert_eq!(
+        srt.lookup_frame(24, 24).map(|c| c.text.as_str()),
+        Some("PrismLab sample caption")
+    );
+    assert_eq!(
+        srt.lookup_frame(83, 24).map(|c| c.text.as_str()),
+        Some("PrismLab sample caption")
+    );
     assert_eq!(srt.lookup_frame(84, 24), None);
-    assert_eq!(srt.lookup_frame(96, 24).map(|c| c.text.as_str()), Some("Second line\nwith wrap"));
+    assert_eq!(
+        srt.lookup_frame(96, 24).map(|c| c.text.as_str()),
+        Some("Second line\nwith wrap")
+    );
     assert_eq!(srt.lookup_frame(-1, 24), None);
     assert_eq!(srt.lookup_frame(24, 0), None);
     // Zero-length cue is never active under half-open semantics.
@@ -434,8 +546,14 @@ fn caption_parsers_reject_malformed_and_oversized_inputs() {
         );
     }
     // WebVTT requires the WEBVTT header as the first non-empty line.
-    assert!(matches!(parse_webvtt("00:00:00.000 --> 00:00:01.000\nx\n"), Err(CaptionError::Syntax { .. })));
-    assert!(matches!(parse_webvtt("hello\n\n00:00:00.000 --> 00:00:01.000\nx\n"), Err(CaptionError::Syntax { .. })));
+    assert!(matches!(
+        parse_webvtt("00:00:00.000 --> 00:00:01.000\nx\n"),
+        Err(CaptionError::Syntax { .. })
+    ));
+    assert!(matches!(
+        parse_webvtt("hello\n\n00:00:00.000 --> 00:00:01.000\nx\n"),
+        Err(CaptionError::Syntax { .. })
+    ));
     assert!(matches!(
         parse_webvtt("WEBVTT\n\n00:00:02.000 --> 00:00:01.000\nx\n"),
         Err(CaptionError::InvalidRange { .. })
@@ -456,14 +574,20 @@ fn caption_parsers_reject_malformed_and_oversized_inputs() {
     // Cue text over the per-cue character limit.
     let huge_text = "a".repeat(MAX_CAPTION_TEXT_CHARS + 1);
     let huge_cue = format!("1\n00:00:00,000 --> 00:00:01,000\n{huge_text}\n");
-    assert!(matches!(parse_srt(&huge_cue), Err(CaptionError::Syntax { .. })));
+    assert!(matches!(
+        parse_srt(&huge_cue),
+        Err(CaptionError::Syntax { .. })
+    ));
     // Cue count over MAX_CAPTION_CUES.
     let mut too_many = String::with_capacity((MAX_CAPTION_CUES + 1) * 38);
     for _ in 0..=MAX_CAPTION_CUES {
         too_many.push_str("00:00:00,000 --> 00:00:00,001\nx\n\n");
     }
     assert!(too_many.len() < MAX_CAPTION_BYTES);
-    assert!(matches!(parse_srt(&too_many), Err(CaptionError::TooManyCues)));
+    assert!(matches!(
+        parse_srt(&too_many),
+        Err(CaptionError::TooManyCues)
+    ));
     // Whole-file byte limit.
     let oversized = " ".repeat(MAX_CAPTION_BYTES + 1);
     assert!(matches!(
@@ -499,7 +623,10 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
             p[0] > 180 && p[1] > 180 && p[2] > 180
         })
         .count();
-    assert!(text_pixels > 20, "expected rendered text glyph pixels, got {text_pixels}");
+    assert!(
+        text_pixels > 20,
+        "expected rendered text glyph pixels, got {text_pixels}"
+    );
 
     // Transparent canvas with shapes and viewBox scaling (10x10 user units -> 20x20 pixels).
     let flat = render_svg(
@@ -517,12 +644,19 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
     assert_eq!(shape_mix.pixel(30, 10), [0, 255, 0, 255]);
     assert_eq!(shape_mix.pixel(20, 30), [255, 255, 255, 255]);
     assert_eq!(shape_mix.pixel(10, 37), [255, 255, 0, 255]);
-    assert_eq!(shape_mix.pixel(0, 0)[3], 0, "unpainted SVG pixels stay transparent");
+    assert_eq!(
+        shape_mix.pixel(0, 0)[3],
+        0,
+        "unpainted SVG pixels stay transparent"
+    );
 
     // Unsafe or malformed SVG subsets are rejected, not silently rendered.
     for (bad, expected) in [
         ("<svg><script>alert(1)</script></svg>", "unsafe"),
-        ("<svg><foreignObject><div>x</div></foreignObject></svg>", "unsafe"),
+        (
+            "<svg><foreignObject><div>x</div></foreignObject></svg>",
+            "unsafe",
+        ),
         ("<svg><image href=\"file:///etc/passwd\"/></svg>", "unsafe"),
         ("<svg><use href=\"#x\"/></svg>", "unsafe"),
         ("<rect width=\"10\" height=\"10\"/>", "noroot"),
@@ -530,7 +664,10 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
         ("", "noroot"),
     ] {
         let result = render_svg(bad, 32, 32);
-        assert!(result.is_err(), "bad SVG ({expected}) unexpectedly rendered: {bad}");
+        assert!(
+            result.is_err(),
+            "bad SVG ({expected}) unexpectedly rendered: {bad}"
+        );
     }
     assert!(matches!(
         render_svg("<svg><script>alert(1)</script></svg>", 32, 32),
@@ -540,7 +677,10 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
         render_svg("<rect/>", 32, 32),
         Err(TitleError::Xml(_))
     ));
-    assert!(matches!(render_svg(sample_svg(), 0, 90), Err(TitleError::InvalidDimensions(0, 90))));
+    assert!(matches!(
+        render_svg(sample_svg(), 0, 90),
+        Err(TitleError::InvalidDimensions(0, 90))
+    ));
     assert!(matches!(
         render_svg(sample_svg(), 4097, 90),
         Err(TitleError::InvalidDimensions(4097, 90))
@@ -551,9 +691,16 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
     assert_eq!((lottie.width, lottie.height), (160, 90));
     assert_eq!(lottie.pixel(0, 0), [16, 32, 48, 255]);
     let center = lottie.pixel(80, 45);
-    assert!(center[1] > 180 && center[0] < 80 && center[2] > 100, "center {center:?}");
+    assert!(
+        center[1] > 180 && center[0] < 80 && center[2] > 100,
+        "center {center:?}"
+    );
     assert_eq!(center[3], 255);
-    assert_eq!(lottie.pixel(5, 5), [16, 32, 48, 255], "outside the shape shows background");
+    assert_eq!(
+        lottie.pixel(5, 5),
+        [16, 32, 48, 255],
+        "outside the shape shows background"
+    );
     // Empty layer list is a valid transparent frame.
     let empty = render_lottie("{\"w\":10,\"h\":10,\"layers\":[]}", 10, 10)?;
     assert!(empty.data.iter().all(|&b| b == 0));
@@ -562,11 +709,26 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
         render_lottie("{\"w\":10,\"h\":10,\"layers\":[{\"ty\":2}]}", 10, 10),
         Err(TitleError::Unsupported(_))
     ));
-    assert!(matches!(render_lottie("{ not json", 10, 10), Err(TitleError::Json(_))));
-    assert!(matches!(render_lottie("{\"w\":10,\"h\":10}", 10, 10), Err(TitleError::Json(_))));
-    assert!(matches!(render_lottie("[]", 10, 10), Err(TitleError::Json(_))));
-    assert!(matches!(render_lottie(sample_lottie(), 0, 10), Err(TitleError::InvalidDimensions(0, 10))));
-    assert!(matches!(render_lottie(sample_lottie(), 10, 5000), Err(TitleError::InvalidDimensions(10, 5000))));
+    assert!(matches!(
+        render_lottie("{ not json", 10, 10),
+        Err(TitleError::Json(_))
+    ));
+    assert!(matches!(
+        render_lottie("{\"w\":10,\"h\":10}", 10, 10),
+        Err(TitleError::Json(_))
+    ));
+    assert!(matches!(
+        render_lottie("[]", 10, 10),
+        Err(TitleError::Json(_))
+    ));
+    assert!(matches!(
+        render_lottie(sample_lottie(), 0, 10),
+        Err(TitleError::InvalidDimensions(0, 10))
+    ));
+    assert!(matches!(
+        render_lottie(sample_lottie(), 10, 5000),
+        Err(TitleError::InvalidDimensions(10, 5000))
+    ));
 
     // File loaders apply size limits and surface I/O errors.
     let dir = temp_dir("titles")?;
@@ -576,13 +738,28 @@ fn svg_and_lottie_titles_rasterize_and_reject_unsafe_markup()
     let lottie_path = dir.join("title.json");
     fs::write(&lottie_path, sample_lottie())?;
     assert_eq!(load_lottie_file(&lottie_path, 160, 90)?, lottie);
-    assert!(matches!(load_svg_file(&dir.join("missing.svg"), 16, 16), Err(TitleError::Io(_))));
-    assert!(matches!(load_lottie_file(&dir.join("missing.json"), 16, 16), Err(TitleError::Io(_))));
+    assert!(matches!(
+        load_svg_file(&dir.join("missing.svg"), 16, 16),
+        Err(TitleError::Io(_))
+    ));
+    assert!(matches!(
+        load_lottie_file(&dir.join("missing.json"), 16, 16),
+        Err(TitleError::Io(_))
+    ));
     let big_svg = dir.join("big.svg");
     fs::write(&big_svg, vec![b' '; 4 * 1024 * 1024 + 1])?;
-    assert!(matches!(load_svg_file(&big_svg, 16, 16), Err(TitleError::TooLarge(_))));
-    assert!(matches!(render_svg(&" ".repeat(4 * 1024 * 1024 + 1), 16, 16), Err(TitleError::TooLarge(_))));
-    assert!(matches!(render_lottie(&" ".repeat(4 * 1024 * 1024 + 1), 16, 16), Err(TitleError::TooLarge(_))));
+    assert!(matches!(
+        load_svg_file(&big_svg, 16, 16),
+        Err(TitleError::TooLarge(_))
+    ));
+    assert!(matches!(
+        render_svg(&" ".repeat(4 * 1024 * 1024 + 1), 16, 16),
+        Err(TitleError::TooLarge(_))
+    ));
+    assert!(matches!(
+        render_lottie(&" ".repeat(4 * 1024 * 1024 + 1), 16, 16),
+        Err(TitleError::TooLarge(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -627,7 +804,8 @@ fn build_test_font(entries: &[(u16, &str)]) -> Vec<u8> {
 }
 
 #[test]
-fn font_metadata_extracts_license_and_warns_when_unclear() -> Result<(), Box<dyn std::error::Error>> {
+fn font_metadata_extracts_license_and_warns_when_unclear() -> Result<(), Box<dyn std::error::Error>>
+{
     // Open-licensed font: all five name IDs parsed, no review warning.
     let font = build_test_font(&[
         (0, "Copyright 2026 Prism Test Authors"),
@@ -651,7 +829,10 @@ fn font_metadata_extracts_license_and_warns_when_unclear() -> Result<(), Box<dyn
     assert!(unlicensed.license.is_empty());
     assert!(unlicensed.requires_license_review);
     let warning = unlicensed.license_warning().unwrap_or_default();
-    assert!(warning.contains("Mystery Font") && warning.contains("no embedded license"), "{warning}");
+    assert!(
+        warning.contains("Mystery Font") && warning.contains("no embedded license"),
+        "{warning}"
+    );
     // Missing family falls back to full name.
     let no_family = parse_font_metadata(&build_test_font(&[(4, "Only Full Name")]))?;
     assert_eq!(no_family.family, "Only Full Name");
@@ -666,28 +847,49 @@ fn font_metadata_extracts_license_and_warns_when_unclear() -> Result<(), Box<dyn
         let meta = parse_font_metadata(&build_test_font(&[(1, "Restricted"), (13, text)]))?;
         assert!(meta.requires_license_review, "'{text}' must require review");
         let warning = meta.license_warning().unwrap_or_default();
-        assert!(warning.contains("Restricted") && warning.contains("not confirmed open"), "{warning}");
+        assert!(
+            warning.contains("Restricted") && warning.contains("not confirmed open"),
+            "{warning}"
+        );
     }
 
     // Malformed fonts.
     assert!(matches!(parse_font_metadata(&[]), Err(TitleError::Font(_))));
-    assert!(matches!(parse_font_metadata(&font[..8]), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&font[..8]),
+        Err(TitleError::Font(_))
+    ));
     let mut bad_sig = font.clone();
     bad_sig[0..4].copy_from_slice(b"XXXX");
-    assert!(matches!(parse_font_metadata(&bad_sig), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&bad_sig),
+        Err(TitleError::Font(_))
+    ));
     let mut no_name_table = font.clone();
     no_name_table[12..16].copy_from_slice(b"cmap");
-    assert!(matches!(parse_font_metadata(&no_name_table), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&no_name_table),
+        Err(TitleError::Font(_))
+    ));
     let mut truncated_dir = font.clone();
     truncated_dir.truncate(16);
-    assert!(matches!(parse_font_metadata(&truncated_dir), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&truncated_dir),
+        Err(TitleError::Font(_))
+    ));
     let mut out_of_bounds = font.clone();
     let len = out_of_bounds.len();
     out_of_bounds[20..24].copy_from_slice(&(len as u32 + 100).to_be_bytes());
-    assert!(matches!(parse_font_metadata(&out_of_bounds), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&out_of_bounds),
+        Err(TitleError::Font(_))
+    ));
     let mut too_many_tables = font.clone();
     too_many_tables[4..6].copy_from_slice(&600_u16.to_be_bytes());
-    assert!(matches!(parse_font_metadata(&too_many_tables), Err(TitleError::Font(_))));
+    assert!(matches!(
+        parse_font_metadata(&too_many_tables),
+        Err(TitleError::Font(_))
+    ));
     // A name table with count larger than the available records stops cleanly.
     let mut truncated_count = font.clone();
     let count_pos = 28 + 2;
@@ -700,7 +902,10 @@ fn font_metadata_extracts_license_and_warns_when_unclear() -> Result<(), Box<dyn
     let font_path = dir.join("test.ttf");
     fs::write(&font_path, &font)?;
     assert_eq!(load_font_metadata(&font_path)?, meta);
-    assert!(matches!(load_font_metadata(&dir.join("missing.ttf")), Err(TitleError::Io(_))));
+    assert!(matches!(
+        load_font_metadata(&dir.join("missing.ttf")),
+        Err(TitleError::Io(_))
+    ));
 
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -744,34 +949,55 @@ fn edl_fcpxml_otio_interchange_roundtrips_and_aaf_is_explicitly_unsupported()
     assert!(empty.events.is_empty());
 
     // Malformed EDLs are rejected with line numbers.
-    assert!(matches!(parse_edl(sample_edl(), 0), Err(InterchangeError::Syntax { line: 0, .. })));
+    assert!(matches!(
+        parse_edl(sample_edl(), 0),
+        Err(InterchangeError::Syntax { line: 0, .. })
+    ));
     assert!(matches!(
         parse_edl("001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00\n", 24),
         Err(InterchangeError::Syntax { .. })
     ));
     assert!(matches!(
-        parse_edl("001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n", 0),
+        parse_edl(
+            "001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n",
+            0
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     assert!(matches!(
-        parse_edl("1x AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n", 24),
+        parse_edl(
+            "1x AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n",
+            24
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     assert!(matches!(
-        parse_edl("001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:60:00\n", 24),
+        parse_edl(
+            "001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:60:00\n",
+            24
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     assert!(matches!(
-        parse_edl("001 AX V C 00:00:02:00 00:00:01:00 00:00:00:00 00:00:01:00\n", 24),
+        parse_edl(
+            "001 AX V C 00:00:02:00 00:00:01:00 00:00:00:00 00:00:01:00\n",
+            24
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     assert!(matches!(
-        parse_edl("001 AX V C 00:00:00:00 00:00:01:00 00:00:02:00 00:00:01:00\n", 24),
+        parse_edl(
+            "001 AX V C 00:00:00:00 00:00:01:00 00:00:02:00 00:00:01:00\n",
+            24
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     // Timecodes with a frame field >= fps are invalid.
     assert!(matches!(
-        parse_edl("001 AX V C 00:00:00:24 00:00:01:00 00:00:00:00 00:00:01:00\n", 24),
+        parse_edl(
+            "001 AX V C 00:00:00:24 00:00:01:00 00:00:00:00 00:00:01:00\n",
+            24
+        ),
         Err(InterchangeError::Syntax { .. })
     ));
     // Oversized EDL text is rejected before parsing.
@@ -808,7 +1034,10 @@ fn edl_fcpxml_otio_interchange_roundtrips_and_aaf_is_explicitly_unsupported()
         assert_eq!(event.transition, "C");
         assert!(event.source_out >= event.source_in);
         assert!(event.record_out >= event.record_in);
-        assert_eq!(event.source_out - event.source_in, event.record_out - event.record_in);
+        assert_eq!(
+            event.source_out - event.source_in,
+            event.record_out - event.record_in
+        );
     }
 
     // FCPXML 1.9: well-formed XML, escaped names, and the expected structural elements.
@@ -852,7 +1081,9 @@ fn edl_fcpxml_otio_interchange_roundtrips_and_aaf_is_explicitly_unsupported()
     assert_eq!(parsed_json["name"], project.name);
     assert_eq!(parsed_json["tracks"]["OTIO_SCHEMA"], "Stack.1");
     assert_eq!(
-        parsed_json["tracks"]["children"].as_array().map_or(0, Vec::len),
+        parsed_json["tracks"]["children"]
+            .as_array()
+            .map_or(0, Vec::len),
         project.timeline.tracks.len()
     );
     let summary = import_otio_summary(&otio)?;
@@ -869,8 +1100,14 @@ fn edl_fcpxml_otio_interchange_roundtrips_and_aaf_is_explicitly_unsupported()
     assert_eq!(foreign.track_count, 2);
     assert_eq!(foreign.clip_count, 2);
     // Invalid OTIO documents.
-    assert!(matches!(import_otio_summary("not json"), Err(InterchangeError::Json(_))));
-    assert!(matches!(import_otio_summary("{}"), Err(InterchangeError::Unsupported(_))));
+    assert!(matches!(
+        import_otio_summary("not json"),
+        Err(InterchangeError::Json(_))
+    ));
+    assert!(matches!(
+        import_otio_summary("{}"),
+        Err(InterchangeError::Unsupported(_))
+    ));
     assert!(matches!(
         import_otio_summary(r#"{"OTIO_SCHEMA":"Clip.1"}"#),
         Err(InterchangeError::Unsupported(_))
@@ -883,7 +1120,10 @@ fn edl_fcpxml_otio_interchange_roundtrips_and_aaf_is_explicitly_unsupported()
     // AAF export is explicitly rejected instead of emitting an invalid file.
     match export_aaf(&project) {
         Err(InterchangeError::Unsupported(message)) => {
-            assert!(message.contains("AAF"), "message should name AAF: {message}");
+            assert!(
+                message.contains("AAF"),
+                "message should name AAF: {message}"
+            );
         }
         other => return Err(format!("expected AAF Unsupported error, got {other:?}").into()),
     }

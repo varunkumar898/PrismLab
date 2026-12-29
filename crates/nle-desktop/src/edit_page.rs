@@ -67,12 +67,7 @@ fn timeline_tc(tc: Timecode, drop_frame: bool, frame: i64) -> String {
 }
 
 /// Returns the longest prefix of `text` that fits `max_w`, appending an ellipsis when clipped.
-fn truncate_to_width(
-    painter: &egui::Painter,
-    text: &str,
-    font: FontId,
-    max_w: f32,
-) -> String {
+fn truncate_to_width(painter: &egui::Painter, text: &str, font: FontId, max_w: f32) -> String {
     if max_w <= 2.0_f32 || text.is_empty() {
         return String::new();
     }
@@ -1172,7 +1167,11 @@ pub fn draw_edit_page(
     let tl_w = (avail.x
         - param_w
         - mixer_w
-        - if state.show_parameters { 6.0_f32 } else { 0.0_f32 }
+        - if state.show_parameters {
+            6.0_f32
+        } else {
+            0.0_f32
+        }
         - if state.show_mixer { 6.0_f32 } else { 0.0_f32 })
     .max(240.0_f32);
 
@@ -1369,8 +1368,8 @@ pub fn draw_edit_page(
                 }
 
                 let row_top = rect.top() + ruler_h + 1.0_f32;
-                let row_h = ((lower_h - ruler_h - 2.0_f32) / tl.tracks.len().max(1) as f32)
-                    .max(42.0_f32);
+                let row_h =
+                    ((lower_h - ruler_h - 2.0_f32) / tl.tracks.len().max(1) as f32).max(42.0_f32);
                 let mut clicked_clip: Option<u64> = None;
                 let mut blade_frame: Option<i64> = None;
                 let mut toggle_mute: Option<u64> = None;
@@ -1449,15 +1448,11 @@ pub fn draw_edit_page(
                     let dots_y = ry + row_h - 14.0_f32;
                     let solo_slot = track.kind == TrackKind::Audio;
                     let lock_center = Pos2::new(
-                        rect.left()
-                            + hdr_w
-                            - if solo_slot { 70.0_f32 } else { 46.0_f32 },
+                        rect.left() + hdr_w - if solo_slot { 70.0_f32 } else { 46.0_f32 },
                         dots_y,
                     );
                     let mute_center = Pos2::new(
-                        rect.left()
-                            + hdr_w
-                            - if solo_slot { 46.0_f32 } else { 22.0_f32 },
+                        rect.left() + hdr_w - if solo_slot { 46.0_f32 } else { 22.0_f32 },
                         dots_y,
                     );
                     let lock_hit = Rect::from_center_size(lock_center, Vec2::splat(18.0_f32));
@@ -1498,8 +1493,7 @@ pub fn draw_edit_page(
                     }
                     if solo_slot {
                         let solo_center = Pos2::new(rect.left() + hdr_w - 22.0_f32, dots_y);
-                        let solo_hit =
-                            Rect::from_center_size(solo_center, Vec2::splat(18.0_f32));
+                        let solo_hit = Rect::from_center_size(solo_center, Vec2::splat(18.0_f32));
                         if round_dot_control(
                             ui,
                             ui.id().with(("edit_track_solo", track.id)),
@@ -1533,8 +1527,7 @@ pub fn draw_edit_page(
                         clips_txt
                     };
                     let meta_font = FontId::proportional(8.5_f32);
-                    let meta_w =
-                        hdr_w - 16.0_f32 - if solo_slot { 84.0_f32 } else { 60.0_f32 };
+                    let meta_w = hdr_w - 16.0_f32 - if solo_slot { 84.0_f32 } else { 60.0_f32 };
                     let clips_txt =
                         truncate_to_width(&p, &clips_txt, meta_font.clone(), meta_w.max(20.0_f32));
                     p.text(
@@ -1574,7 +1567,10 @@ pub fn draw_edit_page(
                                 Pos2::new(crect.left() + 1.0_f32, crect.top() + 0.5_f32),
                                 Pos2::new(crect.right() - 1.0_f32, crect.top() + 0.5_f32),
                             ],
-                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 55)),
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 55),
+                            ),
                         );
 
                         let bar_h = 15.0_f32;
@@ -1716,8 +1712,7 @@ pub fn draw_edit_page(
                             slot_x += 12.0_f32;
                         }
                         let dur_font = FontId::monospace(8.5_f32);
-                        let secs =
-                            (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
+                        let secs = (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
                         let dur_label = format!("{:02}:{:02}", secs / 60, secs % 60);
                         let dur_w = p
                             .layout_no_wrap(dur_label.clone(), dur_font.clone(), Color32::WHITE)
@@ -1777,8 +1772,7 @@ pub fn draw_edit_page(
                                 if let Some(pos) = cresp.interact_pointer_pos() {
                                     let ratio =
                                         ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
-                                    blade_frame =
-                                        Some((ratio * total_frames).round() as i64);
+                                    blade_frame = Some((ratio * total_frames).round() as i64);
                                 }
                             } else {
                                 clicked_clip = Some(clip.id);
@@ -1807,8 +1801,7 @@ pub fn draw_edit_page(
                 }
 
                 let ph_x = lane_left
-                    + ((tl.playhead_frame as f32 / total_frames) * lane_w)
-                        .clamp(0.0_f32, lane_w);
+                    + ((tl.playhead_frame as f32 / total_frames) * lane_w).clamp(0.0_f32, lane_w);
                 p.line_segment(
                     [
                         Pos2::new(ph_x, rect.top() + ruler_h),
@@ -2014,11 +2007,13 @@ pub fn draw_edit_page(
                                 ))
                                 .monospace()
                                 .size(FONT_META)
-                                .color(if ml > 0.01_f32 || mr > 0.01_f32 {
-                                    theme::ACCENT_GREEN
-                                } else {
-                                    theme::TEXT_MUTED
-                                }),
+                                .color(
+                                    if ml > 0.01_f32 || mr > 0.01_f32 {
+                                        theme::ACCENT_GREEN
+                                    } else {
+                                        theme::TEXT_MUTED
+                                    },
+                                ),
                             );
                         });
                 },
@@ -2055,7 +2050,8 @@ fn draw_kf_slider(
     let (glyph, color) = kf_marker(animated, at_key);
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 96.0_f32).clamp(60.0_f32, 170.0_f32);
+        ui.spacing_mut().slider_width =
+            (ui.available_width() - 96.0_f32).clamp(60.0_f32, 170.0_f32);
         let tip = if at_key {
             format!("Remove {label} keyframe at {local_frame}f")
         } else {
@@ -2138,15 +2134,11 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
             {
                 engine.toggle_selected_keyframe(key, value);
             }
-            ui.label(
-                egui::RichText::new(label)
-                    .size(9.5_f32)
-                    .color(if animated {
-                        theme::TEXT_PRIMARY
-                    } else {
-                        theme::TEXT_SECONDARY
-                    }),
-            );
+            ui.label(egui::RichText::new(label).size(9.5_f32).color(if animated {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(format!("{value:.2}"))
@@ -2351,7 +2343,10 @@ fn draw_viewer_transport_icon(
             let bottom = center.y + r * 0.88_f32;
             let x = center.x - r * 0.22_f32;
             painter.line_segment(
-                [Pos2::new(x - r * 0.18_f32, top), Pos2::new(x + r * 0.55_f32, top)],
+                [
+                    Pos2::new(x - r * 0.18_f32, top),
+                    Pos2::new(x + r * 0.55_f32, top),
+                ],
                 stroke,
             );
             painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
@@ -2377,7 +2372,10 @@ fn draw_viewer_transport_icon(
             let bottom = center.y + r * 0.88_f32;
             let x = center.x + r * 0.22_f32;
             painter.line_segment(
-                [Pos2::new(x - r * 0.55_f32, top), Pos2::new(x + r * 0.18_f32, top)],
+                [
+                    Pos2::new(x - r * 0.55_f32, top),
+                    Pos2::new(x + r * 0.18_f32, top),
+                ],
                 stroke,
             );
             painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
@@ -2557,7 +2555,9 @@ fn round_dot_control(
     radius: f32,
     tooltip: &str,
 ) -> egui::Response {
-    let resp = ui.interact(hit_rect, id, Sense::click()).on_hover_text(tooltip);
+    let resp = ui
+        .interact(hit_rect, id, Sense::click())
+        .on_hover_text(tooltip);
     let p = ui.painter();
     let c = hit_rect.center();
     if active {
@@ -2586,10 +2586,7 @@ fn round_dot_control(
         p.circle_stroke(
             c,
             radius + 1.5_f32,
-            Stroke::new(
-                0.8_f32,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 45),
-            ),
+            Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45)),
         );
     }
     resp

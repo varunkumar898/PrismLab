@@ -39,10 +39,16 @@ pub enum CaptionError {
 impl fmt::Display for CaptionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLarge { bytes, limit } => write!(f, "caption file is {bytes} bytes (limit {limit})"),
+            Self::TooLarge { bytes, limit } => {
+                write!(f, "caption file is {bytes} bytes (limit {limit})")
+            }
             Self::TooManyCues => write!(f, "caption file exceeds {MAX_CAPTION_CUES} cues"),
-            Self::Syntax { line, message } => write!(f, "caption syntax error on line {line}: {message}"),
-            Self::InvalidRange { line } => write!(f, "caption cue on line {line} ends before it starts"),
+            Self::Syntax { line, message } => {
+                write!(f, "caption syntax error on line {line}: {message}")
+            }
+            Self::InvalidRange { line } => {
+                write!(f, "caption cue on line {line} ends before it starts")
+            }
         }
     }
 }
@@ -51,10 +57,16 @@ impl std::error::Error for CaptionError {}
 
 fn parse_clock(value: &str, decimal_sep: char) -> Option<u64> {
     let normalized = value.trim().replace(decimal_sep, ".");
-    let (clock, frac) = normalized.split_once('.').unwrap_or((normalized.as_str(), "0"));
+    let (clock, frac) = normalized
+        .split_once('.')
+        .unwrap_or((normalized.as_str(), "0"));
     let parts: Vec<&str> = clock.split(':').collect();
     let (h, m, s) = match parts.as_slice() {
-        [h, m, s] => (h.parse::<u64>().ok()?, m.parse::<u64>().ok()?, s.parse::<u64>().ok()?),
+        [h, m, s] => (
+            h.parse::<u64>().ok()?,
+            m.parse::<u64>().ok()?,
+            s.parse::<u64>().ok()?,
+        ),
         [m, s] => (0, m.parse::<u64>().ok()?, s.parse::<u64>().ok()?),
         _ => return None,
     };
@@ -83,7 +95,13 @@ fn clean_caption_text(line: &str) -> String {
     line.trim().to_owned()
 }
 
-fn push_cue(track: &mut CaptionTrack, start: u64, end: u64, text: String, line: usize) -> Result<(), CaptionError> {
+fn push_cue(
+    track: &mut CaptionTrack,
+    start: u64,
+    end: u64,
+    text: String,
+    line: usize,
+) -> Result<(), CaptionError> {
     if end < start {
         return Err(CaptionError::InvalidRange { line });
     }
@@ -146,7 +164,9 @@ fn parse_time_coded(text: &str, vtt: bool) -> Result<CaptionTrack, CaptionError>
             i += 1;
             continue;
         }
-        if vtt && (line.starts_with("NOTE") || line.starts_with("STYLE") || line.starts_with("REGION")) {
+        if vtt
+            && (line.starts_with("NOTE") || line.starts_with("STYLE") || line.starts_with("REGION"))
+        {
             i += 1;
             while i < lines.len() && !lines[i].trim().is_empty() {
                 i += 1;
@@ -208,7 +228,9 @@ fn strip_ass_overrides(text: &str) -> String {
             _ => {}
         }
     }
-    out.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+    out.replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace("\\h", " ")
 }
 
 /// Parses ASS/SSA `[Events]` Dialogue lines, honoring the declared `Format:` column order.
@@ -247,8 +269,14 @@ pub fn parse_ass(text: &str) -> Result<CaptionTrack, CaptionError> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("Format:") {
-            let cols: Vec<String> = rest.split(',').map(|c| c.trim().to_ascii_lowercase()).collect();
-            if cols.iter().any(|c| c == "start") && cols.iter().any(|c| c == "end") && cols.iter().any(|c| c == "text") {
+            let cols: Vec<String> = rest
+                .split(',')
+                .map(|c| c.trim().to_ascii_lowercase())
+                .collect();
+            if cols.iter().any(|c| c == "start")
+                && cols.iter().any(|c| c == "end")
+                && cols.iter().any(|c| c == "text")
+            {
                 format = cols;
             }
             continue;
@@ -270,14 +298,18 @@ pub fn parse_ass(text: &str) -> Result<CaptionTrack, CaptionError> {
                 .position(|c| c == name)
                 .and_then(|i| fields.get(i).copied())
         };
-        let start = get("start").and_then(parse_ass_time).ok_or_else(|| CaptionError::Syntax {
-            line: line_no,
-            message: "invalid ASS start time".to_owned(),
-        })?;
-        let end = get("end").and_then(parse_ass_time).ok_or_else(|| CaptionError::Syntax {
-            line: line_no,
-            message: "invalid ASS end time".to_owned(),
-        })?;
+        let start = get("start")
+            .and_then(parse_ass_time)
+            .ok_or_else(|| CaptionError::Syntax {
+                line: line_no,
+                message: "invalid ASS start time".to_owned(),
+            })?;
+        let end = get("end")
+            .and_then(parse_ass_time)
+            .ok_or_else(|| CaptionError::Syntax {
+                line: line_no,
+                message: "invalid ASS end time".to_owned(),
+            })?;
         let cue_text = strip_ass_overrides(get("text").unwrap_or(""));
         push_cue(&mut track, start, end, cue_text, line_no)?;
     }

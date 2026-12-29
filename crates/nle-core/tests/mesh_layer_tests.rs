@@ -9,10 +9,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 fn temp_dir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "prismlab_mesh_{label}_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("prismlab_mesh_{label}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
     dir
@@ -41,7 +38,10 @@ fn mesh_server_roundtrip_latency_under_10ms_and_auth() {
     assert_eq!(snap.protocol_version, MESH_PROTOCOL_VERSION);
     assert_eq!(snap.users.len(), 1);
     assert_eq!(snap.users[0].role, Role::Admin);
-    assert_ne!(snap.users[0].token, admin_token, "token must be redacted in snapshot");
+    assert_ne!(
+        snap.users[0].token, admin_token,
+        "token must be redacted in snapshot"
+    );
     // On localhost TCP_NODELAY should easily stay well under 10 ms.
     assert!(
         rtt_ms < 25.0,
@@ -72,10 +72,25 @@ fn mesh_rbac_drive_aggregation_clip_locks_and_generic_ops() {
 
     // Admin registers all four drive kinds: LocalHost, GoogleDrive, OneDrive, NetworkDrive.
     for (id, name, kind, path) in [
-        ("local-host", "Local Host", DriveKind::LocalHost, local_dir.to_string_lossy().into_owned()),
-        ("gdrive-1", "Google Drive", DriveKind::GoogleDrive, String::new()),
+        (
+            "local-host",
+            "Local Host",
+            DriveKind::LocalHost,
+            local_dir.to_string_lossy().into_owned(),
+        ),
+        (
+            "gdrive-1",
+            "Google Drive",
+            DriveKind::GoogleDrive,
+            String::new(),
+        ),
         ("onedrive-1", "OneDrive", DriveKind::OneDrive, String::new()),
-        ("wifi-hdd", "Router USB HDD", DriveKind::NetworkDrive, wifi_dir.to_string_lossy().into_owned()),
+        (
+            "wifi-hdd",
+            "Router USB HDD",
+            DriveKind::NetworkDrive,
+            wifi_dir.to_string_lossy().into_owned(),
+        ),
     ] {
         state
             .apply_op(
@@ -98,13 +113,33 @@ fn mesh_rbac_drive_aggregation_clip_locks_and_generic_ops() {
     }
 
     // Admin adds Editor (only allowed wifi-hdd) and Viewer (only allowed local-host).
-    let editor = UserPermission::editor("ed1", "Laptop Editor", "ed-tok", vec!["wifi-hdd".to_owned()]);
-    let viewer = UserPermission::viewer("vw1", "Client Viewer", "vw-tok", vec!["local-host".to_owned()]);
+    let editor = UserPermission::editor(
+        "ed1",
+        "Laptop Editor",
+        "ed-tok",
+        vec!["wifi-hdd".to_owned()],
+    );
+    let viewer = UserPermission::viewer(
+        "vw1",
+        "Client Viewer",
+        "vw-tok",
+        vec!["local-host".to_owned()],
+    );
     state
-        .apply_op("admin", MeshOp::UpsertUser { user: editor.clone() })
+        .apply_op(
+            "admin",
+            MeshOp::UpsertUser {
+                user: editor.clone(),
+            },
+        )
         .expect("admin add editor");
     state
-        .apply_op("admin", MeshOp::UpsertUser { user: viewer.clone() })
+        .apply_op(
+            "admin",
+            MeshOp::UpsertUser {
+                user: viewer.clone(),
+            },
+        )
         .expect("admin add viewer");
 
     // Drive visibility respects RBAC.
@@ -119,17 +154,33 @@ fn mesh_rbac_drive_aggregation_clip_locks_and_generic_ops() {
 
     // Editor cannot manage storage or users.
     assert!(matches!(
-        state.apply_op("ed1", MeshOp::RemoveDrive { drive_id: "wifi-hdd".to_owned() }),
+        state.apply_op(
+            "ed1",
+            MeshOp::RemoveDrive {
+                drive_id: "wifi-hdd".to_owned()
+            }
+        ),
         Err(MeshError::Forbidden(_))
     ));
     assert!(matches!(
-        state.apply_op("ed1", MeshOp::RemoveUser { user_id: "vw1".to_owned() }),
+        state.apply_op(
+            "ed1",
+            MeshOp::RemoveUser {
+                user_id: "vw1".to_owned()
+            }
+        ),
         Err(MeshError::Forbidden(_))
     ));
 
     // Viewer cannot edit timeline or lock clips.
     assert!(matches!(
-        state.apply_op("vw1", MeshOp::LockClip { clip_id: 10, ttl_ms: None }),
+        state.apply_op(
+            "vw1",
+            MeshOp::LockClip {
+                clip_id: 10,
+                ttl_ms: None
+            }
+        ),
         Err(MeshError::Forbidden(_))
     ));
     assert!(matches!(
@@ -145,10 +196,22 @@ fn mesh_rbac_drive_aggregation_clip_locks_and_generic_ops() {
 
     // Editor locks clip 10, Admin hits conflict on lock until unlocked.
     state
-        .apply_op("ed1", MeshOp::LockClip { clip_id: 10, ttl_ms: None })
+        .apply_op(
+            "ed1",
+            MeshOp::LockClip {
+                clip_id: 10,
+                ttl_ms: None,
+            },
+        )
         .expect("editor locks clip 10");
     assert!(matches!(
-        state.apply_op("admin", MeshOp::LockClip { clip_id: 10, ttl_ms: None }),
+        state.apply_op(
+            "admin",
+            MeshOp::LockClip {
+                clip_id: 10,
+                ttl_ms: None
+            }
+        ),
         Err(MeshError::Conflict(_))
     ));
 
