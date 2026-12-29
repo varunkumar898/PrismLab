@@ -385,80 +385,237 @@ pub fn draw_cut_page(
                                         }
                                     }
                                 } else {
-                                    let entries: Vec<(&str, Color32)> = match state.active_left_tab {
-                                        1 => vec![
-                                            ("Cam A — Angle 1", theme::ACCENT_CYAN),
-                                            ("Cam B — Angle 2", theme::ACCENT_BLUE),
-                                            ("Cam C — Wide", theme::ACCENT_BLUE),
-                                            ("Audio Master — 48kHz", theme::ACCENT_GREEN),
-                                        ],
-                                        2 => vec![
-                                            ("Cross Dissolve", theme::ACCENT_AMBER),
-                                            ("Smooth Cut", theme::ACCENT_AMBER),
-                                            ("Additive Dissolve", theme::ACCENT_AMBER),
-                                            ("Dip to Color", theme::ACCENT_AMBER),
-                                            ("Dip to White", theme::ACCENT_AMBER),
-                                            ("Blur Dissolve", theme::ACCENT_AMBER),
-                                            ("Edge Wipe", theme::ACCENT_CYAN),
-                                            ("Push Left / Right", theme::ACCENT_CYAN),
-                                            ("Slide Up / Down", theme::ACCENT_CYAN),
-                                            ("Iris Circle", theme::ACCENT_CYAN),
-                                            ("Clock Wipe", theme::ACCENT_CYAN),
-                                            ("Crash Zoom", theme::ACCENT_ORANGE),
-                                        ],
-                                        3 => vec![
-                                            ("Basic Text", theme::ACCENT_GREEN),
-                                            ("Text+ Studio", theme::ACCENT_GREEN),
-                                            ("Lower Third — Left", theme::ACCENT_CYAN),
-                                            ("Lower Third — Clean", theme::ACCENT_CYAN),
-                                            ("Fade On Title", theme::ACCENT_AMBER),
-                                            ("Slide From Edge", theme::ACCENT_AMBER),
-                                            ("Center Headline", theme::ACCENT_ORANGE),
-                                            ("Scrolling Credits", theme::TEXT_SECONDARY),
-                                            ("Callout Box", theme::ACCENT_CYAN),
-                                            ("Subtitle Block", theme::TEXT_SECONDARY),
-                                        ],
-                                        4 => nle_core::RESOLVE_FX_FAMILIES
-                                            .iter()
-                                            .map(|f| (*f, theme::ACCENT_ORANGE))
-                                            .collect(),
-                                        _ => vec![
-                                            ("Transform (Pos / Scale / Rot)", theme::ACCENT_CYAN),
-                                            ("Opacity", theme::ACCENT_AMBER),
-                                            ("Crop (L / R / T / B)", theme::ACCENT_GREEN),
-                                            ("Dynamic Zoom", theme::ACCENT_ORANGE),
-                                            ("Audio Volume", theme::ACCENT_GREEN),
-                                            ("Pitch / EQ", theme::ACCENT_CYAN),
-                                        ],
+                                    let cols = if pool_w >= 300.0_f32 { 2 } else { 1 };
+                                    let gap = 5.0_f32;
+                                    let card_w = ((pool_w - 22.0_f32 - gap * (cols as f32 - 1.0_f32))
+                                        / cols as f32)
+                                        .max(110.0_f32);
+                                    let card_h = 26.0_f32;
+
+                                    let draw_visual_card = |ui: &mut egui::Ui, label: &str, dot_col: Color32, glyph: &str| {
+                                        let (cr, resp) = ui.allocate_exact_size(
+                                            Vec2::new(card_w, card_h),
+                                            Sense::click(),
+                                        );
+                                        let cp = ui.painter_at(cr);
+                                        cp.rect_filled(cr, CornerRadius::same(3), theme::BG_PANEL_RAISED);
+                                        cp.rect_stroke(
+                                            cr,
+                                            CornerRadius::same(3),
+                                            Stroke::new(
+                                                if resp.hovered() { 1.4_f32 } else { 0.8_f32 },
+                                                if resp.hovered() { theme::ACCENT_RED } else { theme::BORDER },
+                                            ),
+                                            StrokeKind::Inside,
+                                        );
+                                        let thumb = Rect::from_min_size(
+                                            cr.min + Vec2::new(2.0_f32, 2.0_f32),
+                                            Vec2::new(28.0_f32, card_h - 4.0_f32),
+                                        );
+                                        cp.rect_filled(thumb, CornerRadius::same(2), Color32::from_rgb(16, 17, 21));
+                                        cp.rect_stroke(
+                                            thumb,
+                                            CornerRadius::same(2),
+                                            Stroke::new(0.6_f32, dot_col.gamma_multiply(0.55_f32)),
+                                            StrokeKind::Inside,
+                                        );
+                                        let tc = thumb.center();
+                                        match glyph {
+                                            "dissolve" => {
+                                                cp.rect_filled(
+                                                    Rect::from_min_size(thumb.min + Vec2::new(3.0_f32, 5.0_f32), Vec2::new(11.0_f32, 12.0_f32)),
+                                                    CornerRadius::same(1),
+                                                    dot_col.gamma_multiply(0.45_f32),
+                                                );
+                                                cp.rect_filled(
+                                                    Rect::from_min_size(Pos2::new(tc.x - 1.0_f32, tc.y - 6.0_f32), Vec2::new(11.0_f32, 12.0_f32)),
+                                                    CornerRadius::same(1),
+                                                    dot_col,
+                                                );
+                                            }
+                                            "iris" => {
+                                                cp.circle_stroke(tc, 6.5_f32, Stroke::new(1.4_f32, dot_col));
+                                                cp.circle_filled(tc, 2.5_f32, dot_col.gamma_multiply(0.6_f32));
+                                            }
+                                            "wipe" => {
+                                                cp.rect_filled(
+                                                    Rect::from_min_max(thumb.min + Vec2::new(3.0_f32, 4.0_f32), Pos2::new(tc.x + 2.0_f32, thumb.bottom() - 4.0_f32)),
+                                                    CornerRadius::ZERO,
+                                                    dot_col.gamma_multiply(0.75_f32),
+                                                );
+                                                cp.line_segment(
+                                                    [Pos2::new(tc.x + 2.0_f32, thumb.top() + 3.0_f32), Pos2::new(tc.x + 2.0_f32, thumb.bottom() - 3.0_f32)],
+                                                    Stroke::new(1.4_f32, Color32::WHITE),
+                                                );
+                                            }
+                                            "title" => {
+                                                cp.text(tc, Align2::CENTER_CENTER, "Aa", FontId::proportional(11.0_f32), dot_col);
+                                            }
+                                            "blur" => {
+                                                cp.circle_filled(tc, 7.0_f32, dot_col.gamma_multiply(0.28_f32));
+                                                cp.circle_filled(tc, 4.5_f32, dot_col.gamma_multiply(0.55_f32));
+                                                cp.circle_filled(tc, 2.2_f32, dot_col);
+                                            }
+                                            "light" => {
+                                                cp.circle_filled(tc, 3.0_f32, Color32::WHITE);
+                                                for (dx, dy) in [(0.0_f32, -7.0_f32), (0.0_f32, 7.0_f32), (-7.0_f32, 0.0_f32), (7.0_f32, 0.0_f32)] {
+                                                    cp.line_segment([tc, Pos2::new(tc.x + dx, tc.y + dy)], Stroke::new(1.2_f32, dot_col));
+                                                }
+                                            }
+                                            _ => {
+                                                cp.circle_filled(tc, 4.0_f32, dot_col);
+                                            }
+                                        }
+                                        let short: String = label.chars().take(18).collect();
+                                        cp.text(
+                                            Pos2::new(thumb.right() + 6.0_f32, cr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            short,
+                                            FontId::proportional(9.8_f32),
+                                            if resp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                                        );
+                                        resp.on_hover_text(label);
                                     };
-                                    for (item, dot_col) in entries {
-                                        if !q.is_empty() && !item.to_ascii_lowercase().contains(&q) {
+
+                                    let sections: Vec<(&str, Vec<(&str, Color32, &str)>)> = match state.active_left_tab {
+                                        1 => vec![(
+                                            "Sync Bin Angles",
+                                            vec![
+                                                ("Cam A — Angle 1", theme::ACCENT_CYAN, "wipe"),
+                                                ("Cam B — Angle 2", theme::ACCENT_BLUE, "wipe"),
+                                                ("Cam C — Wide", theme::ACCENT_BLUE, "wipe"),
+                                                ("Audio Master — 48kHz", theme::ACCENT_GREEN, "dissolve"),
+                                            ],
+                                        )],
+                                        2 => vec![
+                                            (
+                                                "Dissolve",
+                                                vec![
+                                                    ("Cross Dissolve", theme::ACCENT_AMBER, "dissolve"),
+                                                    ("Dip to Color", theme::ACCENT_AMBER, "dissolve"),
+                                                    ("Non-Additive", theme::ACCENT_AMBER, "dissolve"),
+                                                    ("Smooth Cut", theme::ACCENT_AMBER, "blur"),
+                                                    ("Blur Dissolve", theme::ACCENT_AMBER, "blur"),
+                                                    ("Dip to White", theme::TEXT_SECONDARY, "dissolve"),
+                                                ],
+                                            ),
+                                            (
+                                                "Iris",
+                                                vec![
+                                                    ("Arrow Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Cross Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Diamond Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Eye Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Hexagon Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Oval Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Pentagon Iris", theme::ACCENT_CYAN, "iris"),
+                                                    ("Square Iris", theme::ACCENT_CYAN, "iris"),
+                                                ],
+                                            ),
+                                            (
+                                                "Wipe & Motion",
+                                                vec![
+                                                    ("Edge Wipe", theme::ACCENT_ORANGE, "wipe"),
+                                                    ("Push Left", theme::ACCENT_ORANGE, "wipe"),
+                                                    ("Slide Up", theme::ACCENT_ORANGE, "wipe"),
+                                                    ("Clock Wipe", theme::ACCENT_ORANGE, "iris"),
+                                                    ("Crash Zoom", theme::ACCENT_RED, "light"),
+                                                ],
+                                            ),
+                                        ],
+                                        3 => vec![(
+                                            "Titles",
+                                            vec![
+                                                ("Fade On Lower Third", theme::ACCENT_CYAN, "title"),
+                                                ("Fade On Right Side", theme::ACCENT_CYAN, "title"),
+                                                ("Flip Over", theme::ACCENT_AMBER, "title"),
+                                                ("Flip Over Lower Third", theme::ACCENT_AMBER, "title"),
+                                                ("Flip Up", theme::ACCENT_AMBER, "title"),
+                                                ("Flip Up Lower Third", theme::ACCENT_AMBER, "title"),
+                                                ("Glass Title", theme::ACCENT_CYAN, "title"),
+                                                ("Glossy Blue", theme::ACCENT_BLUE, "title"),
+                                                ("Gradient Background", theme::ACCENT_ORANGE, "title"),
+                                                ("Gradient Outline", theme::ACCENT_RED, "title"),
+                                                ("Headline", Color32::WHITE, "title"),
+                                                ("Horizontal Line", theme::ACCENT_GREEN, "title"),
+                                                ("Horizontal Slide", theme::ACCENT_CYAN, "title"),
+                                                ("Ink Bleed", theme::ACCENT_GREEN, "title"),
+                                                ("Scrolling Credits", theme::TEXT_SECONDARY, "title"),
+                                                ("Subtitle Block", theme::TEXT_SECONDARY, "title"),
+                                            ],
+                                        )],
+                                        4 => vec![
+                                            (
+                                                "FX Blur",
+                                                vec![
+                                                    ("Box Blur", theme::ACCENT_CYAN, "blur"),
+                                                    ("CineFocus", theme::ACCENT_CYAN, "blur"),
+                                                    ("Directional Blur", theme::ACCENT_CYAN, "blur"),
+                                                    ("Gaussian Blur", theme::ACCENT_CYAN, "blur"),
+                                                    ("Lens Blur", theme::ACCENT_CYAN, "blur"),
+                                                    ("Mosaic Blur", theme::ACCENT_CYAN, "blur"),
+                                                ],
+                                            ),
+                                            (
+                                                "FX Light",
+                                                vec![
+                                                    ("Aperture Diffraction", theme::ACCENT_AMBER, "light"),
+                                                    ("Cinematic Haze", theme::ACCENT_AMBER, "light"),
+                                                    ("Glow", theme::ACCENT_AMBER, "light"),
+                                                    ("Lens Flare", theme::ACCENT_ORANGE, "light"),
+                                                    ("Lens Reflections", theme::ACCENT_ORANGE, "light"),
+                                                    ("Light Rays", theme::ACCENT_AMBER, "light"),
+                                                ],
+                                            ),
+                                            (
+                                                "All FX Families",
+                                                nle_core::RESOLVE_FX_FAMILIES
+                                                    .iter()
+                                                    .map(|f| (*f, theme::ACCENT_ORANGE, "blur"))
+                                                    .collect(),
+                                            ),
+                                        ],
+                                        _ => vec![(
+                                            "Keyframe Parameters",
+                                            vec![
+                                                ("Zoom X / Y", Color32::from_rgb(70, 152, 232), "iris"),
+                                                ("Position X / Y", Color32::from_rgb(228, 200, 62), "wipe"),
+                                                ("Rotation Angle", theme::ACCENT_ORANGE, "light"),
+                                                ("Opacity", theme::ACCENT_AMBER, "dissolve"),
+                                                ("Crop (L / R / T / B)", theme::ACCENT_GREEN, "wipe"),
+                                                ("Volume / Pitch", theme::ACCENT_GREEN, "dissolve"),
+                                            ],
+                                        )],
+                                    };
+
+                                    for (sec_title, items) in sections {
+                                        let filtered_items: Vec<_> = items
+                                            .into_iter()
+                                            .filter(|(lbl, _, _)| {
+                                                q.is_empty() || lbl.to_ascii_lowercase().contains(&q)
+                                            })
+                                            .collect();
+                                        if filtered_items.is_empty() {
                                             continue;
                                         }
-                                        egui::Frame::NONE
-                                            .fill(theme::BG_PANEL_RAISED)
-                                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
-                                            .corner_radius(CornerRadius::same(4))
-                                            .inner_margin(egui::Margin::symmetric(7, 4))
-                                            .show(ui, |ui| {
+                                        egui::CollapsingHeader::new(
+                                            egui::RichText::new(sec_title)
+                                                .strong()
+                                                .size(10.0_f32)
+                                                .color(theme::TEXT_SECONDARY),
+                                        )
+                                        .default_open(true)
+                                        .show(ui, |ui| {
+                                            for chunk in filtered_items.chunks(cols) {
                                                 ui.horizontal(|ui| {
-                                                    let (dr, _) = ui.allocate_exact_size(
-                                                        Vec2::new(7.0_f32, 7.0_f32),
-                                                        Sense::hover(),
-                                                    );
-                                                    ui.painter().circle_filled(
-                                                        dr.center(),
-                                                        3.0_f32,
-                                                        dot_col,
-                                                    );
-                                                    ui.label(
-                                                        egui::RichText::new(item)
-                                                            .size(10.5_f32)
-                                                            .color(theme::TEXT_PRIMARY),
-                                                    );
+                                                    ui.spacing_mut().item_spacing.x = gap;
+                                                    for (lbl, col, glyph) in chunk {
+                                                        draw_visual_card(ui, lbl, *col, glyph);
+                                                    }
                                                 });
-                                            });
-                                        ui.add_space(2.0_f32);
+                                                ui.add_space(3.0_f32);
+                                            }
+                                        });
                                     }
                                 }
                             });
@@ -595,32 +752,67 @@ pub fn draw_cut_page(
                     FontId::monospace(9.5_f32),
                     Color32::WHITE,
                 );
+                let res_badge = Rect::from_min_size(
+                    Pos2::new(rect.left() + 6.0_f32, rect.bottom() - 21.0_f32),
+                    Vec2::new(56.0_f32, 16.0_f32),
+                );
+                p.rect_filled(
+                    res_badge,
+                    CornerRadius::same(2),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 175),
+                );
                 p.text(
-                    Pos2::new(rect.left() + 8.0_f32, rect.bottom() - 6.0_f32),
-                    Align2::LEFT_BOTTOM,
+                    res_badge.center(),
+                    Align2::CENTER_CENTER,
                     format!("{pw}x{ph}"),
                     FontId::monospace(8.5_f32),
-                    theme::TEXT_SECONDARY,
+                    theme::TEXT_PRIMARY,
+                );
+                let cs_lbl = if engine.color_pipeline().working_space
+                    == nle_core::WorkingSpace::LinearRec709
+                {
+                    "[REC 709]"
+                } else {
+                    "[ACEScg]"
+                };
+                let cs_badge = Rect::from_min_size(
+                    Pos2::new(rect.right() - 68.0_f32, rect.bottom() - 21.0_f32),
+                    Vec2::new(62.0_f32, 16.0_f32),
+                );
+                p.rect_filled(
+                    cs_badge,
+                    CornerRadius::same(2),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 175),
                 );
                 p.text(
-                    Pos2::new(rect.right() - 8.0_f32, rect.bottom() - 6.0_f32),
-                    Align2::RIGHT_BOTTOM,
-                    if engine.color_pipeline().working_space == nle_core::WorkingSpace::LinearRec709
-                    {
-                        "[REC 709]"
-                    } else {
-                        "[ACEScg]"
-                    },
+                    cs_badge.center(),
+                    Align2::CENTER_CENTER,
+                    cs_lbl,
                     FontId::monospace(8.5_f32),
-                    theme::TEXT_SECONDARY,
+                    theme::TEXT_PRIMARY,
                 );
                 if tl.tracks.iter().all(|t| t.clips.is_empty()) {
+                    let pill = Rect::from_center_size(
+                        rect.center(),
+                        Vec2::new(260.0_f32, 26.0_f32),
+                    );
+                    p.rect_filled(
+                        pill,
+                        CornerRadius::same(4),
+                        Color32::from_rgba_unmultiplied(12, 12, 16, 195),
+                    );
+                    p.rect_stroke(
+                        pill,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 35)),
+                        StrokeKind::Inside,
+                    );
                     p.text(
-                        Pos2::new(rect.center().x, rect.center().y),
+                        pill.center(),
                         Align2::CENTER_CENTER,
                         "Drop video, image, or audio onto timeline",
-                        FontId::proportional(11.5_f32),
-                        theme::TEXT_MUTED,
+                        FontId::proportional(11.0_f32),
+                        theme::TEXT_PRIMARY,
                     );
                 }
             },
@@ -1117,7 +1309,7 @@ pub fn draw_cut_page(
 
     // ── LOWER ROW: SIGNATURE DUAL TIMELINE (Upper Macro + Lower Detail) ──────
     let total_frames = tl.total_duration_frames().max(24) as f32;
-    let lane_left_pad = 86.0_f32;
+    let lane_left_pad = 152.0_f32;
     let lane_w = (avail.x - lane_left_pad).max(200.0_f32);
 
     let macro_h = (dual_h * 0.34_f32).max(46.0_f32);
@@ -1493,7 +1685,7 @@ pub fn draw_cut_page(
             .inner_margin(egui::Margin::symmetric(0, 0))
             .show(ui, |ui| {
                 let panel_w = avail.x;
-                let left_w = 186.0_f32;
+                let left_w = lane_left_pad;
                 let lane_w = (panel_w - left_w).max(160.0_f32);
                 let row_h = 16.0_f32;
                 let hdr_h = 20.0_f32;
