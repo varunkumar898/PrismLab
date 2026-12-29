@@ -1157,85 +1157,139 @@ pub fn draw_cut_page(
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.separator();
-                // Full Cut smart-edit button cluster
-                if ui
-                    .small_button("Smart Insert")
-                    .on_hover_text("Insert clip at playhead or nearest cut")
-                    .clicked()
+                // Compact vector icon buttons (matching studio Cut middle bar — zero text clutter)
+                let draw_edit_icon = |ui: &mut egui::Ui, kind: &str, tip: &str| -> bool {
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(24.0_f32, 20.0_f32), Sense::click());
+                    let bg = if resp.hovered() {
+                        theme::BG_PANEL_RAISED
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let p = ui.painter();
+                    p.rect_filled(r, CornerRadius::same(3), bg);
+                    if resp.hovered() {
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::same(3),
+                            Stroke::new(0.8_f32, theme::BORDER_STRONG),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let c = r.center();
+                    let col = if resp.hovered() {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT_SECONDARY
+                    };
+                    match kind {
+                        "smart_insert" => {
+                            p.rect_stroke(
+                                Rect::from_center_size(Pos2::new(c.x, c.y + 2.0_f32), Vec2::new(12.0_f32, 7.0_f32)),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, col),
+                                StrokeKind::Inside,
+                            );
+                            p.line_segment([Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.4_f32, theme::ACCENT_CYAN));
+                            p.line_segment([Pos2::new(c.x - 3.0_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_CYAN));
+                            p.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_CYAN));
+                        }
+                        "append" => {
+                            p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 7.0_f32, c.y - 3.0_f32), Vec2::new(6.0_f32, 6.0_f32)), CornerRadius::same(1), col.gamma_multiply(0.6_f32));
+                            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x + 1.0_f32, c.y - 3.0_f32), Vec2::new(6.0_f32, 6.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, col), StrokeKind::Inside);
+                        }
+                        "ripple_ovr" => {
+                            p.line_segment([Pos2::new(c.x - 6.0_f32, c.y + 4.0_f32), Pos2::new(c.x + 6.0_f32, c.y + 4.0_f32)], Stroke::new(1.2_f32, col));
+                            p.rect_stroke(Rect::from_center_size(Pos2::new(c.x, c.y - 2.0_f32), Vec2::new(9.0_f32, 6.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_AMBER), StrokeKind::Inside);
+                        }
+                        "close_up" => {
+                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, col), StrokeKind::Inside);
+                            p.rect_filled(Rect::from_center_size(c, Vec2::new(6.0_f32, 5.0_f32)), CornerRadius::same(1), theme::ACCENT_CYAN);
+                        }
+                        "place_top" => {
+                            p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.0_f32, c.y + 1.0_f32), Vec2::new(12.0_f32, 4.0_f32)), CornerRadius::same(1), col.gamma_multiply(0.55_f32));
+                            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x - 4.0_f32, c.y - 5.0_f32), Vec2::new(8.0_f32, 4.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, col), StrokeKind::Inside);
+                        }
+                        "src_ovr" => {
+                            p.rect_stroke(Rect::from_center_size(Pos2::new(c.x - 2.0_f32, c.y), Vec2::new(9.0_f32, 7.0_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, col), StrokeKind::Inside);
+                            p.circle_filled(Pos2::new(c.x + 4.0_f32, c.y - 3.0_f32), 2.5_f32, theme::ACCENT_AMBER);
+                        }
+                        "v_only" => {
+                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::CLIP_VIDEO_BLUE), StrokeKind::Inside);
+                            p.text(c, Align2::CENTER_CENTER, "V", FontId::monospace(7.5_f32), theme::CLIP_VIDEO_BLUE);
+                        }
+                        "a_only" => {
+                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_GREEN), StrokeKind::Inside);
+                            p.text(c, Align2::CENTER_CENTER, "A", FontId::monospace(7.5_f32), theme::ACCENT_GREEN);
+                        }
+                        "split" => {
+                            p.line_segment([Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)], Stroke::new(1.4_f32, theme::ACCENT_RED));
+                            p.line_segment([Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x - 2.0_f32, c.y)], Stroke::new(1.2_f32, col));
+                            p.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 2.0_f32, c.y)], Stroke::new(1.2_f32, col));
+                        }
+                        "marker" => {
+                            p.add(Shape::convex_polygon(
+                                vec![
+                                    Pos2::new(c.x - 4.0_f32, c.y - 5.0_f32),
+                                    Pos2::new(c.x + 4.0_f32, c.y - 5.0_f32),
+                                    Pos2::new(c.x + 4.0_f32, c.y + 1.0_f32),
+                                    Pos2::new(c.x, c.y + 6.0_f32),
+                                    Pos2::new(c.x - 4.0_f32, c.y + 1.0_f32),
+                                ],
+                                theme::ACCENT_CYAN,
+                                Stroke::NONE,
+                            ));
+                        }
+                        _ => {}
+                    }
+                    resp.on_hover_text(tip).clicked()
+                };
+                if draw_edit_icon(ui, "smart_insert", "Smart Insert — insert at playhead or nearest cut")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
-                if ui
-                    .small_button("Append")
-                    .on_hover_text("Append clip to end of timeline")
-                    .clicked()
+                if draw_edit_icon(ui, "append", "Append — append clip to end of timeline")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, None);
                 }
-                if ui
-                    .small_button("Ripple Ovr")
-                    .on_hover_text("Ripple Overwrite clip at playhead")
-                    .clicked()
+                if draw_edit_icon(ui, "ripple_ovr", "Ripple Overwrite — replace clip and ripple")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
-                if ui
-                    .small_button("Close Up")
-                    .on_hover_text("Insert zoomed close-up on upper video track")
-                    .clicked()
+                if draw_edit_icon(ui, "close_up", "Close Up — insert zoomed shot on upper track")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
                 }
-                if ui
-                    .small_button("Place on Top")
-                    .on_hover_text("Place clip on upper video track at playhead")
-                    .clicked()
+                if draw_edit_icon(ui, "place_top", "Place on Top — place clip on upper video track")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
                 }
-                if ui
-                    .small_button("Src Ovr")
-                    .on_hover_text("Source Overwrite synced clip")
-                    .clicked()
+                if draw_edit_icon(ui, "src_ovr", "Source Overwrite — overwrite synced clip")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
                 ui.separator();
-                if ui
-                    .small_button("V-Only")
-                    .on_hover_text("Insert video stream only")
-                    .clicked()
+                if draw_edit_icon(ui, "v_only", "Insert Video Only")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
-                if ui
-                    .small_button("A-Only")
-                    .on_hover_text("Insert audio stream only")
-                    .clicked()
+                if draw_edit_icon(ui, "a_only", "Insert Audio Only")
                     && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 3, Some(tl.playhead_frame));
                 }
                 ui.separator();
-                if ui
-                    .small_button("Split")
-                    .on_hover_text("Split clips at playhead (Ctrl+B)")
-                    .clicked()
-                {
+                if draw_edit_icon(ui, "split", "Split at playhead (Ctrl+B)") {
                     engine.apply_action(Action::SplitAtPlayhead);
                 }
-                if ui
-                    .small_button("Marker")
-                    .on_hover_text("Add timeline marker at playhead (M)")
-                    .clicked()
-                {
+                if draw_edit_icon(ui, "marker", "Add marker at playhead (M)") {
                     engine.apply_action(Action::AddMarker);
                 }
                 ui.separator();
@@ -1470,6 +1524,62 @@ pub fn draw_cut_page(
         Pos2::new(d_full.left() + lane_left_pad, d_full.top()),
         Vec2::new(lane_w, detail_h),
     );
+    // Detail SMPTE tick ruler
+    {
+        let ruler_h = 16.0_f32;
+        p_d.rect_filled(
+            Rect::from_min_size(d_lane.min, Vec2::new(lane_w, ruler_h)),
+            CornerRadius::ZERO,
+            Color32::from_rgb(20, 21, 26),
+        );
+        let major_step = ((win_span / 6.0_f32).max(12.0_f32)) as i64;
+        let first_tick = ((win_start + major_step - 1) / major_step) * major_step;
+        let mut f = first_tick.max(win_start);
+        while f <= win_end {
+            let x = d_lane.left() + ((f - win_start) as f32 / win_span) * lane_w;
+            p_d.line_segment(
+                [Pos2::new(x, d_lane.top()), Pos2::new(x, d_lane.top() + 9.0_f32)],
+                Stroke::new(1.0_f32, theme::BORDER_STRONG),
+            );
+            p_d.text(
+                Pos2::new(x + 3.0_f32, d_lane.top() + 2.0_f32),
+                Align2::LEFT_TOP,
+                tc.format_timeline_frames(f, nle_core::DEFAULT_TIMELINE_START_HOUR),
+                FontId::monospace(7.5_f32),
+                theme::TEXT_MUTED,
+            );
+            f += major_step;
+        }
+    }
+    // Dedicated bottom horizontal scrollbar strip along the bottom edge of Detail lane
+    {
+        let sb_h = 8.0_f32;
+        let sb_track = Rect::from_min_size(
+            Pos2::new(d_lane.left(), d_lane.bottom() - sb_h),
+            Vec2::new(lane_w, sb_h),
+        );
+        p_d.rect_filled(sb_track, CornerRadius::ZERO, Color32::from_rgb(15, 16, 20));
+        let span_ratio = (win_span / total_frames.max(win_span)).clamp(0.08_f32, 1.0_f32);
+        let thumb_w = (lane_w * span_ratio).max(28.0_f32);
+        let max_off = (total_frames - win_span).max(1.0_f32);
+        let pos_ratio = (state.scroll_frames.max(0.0_f32) / max_off).clamp(0.0_f32, 1.0_f32);
+        let thumb_x = sb_track.left() + pos_ratio * (lane_w - thumb_w);
+        let sb_thumb = Rect::from_min_size(
+            Pos2::new(thumb_x, sb_track.top() + 1.0_f32),
+            Vec2::new(thumb_w, sb_h - 2.0_f32),
+        );
+        p_d.rect_filled(sb_thumb, CornerRadius::same(3), Color32::from_rgb(78, 82, 94));
+        let sb_resp = ui.interact(
+            sb_track,
+            ui.id().with("cut_bottom_hscroll"),
+            Sense::drag(),
+        );
+        if sb_resp.dragged() {
+            state.scroll_frames =
+                (state.scroll_frames + sb_resp.drag_delta().x * (max_off / lane_w.max(1.0_f32)))
+                    .clamp(0.0_f32, max_off);
+        }
+    }
     let d_resp = ui.interact(d_lane, ui.id().with("cut_detail_scroll"), Sense::hover());
     if d_resp.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta);
