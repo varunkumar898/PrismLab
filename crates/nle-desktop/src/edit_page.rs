@@ -1517,15 +1517,21 @@ pub fn draw_edit_page(
                         .on_hover_text("Dim audio monitoring output (-12 dB)");
                     if dim_btn.clicked() {
                         state.dim_audio = !state.dim_audio;
+                        engine.set_dim_audio(state.dim_audio);
                     }
-                    ui.add(
-                        egui::Slider::new(&mut state.monitor_volume, 0.0_f32..=1.0_f32)
-                            .show_value(false),
-                    )
-                    .on_hover_text(format!(
-                        "Monitor volume: {:.0}%",
-                        state.monitor_volume * 100.0_f32
-                    ));
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut state.monitor_volume, 0.0_f32..=1.0_f32)
+                                .show_value(false),
+                        )
+                        .on_hover_text(format!(
+                            "Monitor volume: {:.0}%",
+                            state.monitor_volume * 100.0_f32
+                        ))
+                        .changed()
+                    {
+                        engine.set_monitor_volume(state.monitor_volume);
+                    }
                     ui.separator();
                     ui.add(
                         egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32)
@@ -1971,27 +1977,32 @@ pub fn draw_edit_page(
                                     );
                                 }
                             }
-                        } else if track.kind == TrackKind::Audio
-                            && art_h >= 6.0_f32
-                            && !snap.waveform_samples.is_empty()
-                        {
-                            // Draw real decoded PCM waveform bars above the clip title bar.
-                            let mid = (art_top + art_bot) * 0.5_f32;
-                            let half_max = (art_h * 0.46_f32).max(1.5_f32);
-                            let bars = ((crect.width() / 2.5_f32) as usize)
-                                .clamp(1, snap.waveform_samples.len());
-                            let step = crect.width() / bars as f32;
-                            let clip_painter = p.with_clip_rect(crect);
-                            for i in 0..bars {
-                                let sample_idx = i * snap.waveform_samples.len() / bars.max(1);
-                                let peak =
-                                    snap.waveform_samples[sample_idx].clamp(0.0_f32, 1.0_f32);
-                                let h = (peak * half_max).max(0.5_f32);
-                                let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
-                                clip_painter.line_segment(
-                                    [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
-                                    Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
-                                );
+                        } else if track.kind == TrackKind::Audio && art_h >= 6.0_f32 {
+                            // Per-clip decoded PCM waveform peaks (falls back to summary only if uncached).
+                            let desired_bars = ((crect.width() / 2.5_f32) as usize).clamp(8, 256);
+                            let per_clip = clip
+                                .asset_id
+                                .map(|aid| engine.waveform_peaks_for_asset(aid, desired_bars))
+                                .filter(|v| !v.is_empty());
+                            let peaks: &[f32] =
+                                per_clip.as_deref().unwrap_or(&snap.waveform_samples);
+                            if !peaks.is_empty() {
+                                let mid = (art_top + art_bot) * 0.5_f32;
+                                let half_max = (art_h * 0.46_f32).max(1.5_f32);
+                                let bars =
+                                    ((crect.width() / 2.5_f32) as usize).clamp(1, peaks.len());
+                                let step = crect.width() / bars as f32;
+                                let clip_painter = p.with_clip_rect(crect);
+                                for i in 0..bars {
+                                    let sample_idx = i * peaks.len() / bars.max(1);
+                                    let peak = peaks[sample_idx].clamp(0.0_f32, 1.0_f32);
+                                    let h = (peak * half_max).max(0.5_f32);
+                                    let bx = crect.left() + (i as f32) * step + step * 0.5_f32;
+                                    clip_painter.line_segment(
+                                        [Pos2::new(bx, mid - h), Pos2::new(bx, mid + h)],
+                                        Stroke::new(1.5_f32, Color32::from_rgb(168, 232, 198)),
+                                    );
+                                }
                             }
                         }
 

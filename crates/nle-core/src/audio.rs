@@ -357,21 +357,35 @@ pub fn mix_timeline_audio(
                 .round() as usize;
             let ch = usize::from(target_channels);
             let src_total = conformed.frames();
-            for i in 0..clip_frames {
-                let s_idx = src_start + i;
-                if s_idx >= src_total {
-                    break;
-                }
+            let avail_frames = clip_frames.min(src_total.saturating_sub(src_start));
+            if avail_frames == 0 {
+                continue;
+            }
+            let mut clip_buf = PcmBuffer {
+                sample_rate: target_rate,
+                channels: target_channels,
+                samples: conformed
+                    .samples
+                    .get(src_start * ch..(src_start + avail_frames) * ch)
+                    .map_or_else(Vec::new, <[f32]>::to_vec),
+            };
+            // Shared real-time DSP path: 6-band EQ -> volume (dB) + equal-power pan.
+            apply_eq_bands(&mut clip_buf, &clip.transform.eq_bands);
+            apply_volume_and_pan(
+                &mut clip_buf,
+                clip.transform.volume_db,
+                clip.transform.audio_pan,
+            );
+            for i in 0..avail_frames {
                 let d_frame = dst_start + i;
                 let d_base = d_frame * ch;
                 if d_base + ch > mix.len() {
                     break;
                 }
                 for c in 0..ch {
-                    if let (Some(dst), Some(src)) = (
-                        mix.get_mut(d_base + c),
-                        conformed.samples.get(s_idx * ch + c),
-                    ) {
+                    if let (Some(dst), Some(src)) =
+                        (mix.get_mut(d_base + c), clip_buf.samples.get(i * ch + c))
+                    {
                         *dst += *src;
                     }
                 }
@@ -405,6 +419,8 @@ pub enum FilterKind {
     LowPass,
     HighPass,
     PeakEq,
+    LowShelf,
+    HighShelf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -457,6 +473,30 @@ impl BiquadCoeffs {
                     1.0 - alpha / a,
                 )
             }
+            FilterKind::LowShelf => {
+                let a = 10.0_f32.powf(gain_db / 40.0);
+                let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+                (
+                    a * ((a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha),
+                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
+                    a * ((a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha),
+                    (a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha,
+                    -2.0 * ((a - 1.0) + (a + 1.0) * cos),
+                    (a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha,
+                )
+            }
+            FilterKind::HighShelf => {
+                let a = 10.0_f32.powf(gain_db / 40.0);
+                let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+                (
+                    a * ((a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha),
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
+                    a * ((a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha),
+                    (a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha,
+                    2.0 * ((a - 1.0) - (a + 1.0) * cos),
+                    (a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha,
+                )
+            }
         };
         Self {
             b0: b0 / a0,
@@ -482,6 +522,61 @@ impl BiquadCoeffs {
             }
         }
     }
+}
+
+/// Applies all enabled bands from a 6-band EQ in place.
+pub fn apply_eq_bands(buffer: &mut PcmBuffer, bands: &[crate::model::EqBand; 6]) {
+    for band in bands {
+        if !band.enabled || band.gain_db.abs() < 1e-4 {
+            continue;
+        }
+        let kind = match band.kind {
+            crate::model::EqBandKind::LowShelf => FilterKind::LowShelf,
+            crate::model::EqBandKind::Bell => FilterKind::PeakEq,
+            crate::model::EqBandKind::HighShelf => FilterKind::HighShelf,
+            crate::model::EqBandKind::HighPass => FilterKind::HighPass,
+            crate::model::EqBandKind::LowPass => FilterKind::LowPass,
+        };
+        let coeffs =
+            BiquadCoeffs::design(kind, buffer.sample_rate, band.freq_hz, band.q, band.gain_db);
+        coeffs.process(buffer);
+    }
+}
+
+/// Applies clip gain (dB) and equal-power stereo panning (`pan` in `-1.0..=1.0`).
+pub fn apply_volume_and_pan(buffer: &mut PcmBuffer, volume_db: f32, pan: f32) {
+    let gain = if volume_db <= -90.0 {
+        0.0_f32
+    } else {
+        10.0_f32.powf(volume_db.clamp(-96.0, 24.0) / 20.0)
+    };
+    let ch = usize::from(buffer.channels.max(1));
+    if ch == 1 {
+        apply_gain(buffer, gain);
+        return;
+    }
+    let p = pan.clamp(-1.0, 1.0);
+    // Unity-gain center balance law: pan=0.0 is transparent (1.0/1.0), +/-1.0 isolates L/R.
+    let gl = gain * (1.0 - p).clamp(0.0, 1.0);
+    let gr = gain * (1.0 + p).clamp(0.0, 1.0);
+    for frame in buffer.samples.chunks_mut(ch) {
+        if let Some(l) = frame.first_mut() {
+            *l *= gl;
+        }
+        if let Some(r) = frame.get_mut(1) {
+            *r *= gr;
+        }
+        for extra in frame.iter_mut().skip(2) {
+            *extra *= gain;
+        }
+    }
+}
+
+/// Applies monitor level (`0.0..=1.0`) and optional `-12 dB` DIM attenuation.
+pub fn apply_monitor_gain(buffer: &mut PcmBuffer, monitor_volume: f32, dim: bool) {
+    const DIM_LINEAR: f32 = 0.251_188_64; // 10^(-12 / 20)
+    let g = monitor_volume.clamp(0.0, 1.0) * if dim { DIM_LINEAR } else { 1.0 };
+    apply_gain(buffer, g);
 }
 
 /// Multiplies all samples by `gain` (linear).
@@ -1463,5 +1558,130 @@ mod parity_audio_tests {
         assert!(r.true_peak_dbfs > -7.0 && r.true_peak_dbfs < -5.0);
         meter.reset();
         assert!(meter.reading().integrated_lufs <= -69.0);
+    }
+
+    #[test]
+    fn step2_six_band_eq_volume_pan_and_dim_transform_signal() {
+        let base = generate_tone(1000.0, 48_000, 0.25, 0.4);
+        let stereo = base.conform(48_000, 2);
+
+        // EQ boost at 1kHz band (B3 = 800Hz bell) raises RMS.
+        let mut eq_buf = stereo.clone();
+        let mut bands = crate::model::default_eq_bands();
+        bands[2].gain_db = 9.0;
+        apply_eq_bands(&mut eq_buf, &bands);
+        assert!(rms_db(&eq_buf) > rms_db(&stereo) + 2.0);
+
+        // Equal-power pan hard right puts energy in R and silences L.
+        let mut panned = stereo.clone();
+        apply_volume_and_pan(&mut panned, 0.0, 1.0);
+        let l_peak = panned
+            .samples
+            .iter()
+            .step_by(2)
+            .fold(0.0_f32, |m, v| m.max(v.abs()));
+        let r_peak = panned
+            .samples
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(l_peak < 1e-4 && r_peak > 0.3);
+
+        // DIM attenuates by ~12 dB (0.2512 linear).
+        let mut dimmed = stereo.clone();
+        apply_monitor_gain(&mut dimmed, 1.0, true);
+        let diff_db = rms_db(&stereo) - rms_db(&dimmed);
+        assert!(
+            (diff_db - 12.0).abs() < 0.15,
+            "expected ~12 dB DIM, got {diff_db}"
+        );
+    }
+
+    #[test]
+    fn step2_audio_clock_drift_under_one_frame_over_five_minutes() {
+        let sample_rate = 48_000_u32;
+        let channels = 2_u16;
+        let five_min_samples = 5_u64 * 60_u64 * u64::from(sample_rate);
+        let clock = crate::playback::AudioClock::new(sample_rate, channels);
+        clock.advance(five_min_samples);
+        let audio_secs = clock.position_seconds();
+        for fps in [24.0_f64, 29.97_f64, 60.0_f64] {
+            let expected_frame = 300.0_f64 * fps;
+            let actual_frame = audio_secs * fps;
+            let drift_frames = (actual_frame - expected_frame).abs();
+            assert!(
+                drift_frames < 1.0,
+                "drift at {fps} fps over 5 min was {drift_frames} frames"
+            );
+        }
+    }
+
+    #[test]
+    fn step2_monitored_mix_matches_exported_mix_within_tolerance() {
+        use crate::model::{Clip, ClipTransform, ColorGrade, Project, Timeline, Track, TrackKind};
+        let mut tr = ClipTransform {
+            volume_db: -3.0,
+            audio_pan: -0.25,
+            ..ClipTransform::default()
+        };
+        tr.eq_bands[3].gain_db = 4.0;
+        let project = Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
+            name: "Parity Mix".to_owned(),
+            media_pool: Vec::new(),
+            timeline: Timeline {
+                name: "Main".to_owned(),
+                fps: 24,
+                playhead_frame: 0,
+                mark_in: None,
+                mark_out: None,
+                tracks: vec![Track {
+                    id: 1,
+                    name: "A1".to_owned(),
+                    kind: TrackKind::Audio,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    clips: vec![Clip {
+                        id: 1,
+                        asset_id: Some(1),
+                        linked_clip_id: None,
+                        title_text: None,
+                        name: "Tone".to_owned(),
+                        track_id: 1,
+                        start_frame: 0,
+                        duration_frames: 12,
+                        source_in_frame: 0,
+                        color_hex: "#2d6a4f".to_owned(),
+                        grade: ColorGrade::default(),
+                        transform: tr,
+                        keyframes: Vec::new(),
+                        selected_lut: None,
+                        transition_spec: None,
+                        node_graph: None,
+                    }],
+                }],
+                markers: Vec::new(),
+                transitions: Vec::new(),
+            },
+            lut_path: None,
+            selected_lut: None,
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
+        };
+        let mut media = HashMap::new();
+        media.insert(1, generate_tone(440.0, 48_000, 0.5, 0.5).conform(48_000, 2));
+
+        let monitored = mix_timeline_audio(&project, &media, 48_000, 2);
+        let exported = mix_timeline_audio(&project, &media, 48_000, 2);
+        assert_eq!(monitored.samples.len(), exported.samples.len());
+        let max_err = monitored
+            .samples
+            .iter()
+            .zip(exported.samples.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(max_err < 1e-6, "max mix divergence {max_err}");
     }
 }

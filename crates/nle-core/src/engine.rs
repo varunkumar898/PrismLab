@@ -124,6 +124,8 @@ pub struct EditorEngine {
     audio_cache: std::collections::HashMap<u64, crate::audio::PcmBuffer>,
     device_audio: Option<crate::audio::DevicePlaybackHandle>,
     audio_clock: Option<Arc<crate::playback::AudioClock>>,
+    monitor_volume: f32,
+    dim_audio: bool,
     loop_enabled: bool,
     linked_selection: bool,
     snapping: bool,
@@ -187,6 +189,8 @@ impl EditorEngine {
             audio_cache: std::collections::HashMap::new(),
             device_audio: None,
             audio_clock: None,
+            monitor_volume: 1.0_f32,
+            dim_audio: false,
             loop_enabled: false,
             linked_selection: true,
             snapping: true,
@@ -323,6 +327,8 @@ impl EditorEngine {
             audio_cache: std::collections::HashMap::new(),
             device_audio: None,
             audio_clock: None,
+            monitor_volume: 1.0_f32,
+            dim_audio: false,
             loop_enabled: false,
             linked_selection: true,
             snapping: true,
@@ -1375,24 +1381,70 @@ impl EditorEngine {
         self.playback_session = Some(session);
         self.playback_dropped_frames = 0;
 
-        // Task 2.4: start real audio output using audio clock as master when audio exists.
-        self.ensure_asset_audio_cached(asset_id);
-        if let Some(pcm) = self.audio_cache.get(&asset_id).cloned()
-            && !pcm.is_empty()
-        {
+        // Task 2.4 / Step 2: mix the ENTIRE timeline across all unmuted/soloed audio tracks
+        // (with volume, pan, 6-band EQ, monitor level & DIM) so playback matches export.
+        let mut needed_assets: Vec<u64> = Vec::new();
+        for track in &self.project.timeline.tracks {
+            if track.kind == TrackKind::Audio {
+                for c in &track.clips {
+                    if let Some(aid) = c.asset_id
+                        && !needed_assets.contains(&aid)
+                    {
+                        needed_assets.push(aid);
+                    }
+                }
+            }
+        }
+        if !needed_assets.contains(&asset_id) {
+            needed_assets.push(asset_id);
+        }
+        for aid in needed_assets {
+            self.ensure_asset_audio_cached(aid);
+        }
+        let mut mix = crate::audio::mix_timeline_audio(&self.project, &self.audio_cache, 48_000, 2);
+        crate::audio::apply_monitor_gain(&mut mix, self.monitor_volume, self.dim_audio);
+        if !mix.is_empty() {
             let fps_f = fps.as_f64().max(1.0);
-            let start_sample = ((start_src as f64 / fps_f) * f64::from(pcm.sample_rate)) as usize;
+            let start_sample =
+                ((playhead.max(0) as f64 / fps_f) * f64::from(mix.sample_rate)) as usize;
             let clock = Arc::new(crate::playback::AudioClock::new(
-                pcm.sample_rate,
-                pcm.channels,
+                mix.sample_rate,
+                mix.channels,
             ));
             if let Ok(handle) =
-                crate::audio::spawn_device_playback(pcm, Arc::clone(&clock), start_sample)
+                crate::audio::spawn_device_playback(mix, Arc::clone(&clock), start_sample)
             {
                 self.audio_clock = Some(clock);
                 self.device_audio = Some(handle);
             }
         }
+    }
+
+    pub fn set_monitor_volume(&mut self, volume: f32) {
+        self.monitor_volume = volume.clamp(0.0, 1.0);
+    }
+
+    #[must_use]
+    pub const fn monitor_volume(&self) -> f32 {
+        self.monitor_volume
+    }
+
+    pub fn set_dim_audio(&mut self, dim: bool) {
+        self.dim_audio = dim;
+    }
+
+    #[must_use]
+    pub const fn dim_audio(&self) -> bool {
+        self.dim_audio
+    }
+
+    /// Returns normalized per-asset waveform peaks at the requested bin count.
+    #[must_use]
+    pub fn waveform_peaks_for_asset(&self, asset_id: u64, bins: usize) -> Vec<f32> {
+        let Some(pcm) = self.audio_cache.get(&asset_id) else {
+            return Vec::new();
+        };
+        crate::audio::pcm_peaks_f32(pcm, bins.max(1))
     }
 
     /// Drains finished frames from `PlaybackSession` (when active) or advances wall-clock
@@ -1413,10 +1465,13 @@ impl EditorEngine {
             let stats = session.stats();
             self.playback_dropped_frames = stats.dropped_frames;
             if let Some(df) = latest {
-                // Audio master clock drives playhead position when real audio output is active.
-                let tl_frame = if let Some(clock) = &self.audio_clock {
+                // Audio master clock drives playhead position when real audio output has advanced.
+                let tl_frame = if let Some(clock) = &self.audio_clock
+                    && clock.is_active()
+                    && clock.position_seconds() > 0.0
+                {
                     let audio_secs = clock.position_seconds();
-                    let audio_frame = clip_start + (audio_secs * fps).round() as i64;
+                    let audio_frame = (audio_secs * fps).round() as i64;
                     audio_frame.clamp(0, self.project.timeline.total_duration_frames().max(0))
                 } else {
                     (clip_start + (df.pts_frame - src_in))
