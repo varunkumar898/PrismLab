@@ -2183,7 +2183,7 @@ pub fn draw_edit_page(
                 let row_h =
                     ((lower_h - ruler_h - 2.0_f32) / tl.tracks.len().max(1) as f32).max(42.0_f32);
                 let mut clicked_clip: Option<u64> = None;
-                let mut blade_frame: Option<i64> = None;
+                let mut blade_frame: Option<(i64, u64)> = None;
                 let mut toggle_mute: Option<u64> = None;
                 let mut toggle_lock: Option<u64> = None;
                 let mut toggle_solo: Option<u64> = None;
@@ -2647,14 +2647,34 @@ pub fn draw_edit_page(
                         );
                         if cresp.hovered() && snap.active_tool == Tool::Blade {
                             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                            if let Some(hpos) = ui.input(|i| i.pointer.hover_pos()) {
+                                p.line_segment(
+                                    [Pos2::new(hpos.x, ry), Pos2::new(hpos.x, ry + row_h)],
+                                    Stroke::new(1.5_f32, theme::ACCENT_RED),
+                                );
+                                let badge = Rect::from_min_size(
+                                    Pos2::new(hpos.x + 5.0_f32, hpos.y - 16.0_f32),
+                                    Vec2::new(36.0_f32, 13.0_f32),
+                                );
+                                p.rect_filled(badge, CornerRadius::same(2), theme::ACCENT_RED);
+                                p.text(
+                                    badge.center(),
+                                    Align2::CENTER_CENTER,
+                                    "CUT",
+                                    FontId::monospace(8.0_f32),
+                                    Color32::WHITE,
+                                );
+                            }
                         }
                         if cresp.clicked() {
                             if snap.active_tool == Tool::Blade {
                                 if let Some(pos) = cresp.interact_pointer_pos() {
                                     let ratio =
                                         ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
-                                    blade_frame =
-                                        Some((scroll_frames + ratio * total_frames).round() as i64);
+                                    blade_frame = Some((
+                                        (scroll_frames + ratio * total_frames).round() as i64,
+                                        clip.id,
+                                    ));
                                 }
                             } else {
                                 clicked_clip = Some(clip.id);
@@ -2830,7 +2850,8 @@ pub fn draw_edit_page(
                 if let Some(frame) = scrub_frame {
                     engine.scrub_playhead(frame, 0.0);
                 }
-                if let Some(frame) = blade_frame {
+                if let Some((frame, cid)) = blade_frame {
+                    engine.select_clip(Some(cid));
                     engine.set_playhead(frame);
                     engine.apply_action(Action::SplitAtPlayhead);
                 }

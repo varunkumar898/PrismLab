@@ -189,6 +189,12 @@ impl StudioApp {
                             continue;
                         }
                     }
+                    if *key == egui::Key::Escape {
+                        self.engine.apply_action(Action::SelectTool {
+                            tool: nle_core::Tool::Select,
+                        });
+                        continue;
+                    }
                     if *key == egui::Key::Slash && modifiers.shift {
                         self.show_shortcuts = !self.show_shortcuts;
                         continue;
