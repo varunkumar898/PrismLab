@@ -530,35 +530,68 @@ pub fn draw_fusion_page(
                             .size(9.5_f32)
                             .color(theme::TEXT_SECONDARY),
                     );
-                    ui.separator();
-                    if draw_node_tool_icon(ui, "merge", "Insert Merge node (FG over BG)") {
-                        graph.add_node(NodeKind::Merge);
-                    }
-                    if draw_node_tool_icon(ui, "blur", "Insert Gaussian Blur node") {
-                        graph.add_node(NodeKind::Blur);
-                    }
-                    if draw_node_tool_icon(ui, "transform", "Insert 2D Transform node") {
-                        graph.add_node(NodeKind::Transform);
-                    }
-                    if draw_node_tool_icon(ui, "color", "Insert ColorCorrector node") {
-                        graph.add_node(NodeKind::ColorCorrect);
-                    }
-                    ui.separator();
-                    if draw_node_tool_icon(ui, "bypass", "Toggle bypass on selected node") {
-                        graph.toggle_bypass_selected();
-                    }
-                    if draw_node_tool_icon(ui, "delete", "Delete selected node (MediaIn/Out protected)") {
-                        graph.delete_selected();
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("LUT: {}", state.selected_lut))
-                                .monospace()
-                                .size(9.0_f32)
-                                .color(theme::ACCENT_CYAN),
-                        );
-                    });
                 });
+                // Full 27-icon horizontal Fusion tool strip (matching f_027.jpg & f_062.jpg)
+                egui::ScrollArea::horizontal()
+                    .id_salt("fusion_full_tool_strip")
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0_f32;
+                            for (kind, tip) in [
+                                ("bg", "Background generator"),
+                                ("noise", "Fast Noise"),
+                                ("text", "Text+ title generator"),
+                                ("paint", "Paint stroke node"),
+                                ("cc", "Color Corrector"),
+                                ("curves", "Color Curves"),
+                                ("bright", "Brightness / Contrast"),
+                                ("blur_t", "Blur"),
+                                ("glow", "Glow"),
+                                ("merge", "Merge (FG over BG)"),
+                                ("multimerge", "MultiMerge"),
+                                ("transform", "Transform 2D"),
+                                ("chbool", "Channel Booleans"),
+                                ("rect", "Rectangle Mask"),
+                                ("ellipse", "Ellipse Mask"),
+                                ("polygon", "Polygon Mask"),
+                                ("bspline", "BSpline Mask"),
+                                ("pemitter", "Particle Emitter"),
+                                ("prender", "Particle Render"),
+                                ("img3d", "Image Plane 3D"),
+                                ("shape3d", "Shape 3D"),
+                                ("text3d", "Text 3D"),
+                                ("xform3d", "Transform 3D"),
+                                ("spot3d", "Spot Light 3D"),
+                                ("cam3d", "Camera 3D"),
+                                ("merge3d", "Merge 3D"),
+                                ("render3d", "Renderer 3D"),
+                            ] {
+                                if draw_node_tool_icon(ui, kind, tip) {
+                                    let mapped = match kind {
+                                        "cc" | "curves" | "bright" | "glow" => NodeKind::ColorCorrect,
+                                        "blur_t" => NodeKind::Blur,
+                                        "merge" | "multimerge" | "chbool" | "merge3d" => NodeKind::Merge,
+                                        _ => NodeKind::Transform,
+                                    };
+                                    graph.add_node(mapped);
+                                }
+                            }
+                            ui.separator();
+                            if draw_node_tool_icon(ui, "bypass", "Toggle bypass on selected node") {
+                                graph.toggle_bypass_selected();
+                            }
+                            if draw_node_tool_icon(ui, "delete", "Delete selected node (MediaIn/Out protected)") {
+                                graph.delete_selected();
+                            }
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("LUT: {}", state.selected_lut))
+                                    .monospace()
+                                    .size(9.0_f32)
+                                    .color(theme::ACCENT_CYAN),
+                            );
+                        });
+                    });
 
                 // Bottom docked work area: Nodes / Spline / Keyframes side-by-side (matches f_136)
                 let panes = usize::from(state.show_nodes)
@@ -904,29 +937,148 @@ fn draw_node_tool_icon(ui: &mut egui::Ui, kind: &str, tip: &str) -> bool {
     let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_SECONDARY };
     let s = Stroke::new(1.2_f32, col);
     match kind {
-        "merge" => {
+        "bg" => {
+            p.rect_filled(Rect::from_center_size(c, Vec2::new(10.0_f32, 7.5_f32)), CornerRadius::same(1), col.gamma_multiply(0.45_f32));
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(10.0_f32, 7.5_f32)), CornerRadius::same(1), s, StrokeKind::Inside);
+        }
+        "noise" => {
+            for (dx, dy) in [(-3.0_f32, -2.0_f32), (1.0_f32, -3.0_f32), (3.0_f32, 1.0_f32), (-2.0_f32, 2.5_f32), (0.0_f32, 0.0_f32)] {
+                p.circle_filled(Pos2::new(c.x + dx, c.y + dy), 1.0_f32, col);
+            }
+        }
+        "text" | "text3d" => {
+            p.text(c, Align2::CENTER_CENTER, if kind == "text3d" { "3T" } else { "T" }, FontId::monospace(9.5_f32), col);
+        }
+        "paint" => {
+            p.line_segment([Pos2::new(c.x - 4.5_f32, c.y + 4.5_f32), Pos2::new(c.x + 4.5_f32, c.y - 4.5_f32)], Stroke::new(1.8_f32, theme::ACCENT_AMBER));
+            p.circle_filled(Pos2::new(c.x - 4.5_f32, c.y + 4.5_f32), 1.8_f32, col);
+        }
+        "cc" | "color" => {
+            p.circle_stroke(Pos2::new(c.x - 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_RED));
+            p.circle_stroke(Pos2::new(c.x + 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_GREEN));
+            p.circle_stroke(Pos2::new(c.x, c.y - 2.2_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_AMBER));
+        }
+        "curves" => {
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(10.0_f32, 8.0_f32)), CornerRadius::same(1), Stroke::new(0.8_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+            p.line_segment([Pos2::new(c.x - 4.0_f32, c.y + 3.0_f32), Pos2::new(c.x, c.y - 0.5_f32)], Stroke::new(1.2_f32, theme::ACCENT_CYAN));
+            p.line_segment([Pos2::new(c.x, c.y - 0.5_f32), Pos2::new(c.x + 4.0_f32, c.y - 3.0_f32)], Stroke::new(1.2_f32, theme::ACCENT_CYAN));
+        }
+        "bright" => {
+            p.circle_stroke(c, 3.8_f32, s);
+            p.circle_filled(c, 1.8_f32, theme::ACCENT_AMBER);
+        }
+        "blur" | "blur_t" | "glow" => {
+            p.circle_stroke(c, 5.0_f32, Stroke::new(0.9_f32, if kind == "glow" { theme::ACCENT_AMBER } else { theme::ACCENT_RED }.gamma_multiply(0.55_f32)));
+            p.circle_filled(c, 2.5_f32, if kind == "glow" { theme::ACCENT_AMBER } else { theme::ACCENT_RED });
+        }
+        "merge" | "multimerge" => {
             p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.0_f32, c.y + 0.5_f32), Vec2::new(7.5_f32, 4.8_f32)), CornerRadius::same(1), col.gamma_multiply(0.55_f32));
             p.rect_stroke(Rect::from_min_size(Pos2::new(c.x - 1.5_f32, c.y - 4.8_f32), Vec2::new(7.5_f32, 4.8_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_BLUE), StrokeKind::Inside);
+            if kind == "multimerge" {
+                p.line_segment([Pos2::new(c.x - 5.5_f32, c.y - 4.0_f32), Pos2::new(c.x - 2.5_f32, c.y - 4.0_f32)], Stroke::new(1.1_f32, theme::ACCENT_CYAN));
+            }
         }
-        "blur" => {
-            p.circle_stroke(c, 5.2_f32, Stroke::new(0.9_f32, theme::ACCENT_RED.gamma_multiply(0.55_f32)));
-            p.circle_filled(c, 2.8_f32, theme::ACCENT_RED);
+        "chbool" => {
+            p.circle_filled(Pos2::new(c.x - 2.0_f32, c.y), 3.0_f32, theme::ACCENT_CYAN.gamma_multiply(0.6_f32));
+            p.circle_stroke(Pos2::new(c.x + 2.0_f32, c.y), 3.0_f32, Stroke::new(1.1_f32, col));
         }
         "transform" => {
             p.rect_stroke(Rect::from_center_size(c, Vec2::new(9.5_f32, 7.5_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, theme::ACCENT_CYAN), StrokeKind::Inside);
             p.line_segment([Pos2::new(c.x - 7.0_f32, c.y), Pos2::new(c.x + 7.0_f32, c.y)], s);
         }
-        "color" => {
-            p.circle_stroke(Pos2::new(c.x - 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_RED));
-            p.circle_stroke(Pos2::new(c.x + 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_GREEN));
-            p.circle_stroke(Pos2::new(c.x, c.y - 2.2_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_AMBER));
+        "rect" => {
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(9.5_f32, 7.5_f32)), CornerRadius::same(1), s, StrokeKind::Inside);
+        }
+        "ellipse" => {
+            p.circle_stroke(c, 4.2_f32, s);
+        }
+        "polygon" | "bspline" => {
+            p.add(egui::Shape::closed_line(
+                vec![Pos2::new(c.x - 4.0_f32, c.y + 3.0_f32), Pos2::new(c.x - 2.0_f32, c.y - 4.0_f32), Pos2::new(c.x + 4.0_f32, c.y - 1.5_f32), Pos2::new(c.x + 2.5_f32, c.y + 4.0_f32)],
+                s,
+            ));
+        }
+        "pemitter" | "prender" => {
+            for (dx, dy) in [(-4.0_f32, 2.0_f32), (-1.0_f32, -2.5_f32), (2.5_f32, -1.0_f32), (4.0_f32, 3.0_f32), (0.0_f32, 3.5_f32)] {
+                p.circle_filled(Pos2::new(c.x + dx, c.y + dy), 1.15_f32, theme::ACCENT_GREEN);
+            }
+        }
+        "img3d" => {
+            // Angled 3D image plane quad
+            p.add(egui::Shape::closed_line(
+                vec![
+                    Pos2::new(c.x - 5.5_f32, c.y + 3.0_f32),
+                    Pos2::new(c.x - 2.0_f32, c.y - 3.5_f32),
+                    Pos2::new(c.x + 5.5_f32, c.y - 1.5_f32),
+                    Pos2::new(c.x + 2.0_f32, c.y + 4.5_f32),
+                ],
+                Stroke::new(1.15_f32, theme::ACCENT_CYAN),
+            ));
+        }
+        "shape3d" => {
+            // Isometric wireframe cube
+            let top = [
+                Pos2::new(c.x, c.y - 5.0_f32),
+                Pos2::new(c.x + 5.0_f32, c.y - 2.2_f32),
+                Pos2::new(c.x, c.y + 0.6_f32),
+                Pos2::new(c.x - 5.0_f32, c.y - 2.2_f32),
+            ];
+            p.add(egui::Shape::closed_line(top.to_vec(), Stroke::new(1.05_f32, col)));
+            p.line_segment([top[1], Pos2::new(top[1].x, c.y + 3.0_f32)], Stroke::new(1.05_f32, col));
+            p.line_segment([top[2], Pos2::new(top[2].x, c.y + 5.4_f32)], Stroke::new(1.05_f32, col));
+            p.line_segment([top[3], Pos2::new(top[3].x, c.y + 3.0_f32)], Stroke::new(1.05_f32, col));
+            p.line_segment([Pos2::new(top[3].x, c.y + 3.0_f32), Pos2::new(top[2].x, c.y + 5.4_f32)], Stroke::new(1.05_f32, col));
+            p.line_segment([Pos2::new(top[1].x, c.y + 3.0_f32), Pos2::new(top[2].x, c.y + 5.4_f32)], Stroke::new(1.05_f32, col));
+        }
+        "xform3d" => {
+            // 3D RGB gizmo axes (X, Y, Z)
+            p.line_segment([c, Pos2::new(c.x + 5.5_f32, c.y + 1.5_f32)], Stroke::new(1.3_f32, theme::ACCENT_RED));
+            p.line_segment([c, Pos2::new(c.x, c.y - 5.5_f32)], Stroke::new(1.3_f32, theme::ACCENT_GREEN));
+            p.line_segment([c, Pos2::new(c.x - 4.5_f32, c.y + 3.5_f32)], Stroke::new(1.3_f32, theme::ACCENT_CYAN));
+            p.circle_filled(c, 1.5_f32, Color32::WHITE);
+        }
+        "spot3d" => {
+            // Spotlight cone
+            let apex = Pos2::new(c.x - 4.5_f32, c.y - 3.5_f32);
+            p.circle_filled(apex, 2.0_f32, theme::ACCENT_AMBER);
+            p.line_segment([apex, Pos2::new(c.x + 5.0_f32, c.y + 0.5_f32)], Stroke::new(1.1_f32, theme::ACCENT_AMBER));
+            p.line_segment([apex, Pos2::new(c.x - 0.5_f32, c.y + 5.0_f32)], Stroke::new(1.1_f32, theme::ACCENT_AMBER));
+            p.line_segment([Pos2::new(c.x + 5.0_f32, c.y + 0.5_f32), Pos2::new(c.x - 0.5_f32, c.y + 5.0_f32)], Stroke::new(0.9_f32, col));
+        }
+        "cam3d" => {
+            // Camera body + lens cone
+            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x - 6.0_f32, c.y - 3.0_f32), Vec2::new(7.5_f32, 6.0_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, col), StrokeKind::Inside);
+            p.add(egui::Shape::convex_polygon(
+                vec![Pos2::new(c.x + 1.5_f32, c.y), Pos2::new(c.x + 6.0_f32, c.y - 3.2_f32), Pos2::new(c.x + 6.0_f32, c.y + 3.2_f32)],
+                col,
+                Stroke::NONE,
+            ));
+        }
+        "merge3d" => {
+            // Two intersecting 3D diamond nodes
+            let a = Pos2::new(c.x - 2.2_f32, c.y);
+            let b = Pos2::new(c.x + 2.2_f32, c.y);
+            for pt in [a, b] {
+                p.add(egui::Shape::closed_line(
+                    vec![Pos2::new(pt.x, pt.y - 4.0_f32), Pos2::new(pt.x + 3.6_f32, pt.y), Pos2::new(pt.x, pt.y + 4.0_f32), Pos2::new(pt.x - 3.6_f32, pt.y)],
+                    Stroke::new(1.1_f32, theme::ACCENT_CYAN),
+                ));
+            }
+        }
+        "render3d" => {
+            // Render output frame with play/triangle core
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(11.0_f32, 8.5_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, theme::ACCENT_GREEN), StrokeKind::Inside);
+            p.add(egui::Shape::convex_polygon(
+                vec![Pos2::new(c.x - 2.0_f32, c.y - 2.5_f32), Pos2::new(c.x + 3.0_f32, c.y), Pos2::new(c.x - 2.0_f32, c.y + 2.5_f32)],
+                theme::ACCENT_GREEN,
+                Stroke::NONE,
+            ));
         }
         "bypass" => {
             p.circle_stroke(c, 4.6_f32, Stroke::new(1.15_f32, theme::ACCENT_AMBER));
             p.line_segment([Pos2::new(c.x - 3.6_f32, c.y + 3.6_f32), Pos2::new(c.x + 3.6_f32, c.y - 3.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_AMBER));
         }
         _ => {
-            // Delete X
             p.line_segment([Pos2::new(c.x - 4.0_f32, c.y - 4.0_f32), Pos2::new(c.x + 4.0_f32, c.y + 4.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_RED));
             p.line_segment([Pos2::new(c.x + 4.0_f32, c.y - 4.0_f32), Pos2::new(c.x - 4.0_f32, c.y + 4.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_RED));
         }
@@ -945,76 +1097,174 @@ fn draw_spline_panel(
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(r), |ui| {
         egui::Frame::NONE
-            .fill(Color32::from_rgb(18, 19, 24))
+            .fill(Color32::from_rgb(20, 21, 26))
             .stroke(Stroke::new(1.0_f32, theme::BORDER))
-            .inner_margin(egui::Margin::same(4))
+            .inner_margin(egui::Margin::same(0))
             .show(ui, |ui| {
-                ui.set_min_size(size - Vec2::splat(8.0_f32));
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Spline").strong().size(9.5_f32).color(theme::TEXT_PRIMARY));
-                    ui.separator();
-                    for (i, lbl) in ["Smooth", "Linear", "Step"].iter().enumerate() {
-                        if ui.selectable_label(state.spline_mode == i, egui::RichText::new(*lbl).size(8.5_f32)).clicked() {
-                            state.spline_mode = i;
-                        }
+                ui.set_min_size(size);
+                let hdr_h = 20.0_f32;
+                let foot_h = 24.0_f32;
+                let body_h = (size.y - hdr_h - foot_h).max(36.0_f32);
+                let left_w = 112.0_f32;
+                let grid_w = (size.x - left_w).max(60.0_f32);
+
+                // Top Header Bar (matches f_062.jpg)
+                let (hr, _) = ui.allocate_exact_size(Vec2::new(size.x, hdr_h), Sense::hover());
+                let hp = ui.painter_at(hr);
+                hp.rect_filled(hr, CornerRadius::ZERO, theme::BG_BAR);
+                hp.line_segment([Pos2::new(hr.left(), hr.bottom()), Pos2::new(hr.right(), hr.bottom())], Stroke::new(0.8_f32, theme::BORDER));
+                hp.text(Pos2::new(hr.left() + 8.0_f32, hr.center().y), Align2::LEFT_CENTER, "Spline", FontId::proportional(10.0_f32), theme::TEXT_PRIMARY);
+                hp.text(Pos2::new(hr.right() - 10.0_f32, hr.center().y), Align2::RIGHT_CENTER, "↕ ──   ↔ ──   [ ]   ⌕   ⋯", FontId::monospace(8.5_f32), theme::TEXT_MUTED);
+
+                // Body: Channel List | Y-Axis + X-Axis Ruler + Coordinate Grid
+                let t_now = (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32);
+                let eval = |t: f32| -> f32 {
+                    match state.spline_mode {
+                        1 => t,
+                        2 => if t < 0.5_f32 { 0.15_f32 } else { 0.85_f32 },
+                        _ => 0.5_f32 + (t * std::f32::consts::PI).sin() * 0.38_f32,
                     }
-                });
-                let side_w = 72.0_f32;
-                let plot_w = (size.x - side_w - 18.0_f32).max(40.0_f32);
-                let plot_h = (size.y - 48.0_f32).max(30.0_f32);
-                let mut cur_val = 0.0_f32;
+                };
+                let cur_val = eval(t_now);
                 ui.horizontal(|ui| {
-                    ui.allocate_ui(Vec2::new(side_w, plot_h), |ui| {
-                        for (i, lbl) in ["Zoom", "Angle", "Blend", "Pre-gain"].iter().enumerate() {
-                            ui.checkbox(&mut state.spline_channels[i], egui::RichText::new(*lbl).size(8.5_f32));
-                        }
-                    });
-                    let (plot, p_resp) = ui.allocate_exact_size(Vec2::new(plot_w, plot_h), Sense::click_and_drag());
+                    ui.spacing_mut().item_spacing.x = 0.0_f32;
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(left_w, body_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgb(24, 25, 30))
+                                .inner_margin(egui::Margin::symmetric(6, 4))
+                                .show(ui, |ui| {
+                                    ui.set_min_size(Vec2::new(left_w - 12.0_f32, body_h - 8.0_f32));
+                                    for (i, lbl) in ["Zoom", "Angle", "Blend", "Pre-gain"].iter().enumerate() {
+                                        ui.checkbox(&mut state.spline_channels[i], egui::RichText::new(*lbl).size(8.8_f32));
+                                    }
+                                });
+                        },
+                    );
+                    let (plot, p_resp) = ui.allocate_exact_size(Vec2::new(grid_w, body_h), Sense::click_and_drag());
                     let p = ui.painter_at(plot);
-                    p.rect_filled(plot, CornerRadius::same(2), Color32::from_rgb(14, 15, 19));
-                    for i in 0..=4 {
-                        let gy = plot.top() + plot.height() * (i as f32 / 4.0_f32);
-                        let gx = plot.left() + plot.width() * (i as f32 / 4.0_f32);
-                        let gs = Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(82, 88, 102, 80));
-                        p.line_segment([Pos2::new(plot.left(), gy), Pos2::new(plot.right(), gy)], gs);
-                        p.line_segment([Pos2::new(gx, plot.top()), Pos2::new(gx, plot.bottom())], gs);
-                    }
-                    let t_now = (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32);
-                    let eval = |t: f32| -> f32 {
-                        match state.spline_mode {
-                            1 => t,
-                            2 => if t < 0.5_f32 { 0.15_f32 } else { 0.85_f32 },
-                            _ => 0.5_f32 + (t * std::f32::consts::PI).sin() * 0.38_f32,
+                    p.rect_filled(plot, CornerRadius::ZERO, Color32::from_rgb(16, 17, 21));
+                    let ruler_h = 16.0_f32;
+                    let inner = Rect::from_min_max(Pos2::new(plot.left(), plot.top() + ruler_h), Pos2::new(plot.right(), plot.bottom() - 6.0_f32));
+                    p.rect_filled(Rect::from_min_size(plot.min, Vec2::new(grid_w, ruler_h)), CornerRadius::ZERO, Color32::from_rgb(22, 23, 28));
+                    p.line_segment([Pos2::new(plot.left(), plot.top()), Pos2::new(plot.left(), plot.bottom())], Stroke::new(1.0_f32, theme::BORDER_STRONG));
+                    p.line_segment([Pos2::new(plot.left(), inner.top()), Pos2::new(plot.right(), inner.top())], Stroke::new(0.8_f32, theme::BORDER));
+
+                    // Y-axis ticks & horizontal gridlines (-0.9..-1.8 style)
+                    for i in 0..=6 {
+                        let frac = i as f32 / 6.0_f32;
+                        let gy = inner.top() + inner.height() * frac;
+                        p.line_segment([Pos2::new(inner.left(), gy), Pos2::new(inner.right(), gy)], Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(80, 86, 100, 75)));
+                        if i > 0 && i < 6 {
+                            p.text(Pos2::new(inner.left() + 4.0_f32, gy), Align2::LEFT_CENTER, format!("{:.1}", 1.0 - frac), FontId::monospace(7.2_f32), theme::TEXT_MUTED);
                         }
-                    };
-                    cur_val = eval(t_now);
+                    }
+                    // X-axis numbered ticks & vertical gridlines
+                    let cols = 8_usize;
+                    for i in 0..=cols {
+                        let frac = i as f32 / cols as f32;
+                        let gx = inner.left() + inner.width() * frac;
+                        p.line_segment([Pos2::new(gx, inner.top()), Pos2::new(gx, inner.bottom())], Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(80, 86, 100, 75)));
+                        if i < cols {
+                            let fnum = (frac * total_f as f32).round() as i64;
+                            p.text(Pos2::new(gx + 3.0_f32, plot.top() + 8.0_f32), Align2::LEFT_CENTER, format!("{fnum}"), FontId::monospace(7.2_f32), theme::TEXT_MUTED);
+                        }
+                    }
+                    // Active curves
                     let colors = [theme::ACCENT_CYAN, theme::ACCENT_AMBER, theme::ACCENT_GREEN, theme::ACCENT_RED];
                     for (ci, col) in colors.iter().enumerate() {
                         if !state.spline_channels[ci] {
                             continue;
                         }
                         let off = (ci as f32 - 1.0_f32) * 0.08_f32;
-                        let curve: Vec<Pos2> = (0..=24)
+                        let curve: Vec<Pos2> = (0..=28)
                             .map(|i| {
-                                let t = i as f32 / 24.0_f32;
+                                let t = i as f32 / 28.0_f32;
                                 let v = (eval(t) + off).clamp(0.05_f32, 0.95_f32);
-                                Pos2::new(plot.left() + t * plot.width(), plot.bottom() - v * plot.height())
+                                Pos2::new(inner.left() + t * inner.width(), inner.bottom() - v * inner.height())
                             })
                             .collect();
                         p.add(egui::Shape::line(curve, Stroke::new(1.5_f32, *col)));
                     }
-                    let ph_x = plot.left() + t_now * plot.width();
-                    p.line_segment([Pos2::new(ph_x, plot.top()), Pos2::new(ph_x, plot.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+                    // Red shield-cap playhead
+                    let ph_x = inner.left() + t_now * inner.width();
+                    p.line_segment([Pos2::new(ph_x, plot.top() + 8.0_f32), Pos2::new(ph_x, inner.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+                    p.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(ph_x - 4.0_f32, plot.top() + 2.0_f32),
+                            Pos2::new(ph_x + 4.0_f32, plot.top() + 2.0_f32),
+                            Pos2::new(ph_x + 4.0_f32, plot.top() + 7.0_f32),
+                            Pos2::new(ph_x, plot.top() + 11.0_f32),
+                            Pos2::new(ph_x - 4.0_f32, plot.top() + 7.0_f32),
+                        ],
+                        theme::ACCENT_RED,
+                        Stroke::NONE,
+                    ));
+                    // Bottom scrollbar rail
+                    p.rect_filled(Rect::from_min_size(Pos2::new(plot.left() + 4.0_f32, plot.bottom() - 4.0_f32), Vec2::new((grid_w * 0.55_f32).max(20.0_f32), 3.0_f32)), CornerRadius::same(2), Color32::from_rgb(76, 80, 92));
                     if (p_resp.clicked() || p_resp.dragged())
                         && let Some(pos) = p_resp.interact_pointer_pos()
                     {
-                        let r = ((pos.x - plot.left()) / plot.width().max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
-                        engine.set_playhead((r * total_f as f32).round() as i64);
+                        let ratio = ((pos.x - inner.left()) / inner.width().max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
+                        engine.set_playhead((ratio * total_f as f32).round() as i64);
                     }
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("Val {cur_val:.3}")).monospace().size(8.5_f32).color(theme::ACCENT_CYAN));
-                    ui.label(egui::RichText::new(format!("Time {frame}.0")).monospace().size(8.5_f32).color(theme::TEXT_SECONDARY));
+
+                // Bottom Footer Bar (curve tool icons + Time/Value readout boxes, matches f_062.jpg)
+                let (fr, _) = ui.allocate_exact_size(Vec2::new(size.x, foot_h), Sense::hover());
+                let fp = ui.painter_at(fr);
+                fp.rect_filled(fr, CornerRadius::ZERO, theme::BG_BAR);
+                fp.line_segment([Pos2::new(fr.left(), fr.top()), Pos2::new(fr.right(), fr.top())], Stroke::new(0.8_f32, theme::BORDER));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(fr.shrink2(Vec2::new(6.0_f32, 2.0_f32))), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0_f32;
+                        for (i, (sym, tip)) in [
+                            ("⌒", "Smooth (S)"),
+                            ("／", "Linear (L)"),
+                            ("┐", "Step In"),
+                            ("└", "Step Out"),
+                            ("✕", "Flatten"),
+                            ("⟲", "Set Loop"),
+                            ("⇄", "Ping-Pong"),
+                            ("↺", "Reverse"),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            let active = (i == 0 && state.spline_mode == 0)
+                                || (i == 1 && state.spline_mode == 1)
+                                || (i == 2 && state.spline_mode == 2);
+                            if ui
+                                .selectable_label(active, egui::RichText::new(*sym).monospace().size(9.5_f32))
+                                .on_hover_text(*tip)
+                                .clicked()
+                                && i <= 2
+                            {
+                                state.spline_mode = i;
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0_f32;
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgb(16, 17, 21))
+                                .stroke(Stroke::new(0.8_f32, theme::BORDER))
+                                .inner_margin(egui::Margin::symmetric(5, 1))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(format!("{cur_val:.3}")).monospace().size(8.5_f32).color(theme::TEXT_PRIMARY));
+                                });
+                            ui.label(egui::RichText::new("Value v").size(8.5_f32).color(theme::TEXT_SECONDARY));
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgb(16, 17, 21))
+                                .stroke(Stroke::new(0.8_f32, theme::BORDER))
+                                .inner_margin(egui::Margin::symmetric(5, 1))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(format!("{frame}.0")).monospace().size(8.5_f32).color(theme::TEXT_PRIMARY));
+                                });
+                            ui.label(egui::RichText::new("Time v").size(8.5_f32).color(theme::TEXT_SECONDARY));
+                        });
+                    });
                 });
             });
     });
@@ -1030,38 +1280,99 @@ fn draw_keyframes_timeline(
 ) {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let p = ui.painter_at(r);
-    p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(18, 19, 24));
-    p.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-    p.text(Pos2::new(r.left() + 8.0_f32, r.top() + 6.0_f32), Align2::LEFT_TOP, "Keyframes", FontId::proportional(9.5_f32), theme::TEXT_PRIMARY);
-    let left_w = 88.0_f32;
+    let hdr_h = 20.0_f32;
+    let foot_h = 24.0_f32;
+    let ruler_h = 16.0_f32;
+    let left_w = 112.0_f32;
     let lane_x = r.left() + left_w;
-    let lane_w = (r.width() - left_w - 6.0_f32).max(40.0_f32);
-    p.line_segment([Pos2::new(lane_x, r.top() + 20.0_f32), Pos2::new(lane_x, r.bottom())], Stroke::new(0.8_f32, theme::BORDER_STRONG));
+    let lane_w = (r.width() - left_w).max(50.0_f32);
+    let body_top = r.top() + hdr_h;
+    let body_bot = r.bottom() - foot_h;
+
+    p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgb(20, 21, 26));
+    p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
+
+    // Header Bar (matches f_027.jpg)
+    p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), hdr_h)), CornerRadius::ZERO, theme::BG_BAR);
+    p.line_segment([Pos2::new(r.left(), body_top), Pos2::new(r.right(), body_top)], Stroke::new(0.8_f32, theme::BORDER));
+    p.text(Pos2::new(r.left() + 8.0_f32, r.top() + hdr_h * 0.5_f32), Align2::LEFT_CENTER, "Keyframes", FontId::proportional(10.0_f32), theme::TEXT_PRIMARY);
+    p.text(Pos2::new(r.right() - 10.0_f32, r.top() + hdr_h * 0.5_f32), Align2::RIGHT_CENTER, "↔ ──   [ ]   ⌕   ↕   ⋯", FontId::monospace(8.5_f32), theme::TEXT_MUTED);
+
+    // Left Tree Column + Numbered Frame Ruler
+    p.rect_filled(Rect::from_min_max(Pos2::new(r.left(), body_top), Pos2::new(lane_x, body_bot)), CornerRadius::ZERO, Color32::from_rgb(24, 25, 30));
+    p.rect_filled(Rect::from_min_size(Pos2::new(lane_x, body_top), Vec2::new(lane_w, ruler_h)), CornerRadius::ZERO, Color32::from_rgb(22, 23, 28));
+    p.line_segment([Pos2::new(lane_x, body_top), Pos2::new(lane_x, body_bot)], Stroke::new(1.0_f32, theme::BORDER_STRONG));
+    p.line_segment([Pos2::new(r.left(), body_top + ruler_h), Pos2::new(r.right(), body_top + ruler_h)], Stroke::new(0.8_f32, theme::BORDER));
+
+    let cols = 8_usize;
+    for i in 0..=cols {
+        let frac = i as f32 / cols as f32;
+        let gx = lane_x + lane_w * frac;
+        p.line_segment([Pos2::new(gx, body_top + ruler_h), Pos2::new(gx, body_bot - 6.0_f32)], Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(80, 86, 100, 75)));
+        if i < cols {
+            let fnum = (frac * total_f as f32).round() as i64;
+            p.text(Pos2::new(gx + 3.0_f32, body_top + ruler_h * 0.5_f32), Align2::LEFT_CENTER, format!("{fnum}"), FontId::monospace(7.2_f32), theme::TEXT_MUTED);
+        }
+    }
+
+    // Node Rows with Lock icon, chevron, name & keyframe bars (matches f_027.jpg)
     let row_h = 18.0_f32;
     for (i, node) in graph.nodes.iter().enumerate() {
-        let ry = r.top() + 24.0_f32 + i as f32 * row_h;
-        if ry + row_h > r.bottom() {
+        let ry = body_top + ruler_h + 2.0_f32 + i as f32 * row_h;
+        if ry + row_h > body_bot - 6.0_f32 {
             break;
         }
+        // Padlock icon
+        let lx = r.left() + 8.0_f32;
+        let ly = ry + row_h * 0.5_f32;
+        p.rect_stroke(Rect::from_center_size(Pos2::new(lx, ly + 1.0_f32), Vec2::new(6.0_f32, 4.8_f32)), CornerRadius::same(1), Stroke::new(0.8_f32, theme::TEXT_MUTED), StrokeKind::Inside);
         let short: String = node.name.chars().take(12).collect();
-        p.text(Pos2::new(r.left() + 8.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, format!("v {short}"), FontId::proportional(8.8_f32), theme::TEXT_SECONDARY);
-        p.rect_filled(Rect::from_min_size(Pos2::new(lane_x + 4.0_f32, ry + 4.0_f32), Vec2::new((lane_w - 8.0_f32).max(8.0_f32), row_h - 8.0_f32)), CornerRadius::same(2), Color32::from_rgb(44, 52, 66));
-        // Keyframe diamonds at start & mid
-        for frac in [0.05_f32, 0.5_f32, 0.92_f32] {
+        p.text(Pos2::new(r.left() + 18.0_f32, ly), Align2::LEFT_CENTER, format!("> {short}"), FontId::proportional(8.8_f32), theme::TEXT_SECONDARY);
+        p.rect_filled(Rect::from_min_size(Pos2::new(lane_x + 2.0_f32, ry + 4.0_f32), Vec2::new((lane_w - 4.0_f32).max(8.0_f32), row_h - 8.0_f32)), CornerRadius::same(2), Color32::from_rgb(38, 44, 56));
+        // Diamond markers at key points
+        for frac in [0.02_f32, 0.5_f32, 0.96_f32] {
             let kx = lane_x + lane_w * frac;
-            let ky = ry + row_h * 0.5_f32;
             p.add(egui::Shape::convex_polygon(
-                vec![Pos2::new(kx, ky - 3.0_f32), Pos2::new(kx + 3.0_f32, ky), Pos2::new(kx, ky + 3.0_f32), Pos2::new(kx - 3.0_f32, ky)],
+                vec![Pos2::new(kx, ly - 3.0_f32), Pos2::new(kx + 3.0_f32, ly), Pos2::new(kx, ly + 3.0_f32), Pos2::new(kx - 3.0_f32, ly)],
                 theme::ACCENT_AMBER,
                 Stroke::NONE,
             ));
         }
     }
+
+    // Bottom horizontal scrollbar rail inside timeline area
+    p.rect_filled(Rect::from_min_size(Pos2::new(lane_x + 4.0_f32, body_bot - 4.0_f32), Vec2::new((lane_w * 0.65_f32).max(20.0_f32), 3.0_f32)), CornerRadius::same(2), Color32::from_rgb(76, 80, 92));
+
+    // Red shield-cap playhead
     let ph_x = lane_x + (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32) * lane_w;
-    p.line_segment([Pos2::new(ph_x, r.top() + 20.0_f32), Pos2::new(ph_x, r.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+    p.line_segment([Pos2::new(ph_x, body_top + 8.0_f32), Pos2::new(ph_x, body_bot - 5.0_f32)], Stroke::new(1.4_f32, theme::ACCENT_RED));
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(ph_x - 4.0_f32, body_top + 2.0_f32),
+            Pos2::new(ph_x + 4.0_f32, body_top + 2.0_f32),
+            Pos2::new(ph_x + 4.0_f32, body_top + 7.0_f32),
+            Pos2::new(ph_x, body_top + 11.0_f32),
+            Pos2::new(ph_x - 4.0_f32, body_top + 7.0_f32),
+        ],
+        theme::ACCENT_RED,
+        Stroke::NONE,
+    ));
+
+    // Footer Bar (matches f_027.jpg: left stretch/table icons, right Time dropdown + box)
+    p.rect_filled(Rect::from_min_size(Pos2::new(r.left(), body_bot), Vec2::new(r.width(), foot_h)), CornerRadius::ZERO, theme::BG_BAR);
+    p.line_segment([Pos2::new(r.left(), body_bot), Pos2::new(r.right(), body_bot)], Stroke::new(0.8_f32, theme::BORDER));
+    p.text(Pos2::new(r.left() + 8.0_f32, body_bot + foot_h * 0.5_f32), Align2::LEFT_CENTER, "→|←   ⊞", FontId::monospace(9.0_f32), theme::TEXT_MUTED);
+    let box_r = Rect::from_min_size(Pos2::new(r.right() - 48.0_f32, body_bot + 4.0_f32), Vec2::new(40.0_f32, 16.0_f32));
+    p.rect_filled(box_r, CornerRadius::same(2), Color32::from_rgb(16, 17, 21));
+    p.rect_stroke(box_r, CornerRadius::same(2), Stroke::new(0.8_f32, theme::BORDER), StrokeKind::Inside);
+    p.text(box_r.center(), Align2::CENTER_CENTER, format!("{frame}.0"), FontId::monospace(8.2_f32), theme::TEXT_PRIMARY);
+    p.text(Pos2::new(box_r.left() - 6.0_f32, body_bot + foot_h * 0.5_f32), Align2::RIGHT_CENTER, "Time v", FontId::proportional(8.5_f32), theme::TEXT_SECONDARY);
+
     if (resp.clicked() || resp.dragged())
         && let Some(pos) = resp.interact_pointer_pos()
         && pos.x >= lane_x
+        && pos.y >= body_top
+        && pos.y <= body_bot
     {
         let ratio = ((pos.x - lane_x) / lane_w.max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
         engine.set_playhead((ratio * total_f as f32).round() as i64);
