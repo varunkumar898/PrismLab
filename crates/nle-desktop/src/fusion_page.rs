@@ -41,6 +41,8 @@ pub struct FusionPageState {
     pub use_material: bool,
     pub comments_text: String,
     pub frame_script: String,
+    pub spline_mode: usize, // 0=Smooth, 1=Linear, 2=Step
+    pub spline_channels: [bool; 4], // Zoom, Angle, Blend, Pre-gain
     pub fx_ratio: f32,
     pub insp_ratio: f32,
     pub viewer_ratio: f32,
@@ -79,6 +81,8 @@ impl FusionPageState {
             use_material: false,
             comments_text: String::new(),
             frame_script: String::new(),
+            spline_mode: 0,
+            spline_channels: [true, false, true, false],
             fx_ratio: 0.19_f32,
             insp_ratio: 0.22_f32,
             viewer_ratio: 0.48_f32,
@@ -451,7 +455,47 @@ pub fn draw_fusion_page(
                         (state.viewer_ratio + dy / body_h.max(1.0_f32)).clamp(0.24_f32, 0.70_f32);
                 });
 
-                // Transport + Node Flow quick-action strip (vector icons matching reference)
+                // Interactive frame ruler with scrubbable playhead (matches f_001–f_147)
+                let (ruler_r, ruler_resp) =
+                    ui.allocate_exact_size(Vec2::new(center_w, 20.0_f32), Sense::click_and_drag());
+                let rp = ui.painter_at(ruler_r);
+                rp.rect_filled(ruler_r, CornerRadius::ZERO, theme::BG_HEADER);
+                rp.line_segment(
+                    [Pos2::new(ruler_r.left(), ruler_r.bottom()), Pos2::new(ruler_r.right(), ruler_r.bottom())],
+                    Stroke::new(0.8_f32, theme::BORDER_STRONG),
+                );
+                let step_f = (total_f / 8).max(1);
+                let mut tf = 0_i64;
+                while tf <= total_f {
+                    let tx = ruler_r.left() + (tf as f32 / total_f as f32) * ruler_r.width();
+                    rp.line_segment(
+                        [Pos2::new(tx, ruler_r.bottom() - 6.0_f32), Pos2::new(tx, ruler_r.bottom())],
+                        Stroke::new(0.8_f32, theme::TEXT_MUTED),
+                    );
+                    if tx + 26.0_f32 <= ruler_r.right() {
+                        rp.text(
+                            Pos2::new(tx + 2.0_f32, ruler_r.top() + 2.0_f32),
+                            Align2::LEFT_TOP,
+                            format!("{tf:.1}"),
+                            FontId::monospace(7.5_f32),
+                            theme::TEXT_MUTED,
+                        );
+                    }
+                    tf += step_f;
+                }
+                let rph_x = ruler_r.left() + (frame_idx as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32) * ruler_r.width();
+                rp.line_segment(
+                    [Pos2::new(rph_x, ruler_r.top()), Pos2::new(rph_x, ruler_r.bottom())],
+                    Stroke::new(1.6_f32, theme::ACCENT_RED),
+                );
+                if (ruler_resp.clicked() || ruler_resp.dragged())
+                    && let Some(pos) = ruler_resp.interact_pointer_pos()
+                {
+                    let ratio = ((pos.x - ruler_r.left()) / ruler_r.width().max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
+                    engine.set_playhead((ratio * total_f as f32).round() as i64);
+                }
+
+                // Transport + Node Flow vector icon toolbar (zero text clutter)
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0_f32;
                     for (ic, tip, kind) in [
@@ -487,22 +531,23 @@ pub fn draw_fusion_page(
                             .color(theme::TEXT_SECONDARY),
                     );
                     ui.separator();
-                    if ui.small_button("+ Merge").clicked() {
+                    if draw_node_tool_icon(ui, "merge", "Insert Merge node (FG over BG)") {
                         graph.add_node(NodeKind::Merge);
                     }
-                    if ui.small_button("+ Blur").clicked() {
+                    if draw_node_tool_icon(ui, "blur", "Insert Gaussian Blur node") {
                         graph.add_node(NodeKind::Blur);
                     }
-                    if ui.small_button("+ Transform").clicked() {
+                    if draw_node_tool_icon(ui, "transform", "Insert 2D Transform node") {
                         graph.add_node(NodeKind::Transform);
                     }
-                    if ui.small_button("+ Color").clicked() {
+                    if draw_node_tool_icon(ui, "color", "Insert ColorCorrector node") {
                         graph.add_node(NodeKind::ColorCorrect);
                     }
-                    if ui.small_button("Bypass").clicked() {
+                    ui.separator();
+                    if draw_node_tool_icon(ui, "bypass", "Toggle bypass on selected node") {
                         graph.toggle_bypass_selected();
                     }
-                    if ui.small_button("Delete").clicked() {
+                    if draw_node_tool_icon(ui, "delete", "Delete selected node (MediaIn/Out protected)") {
                         graph.delete_selected();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -519,20 +564,21 @@ pub fn draw_fusion_page(
                 let panes = usize::from(state.show_nodes)
                     + usize::from(state.show_spline)
                     + usize::from(state.show_keyframes);
+                let inner_h = (bottom_h - 22.0_f32).max(80.0_f32);
                 if panes == 0 {
-                    nodes::draw_node_graph(ui, graph, "fusion_flow", Vec2::new(center_w, bottom_h));
+                    nodes::draw_node_graph(ui, graph, "fusion_flow", Vec2::new(center_w, inner_h));
                 } else {
                     let pane_w = (center_w - (panes.saturating_sub(1) as f32) * 4.0_f32) / panes as f32;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0_f32;
                         if state.show_nodes {
-                            nodes::draw_node_graph(ui, graph, "fusion_flow", Vec2::new(pane_w, bottom_h));
+                            nodes::draw_node_graph(ui, graph, "fusion_flow", Vec2::new(pane_w, inner_h));
                         }
                         if state.show_spline {
-                            draw_spline_panel(ui, Vec2::new(pane_w, bottom_h), frame_idx, total_f);
+                            draw_spline_panel(ui, state, engine, Vec2::new(pane_w, inner_h), frame_idx, total_f);
                         }
                         if state.show_keyframes {
-                            draw_keyframes_timeline(ui, graph, Vec2::new(pane_w, bottom_h), frame_idx, total_f);
+                            draw_keyframes_timeline(ui, graph, engine, Vec2::new(pane_w, inner_h), frame_idx, total_f);
                         }
                     });
                 }
@@ -839,34 +885,150 @@ fn draw_fusion_inspector_body(
     }
 }
 
-fn draw_spline_panel(ui: &mut egui::Ui, size: Vec2, frame: i64, total_f: i64) {
-    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+fn draw_node_tool_icon(ui: &mut egui::Ui, kind: &str, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(24.0_f32, 19.0_f32), Sense::click());
     let p = ui.painter_at(r);
-    p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(18, 19, 24));
-    p.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-    p.text(Pos2::new(r.left() + 8.0_f32, r.top() + 6.0_f32), Align2::LEFT_TOP, "Spline", FontId::proportional(9.5_f32), theme::TEXT_PRIMARY);
-    let plot = Rect::from_min_max(Pos2::new(r.left() + 10.0_f32, r.top() + 22.0_f32), Pos2::new(r.right() - 10.0_f32, r.bottom() - 10.0_f32));
-    for i in 0..=4 {
-        let gy = plot.top() + plot.height() * (i as f32 / 4.0_f32);
-        let gx = plot.left() + plot.width() * (i as f32 / 4.0_f32);
-        let gs = Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(82, 88, 102, 80));
-        p.line_segment([Pos2::new(plot.left(), gy), Pos2::new(plot.right(), gy)], gs);
-        p.line_segment([Pos2::new(gx, plot.top()), Pos2::new(gx, plot.bottom())], gs);
+    p.rect_filled(
+        r,
+        CornerRadius::same(3),
+        if resp.hovered() {
+            theme::BG_PANEL_RAISED
+        } else {
+            Color32::TRANSPARENT
+        },
+    );
+    if resp.hovered() {
+        p.rect_stroke(r, CornerRadius::same(3), Stroke::new(0.8_f32, theme::BORDER_STRONG), StrokeKind::Inside);
     }
-    let curve: Vec<Pos2> = (0..=24)
-        .map(|i| {
-            let t = i as f32 / 24.0_f32;
-            let y = 0.5_f32 - (t * std::f32::consts::PI).sin() * 0.35_f32;
-            Pos2::new(plot.left() + t * plot.width(), plot.top() + y * plot.height())
-        })
-        .collect();
-    p.add(egui::Shape::line(curve, Stroke::new(1.5_f32, theme::ACCENT_CYAN)));
-    let ph_x = plot.left() + (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32) * plot.width();
-    p.line_segment([Pos2::new(ph_x, plot.top()), Pos2::new(ph_x, plot.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+    let c = r.center();
+    let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_SECONDARY };
+    let s = Stroke::new(1.2_f32, col);
+    match kind {
+        "merge" => {
+            p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.0_f32, c.y + 0.5_f32), Vec2::new(7.5_f32, 4.8_f32)), CornerRadius::same(1), col.gamma_multiply(0.55_f32));
+            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x - 1.5_f32, c.y - 4.8_f32), Vec2::new(7.5_f32, 4.8_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_BLUE), StrokeKind::Inside);
+        }
+        "blur" => {
+            p.circle_stroke(c, 5.2_f32, Stroke::new(0.9_f32, theme::ACCENT_RED.gamma_multiply(0.55_f32)));
+            p.circle_filled(c, 2.8_f32, theme::ACCENT_RED);
+        }
+        "transform" => {
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(9.5_f32, 7.5_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, theme::ACCENT_CYAN), StrokeKind::Inside);
+            p.line_segment([Pos2::new(c.x - 7.0_f32, c.y), Pos2::new(c.x + 7.0_f32, c.y)], s);
+        }
+        "color" => {
+            p.circle_stroke(Pos2::new(c.x - 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_RED));
+            p.circle_stroke(Pos2::new(c.x + 2.4_f32, c.y + 1.5_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_GREEN));
+            p.circle_stroke(Pos2::new(c.x, c.y - 2.2_f32), 2.8_f32, Stroke::new(1.0_f32, theme::ACCENT_AMBER));
+        }
+        "bypass" => {
+            p.circle_stroke(c, 4.6_f32, Stroke::new(1.15_f32, theme::ACCENT_AMBER));
+            p.line_segment([Pos2::new(c.x - 3.6_f32, c.y + 3.6_f32), Pos2::new(c.x + 3.6_f32, c.y - 3.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_AMBER));
+        }
+        _ => {
+            // Delete X
+            p.line_segment([Pos2::new(c.x - 4.0_f32, c.y - 4.0_f32), Pos2::new(c.x + 4.0_f32, c.y + 4.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_RED));
+            p.line_segment([Pos2::new(c.x + 4.0_f32, c.y - 4.0_f32), Pos2::new(c.x - 4.0_f32, c.y + 4.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_RED));
+        }
+    }
+    resp.on_hover_text(tip).clicked()
 }
 
-fn draw_keyframes_timeline(ui: &mut egui::Ui, graph: &NodeGraph, size: Vec2, frame: i64, total_f: i64) {
+fn draw_spline_panel(
+    ui: &mut egui::Ui,
+    state: &mut FusionPageState,
+    engine: &mut EditorEngine,
+    size: Vec2,
+    frame: i64,
+    total_f: i64,
+) {
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(r), |ui| {
+        egui::Frame::NONE
+            .fill(Color32::from_rgb(18, 19, 24))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(egui::Margin::same(4))
+            .show(ui, |ui| {
+                ui.set_min_size(size - Vec2::splat(8.0_f32));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Spline").strong().size(9.5_f32).color(theme::TEXT_PRIMARY));
+                    ui.separator();
+                    for (i, lbl) in ["Smooth", "Linear", "Step"].iter().enumerate() {
+                        if ui.selectable_label(state.spline_mode == i, egui::RichText::new(*lbl).size(8.5_f32)).clicked() {
+                            state.spline_mode = i;
+                        }
+                    }
+                });
+                let side_w = 72.0_f32;
+                let plot_w = (size.x - side_w - 18.0_f32).max(40.0_f32);
+                let plot_h = (size.y - 48.0_f32).max(30.0_f32);
+                let mut cur_val = 0.0_f32;
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(Vec2::new(side_w, plot_h), |ui| {
+                        for (i, lbl) in ["Zoom", "Angle", "Blend", "Pre-gain"].iter().enumerate() {
+                            ui.checkbox(&mut state.spline_channels[i], egui::RichText::new(*lbl).size(8.5_f32));
+                        }
+                    });
+                    let (plot, p_resp) = ui.allocate_exact_size(Vec2::new(plot_w, plot_h), Sense::click_and_drag());
+                    let p = ui.painter_at(plot);
+                    p.rect_filled(plot, CornerRadius::same(2), Color32::from_rgb(14, 15, 19));
+                    for i in 0..=4 {
+                        let gy = plot.top() + plot.height() * (i as f32 / 4.0_f32);
+                        let gx = plot.left() + plot.width() * (i as f32 / 4.0_f32);
+                        let gs = Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(82, 88, 102, 80));
+                        p.line_segment([Pos2::new(plot.left(), gy), Pos2::new(plot.right(), gy)], gs);
+                        p.line_segment([Pos2::new(gx, plot.top()), Pos2::new(gx, plot.bottom())], gs);
+                    }
+                    let t_now = (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32);
+                    let eval = |t: f32| -> f32 {
+                        match state.spline_mode {
+                            1 => t,
+                            2 => if t < 0.5_f32 { 0.15_f32 } else { 0.85_f32 },
+                            _ => 0.5_f32 + (t * std::f32::consts::PI).sin() * 0.38_f32,
+                        }
+                    };
+                    cur_val = eval(t_now);
+                    let colors = [theme::ACCENT_CYAN, theme::ACCENT_AMBER, theme::ACCENT_GREEN, theme::ACCENT_RED];
+                    for (ci, col) in colors.iter().enumerate() {
+                        if !state.spline_channels[ci] {
+                            continue;
+                        }
+                        let off = (ci as f32 - 1.0_f32) * 0.08_f32;
+                        let curve: Vec<Pos2> = (0..=24)
+                            .map(|i| {
+                                let t = i as f32 / 24.0_f32;
+                                let v = (eval(t) + off).clamp(0.05_f32, 0.95_f32);
+                                Pos2::new(plot.left() + t * plot.width(), plot.bottom() - v * plot.height())
+                            })
+                            .collect();
+                        p.add(egui::Shape::line(curve, Stroke::new(1.5_f32, *col)));
+                    }
+                    let ph_x = plot.left() + t_now * plot.width();
+                    p.line_segment([Pos2::new(ph_x, plot.top()), Pos2::new(ph_x, plot.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+                    if (p_resp.clicked() || p_resp.dragged())
+                        && let Some(pos) = p_resp.interact_pointer_pos()
+                    {
+                        let r = ((pos.x - plot.left()) / plot.width().max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
+                        engine.set_playhead((r * total_f as f32).round() as i64);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("Val {cur_val:.3}")).monospace().size(8.5_f32).color(theme::ACCENT_CYAN));
+                    ui.label(egui::RichText::new(format!("Time {frame}.0")).monospace().size(8.5_f32).color(theme::TEXT_SECONDARY));
+                });
+            });
+    });
+}
+
+fn draw_keyframes_timeline(
+    ui: &mut egui::Ui,
+    graph: &NodeGraph,
+    engine: &mut EditorEngine,
+    size: Vec2,
+    frame: i64,
+    total_f: i64,
+) {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let p = ui.painter_at(r);
     p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(18, 19, 24));
     p.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
@@ -882,11 +1044,28 @@ fn draw_keyframes_timeline(ui: &mut egui::Ui, graph: &NodeGraph, size: Vec2, fra
             break;
         }
         let short: String = node.name.chars().take(12).collect();
-        p.text(Pos2::new(r.left() + 8.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, short, FontId::proportional(8.8_f32), theme::TEXT_SECONDARY);
+        p.text(Pos2::new(r.left() + 8.0_f32, ry + row_h * 0.5_f32), Align2::LEFT_CENTER, format!("v {short}"), FontId::proportional(8.8_f32), theme::TEXT_SECONDARY);
         p.rect_filled(Rect::from_min_size(Pos2::new(lane_x + 4.0_f32, ry + 4.0_f32), Vec2::new((lane_w - 8.0_f32).max(8.0_f32), row_h - 8.0_f32)), CornerRadius::same(2), Color32::from_rgb(44, 52, 66));
+        // Keyframe diamonds at start & mid
+        for frac in [0.05_f32, 0.5_f32, 0.92_f32] {
+            let kx = lane_x + lane_w * frac;
+            let ky = ry + row_h * 0.5_f32;
+            p.add(egui::Shape::convex_polygon(
+                vec![Pos2::new(kx, ky - 3.0_f32), Pos2::new(kx + 3.0_f32, ky), Pos2::new(kx, ky + 3.0_f32), Pos2::new(kx - 3.0_f32, ky)],
+                theme::ACCENT_AMBER,
+                Stroke::NONE,
+            ));
+        }
     }
     let ph_x = lane_x + (frame as f32 / total_f.max(1) as f32).clamp(0.0_f32, 1.0_f32) * lane_w;
     p.line_segment([Pos2::new(ph_x, r.top() + 20.0_f32), Pos2::new(ph_x, r.bottom())], Stroke::new(1.4_f32, theme::ACCENT_RED));
+    if (resp.clicked() || resp.dragged())
+        && let Some(pos) = resp.interact_pointer_pos()
+        && pos.x >= lane_x
+    {
+        let ratio = ((pos.x - lane_x) / lane_w.max(1.0_f32)).clamp(0.0_f32, 1.0_f32);
+        engine.set_playhead((ratio * total_f as f32).round() as i64);
+    }
 }
 
 fn draw_fx_capsule_card(ui: &mut egui::Ui, label: &str, badge_color: Color32, tip: &str) -> bool {
