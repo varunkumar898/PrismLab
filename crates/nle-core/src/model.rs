@@ -162,6 +162,249 @@ impl Default for ColorGrade {
     }
 }
 
+/// Current project schema version written into `.plp.json` files.
+pub const PROJECT_SCHEMA_VERSION: u32 = 2;
+
+const fn default_schema_version_v1() -> u32 {
+    1
+}
+
+const fn default_one_f32() -> f32 {
+    1.0
+}
+
+const fn default_dynamic_zoom_end() -> f32 {
+    1.15
+}
+
+const fn default_transition_duration() -> i64 {
+    24
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompositeMode {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    SoftLight,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RetimeProcess {
+    #[default]
+    Nearest,
+    FrameBlend,
+    OpticalFlow,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EqBandKind {
+    LowShelf,
+    #[default]
+    Bell,
+    HighShelf,
+    HighPass,
+    LowPass,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EqBand {
+    pub freq_hz: f32,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default = "default_one_f32")]
+    pub q: f32,
+    #[serde(default)]
+    pub kind: EqBandKind,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[must_use]
+pub fn default_eq_bands() -> [EqBand; 6] {
+    [
+        EqBand {
+            freq_hz: 60.0,
+            gain_db: 0.0,
+            q: 0.707,
+            kind: EqBandKind::LowShelf,
+            enabled: true,
+        },
+        EqBand {
+            freq_hz: 200.0,
+            gain_db: 0.0,
+            q: 1.0,
+            kind: EqBandKind::Bell,
+            enabled: true,
+        },
+        EqBand {
+            freq_hz: 800.0,
+            gain_db: 0.0,
+            q: 1.0,
+            kind: EqBandKind::Bell,
+            enabled: true,
+        },
+        EqBand {
+            freq_hz: 2_000.0,
+            gain_db: 0.0,
+            q: 1.0,
+            kind: EqBandKind::Bell,
+            enabled: true,
+        },
+        EqBand {
+            freq_hz: 6_000.0,
+            gain_db: 0.0,
+            q: 1.0,
+            kind: EqBandKind::Bell,
+            enabled: true,
+        },
+        EqBand {
+            freq_hz: 16_000.0,
+            gain_db: 0.0,
+            q: 0.707,
+            kind: EqBandKind::HighShelf,
+            enabled: true,
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransitionAlignment {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransitionEase {
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipTransitionSpec {
+    pub kind: String,
+    #[serde(default = "default_transition_duration")]
+    pub duration_frames: i64,
+    #[serde(default)]
+    pub alignment: TransitionAlignment,
+    #[serde(default)]
+    pub ease: TransitionEase,
+}
+
+impl Default for ClipTransitionSpec {
+    fn default() -> Self {
+        Self {
+            kind: "Cross Dissolve".to_owned(),
+            duration_frames: default_transition_duration(),
+            alignment: TransitionAlignment::Center,
+            ease: TransitionEase::Linear,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageScaling {
+    #[default]
+    Project,
+    Crop,
+    Fit,
+    Fill,
+    Stretch,
+}
+
+/// Typed, serializable parameters stored per [`ClipGraphNode`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum NodeGraphParams {
+    #[default]
+    Identity,
+    Transform {
+        pos_x: f32,
+        pos_y: f32,
+        scale: f32,
+        rotation_deg: f32,
+    },
+    ColorCorrect {
+        lift: f32,
+        gamma: f32,
+        gain: f32,
+        saturation: f32,
+    },
+    Blur {
+        radius: f32,
+    },
+    Merge {
+        opacity: f32,
+        mode: CompositeMode,
+    },
+    Lut {
+        name: String,
+        pre_gain: f32,
+        post_gain: f32,
+        pre_divide: bool,
+    },
+}
+
+/// Per-clip serializable node graph node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipGraphNode {
+    pub id: u64,
+    pub name: String,
+    pub kind: String,
+    pub pos_x: f32,
+    pub pos_y: f32,
+    #[serde(default)]
+    pub bypassed: bool,
+    #[serde(default)]
+    pub params: NodeGraphParams,
+    #[serde(default)]
+    pub comments: String,
+    #[serde(default)]
+    pub frame_script: String,
+    /// Per-parameter keyframes stored as `(parameter, frame, value)`.
+    #[serde(default)]
+    pub keyframes: Vec<(String, i64, f32)>,
+}
+
+/// Per-clip serializable node link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipGraphLink {
+    pub from: u64,
+    pub to: u64,
+}
+
+/// Per-clip Compose node graph stored inside `.plp.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClipNodeGraph {
+    #[serde(default)]
+    pub nodes: Vec<ClipGraphNode>,
+    #[serde(default)]
+    pub links: Vec<ClipGraphLink>,
+    #[serde(default)]
+    pub selected: Option<u64>,
+    #[serde(default)]
+    pub apply_mask_inverted: bool,
+    #[serde(default)]
+    pub multiply_by_mask: bool,
+    #[serde(default)]
+    pub use_object: bool,
+    #[serde(default)]
+    pub use_material: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClipTransform {
     pub pos_x: f32,
@@ -173,9 +416,53 @@ pub struct ClipTransform {
     pub crop_right: f32,
     pub crop_top: f32,
     pub crop_bottom: f32,
+    #[serde(default)]
+    pub crop_softness: f32,
+    #[serde(default)]
+    pub retain_image_pos: bool,
+    #[serde(default)]
+    pub composite_mode: CompositeMode,
     pub opacity: f32,
+    #[serde(default)]
+    pub anchor_x: f32,
+    #[serde(default)]
+    pub anchor_y: f32,
+    #[serde(default)]
+    pub pitch_deg: f32,
+    #[serde(default)]
+    pub yaw_deg: f32,
+    #[serde(default)]
+    pub flip_x: bool,
+    #[serde(default)]
+    pub flip_y: bool,
+    #[serde(default)]
+    pub dynamic_zoom_enabled: bool,
+    #[serde(default = "default_one_f32")]
+    pub dynamic_zoom_start: f32,
+    #[serde(default = "default_dynamic_zoom_end")]
+    pub dynamic_zoom_end: f32,
     pub speed: f32,
+    #[serde(default)]
+    pub retime_process: RetimeProcess,
     pub volume_db: f32,
+    #[serde(default)]
+    pub audio_pan: f32,
+    #[serde(default)]
+    pub audio_pitch_semitones: f32,
+    #[serde(default)]
+    pub audio_pitch_cents: f32,
+    #[serde(default)]
+    pub voice_isolation: bool,
+    #[serde(default)]
+    pub dialogue_leveler: bool,
+    #[serde(default = "default_eq_bands")]
+    pub eq_bands: [EqBand; 6],
+    #[serde(default)]
+    pub lens_distortion: f32,
+    #[serde(default)]
+    pub image_scaling: ImageScaling,
+    #[serde(default)]
+    pub image_sharpness: f32,
 }
 
 impl Default for ClipTransform {
@@ -190,9 +477,31 @@ impl Default for ClipTransform {
             crop_right: 0.0,
             crop_top: 0.0,
             crop_bottom: 0.0,
+            crop_softness: 0.0,
+            retain_image_pos: false,
+            composite_mode: CompositeMode::Normal,
             opacity: 1.0,
+            anchor_x: 0.0,
+            anchor_y: 0.0,
+            pitch_deg: 0.0,
+            yaw_deg: 0.0,
+            flip_x: false,
+            flip_y: false,
+            dynamic_zoom_enabled: false,
+            dynamic_zoom_start: 1.0,
+            dynamic_zoom_end: 1.15,
             speed: 1.0,
+            retime_process: RetimeProcess::Nearest,
             volume_db: 0.0,
+            audio_pan: 0.0,
+            audio_pitch_semitones: 0.0,
+            audio_pitch_cents: 0.0,
+            voice_isolation: false,
+            dialogue_leveler: false,
+            eq_bands: default_eq_bands(),
+            lens_distortion: 0.0,
+            image_scaling: ImageScaling::Project,
+            image_sharpness: 0.0,
         }
     }
 }
@@ -222,6 +531,10 @@ pub struct Transition {
     pub frame: i64,
     pub duration_frames: i64,
     pub kind: String,
+    #[serde(default)]
+    pub alignment: TransitionAlignment,
+    #[serde(default)]
+    pub ease: TransitionEase,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -245,6 +558,15 @@ pub struct Clip {
     /// Per-parameter keyframes stored as `(parameter, frame, value)`.
     #[serde(default)]
     pub keyframes: Vec<(String, i64, f32)>,
+    /// Per-clip selected LUT identifier or path.
+    #[serde(default)]
+    pub selected_lut: Option<String>,
+    /// Per-clip transition settings (type, duration, alignment, ease).
+    #[serde(default)]
+    pub transition_spec: Option<ClipTransitionSpec>,
+    /// Per-clip Compose node graph stored directly in the project.
+    #[serde(default)]
+    pub node_graph: Option<ClipNodeGraph>,
 }
 
 /// Animatable clip parameters stored in [`Clip::keyframes`] as `(param_key, clip_local_frame, value)`.
@@ -525,15 +847,35 @@ impl Timeline {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default = "default_schema_version_v1")]
+    pub schema_version: u32,
     pub name: String,
     pub media_pool: Vec<MediaAsset>,
     pub timeline: Timeline,
     #[serde(default)]
     pub lut_path: Option<String>,
     #[serde(default)]
+    pub selected_lut: Option<String>,
+    #[serde(default)]
     pub extra_timelines: Vec<Timeline>,
     #[serde(default)]
     pub active_timeline_idx: usize,
+}
+
+/// Migrates older project schemas forward to [`PROJECT_SCHEMA_VERSION`].
+/// Returns `true` if any migration step ran.
+pub fn migrate_project(project: &mut Project) -> bool {
+    if project.schema_version >= PROJECT_SCHEMA_VERSION {
+        return false;
+    }
+    if project.schema_version < 2 {
+        // v1 -> v2: initialize explicit selected_lut from lut_path when absent.
+        if project.selected_lut.is_none() && project.lut_path.is_some() {
+            project.selected_lut = project.lut_path.clone();
+        }
+        project.schema_version = PROJECT_SCHEMA_VERSION;
+    }
+    true
 }
 
 impl Project {
@@ -779,6 +1121,9 @@ mod tests {
             grade: ColorGrade::default(),
             transform: ClipTransform::default(),
             keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
         }
     }
 
@@ -851,6 +1196,7 @@ mod tests {
     #[test]
     fn test_project_minimal() {
         let project = Project {
+            schema_version: PROJECT_SCHEMA_VERSION,
             name: "Test".to_string(),
             media_pool: Vec::new(),
             timeline: Timeline {
@@ -864,6 +1210,7 @@ mod tests {
                 transitions: Vec::new(),
             },
             lut_path: None,
+            selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
         };
@@ -946,6 +1293,8 @@ mod tests {
             frame: 0,
             duration_frames: 100,
             kind: "cross-dissolve".to_string(),
+            alignment: TransitionAlignment::Center,
+            ease: TransitionEase::Linear,
         };
         assert_eq!(transition.id, 1);
     }
@@ -986,5 +1335,178 @@ mod tests {
     fn test_timecode_new() {
         let tc = Timecode { fps: 24 };
         assert_eq!(tc.fps, 24);
+    }
+
+    #[test]
+    fn step1_roundtrip_all_new_fields_and_legacy_v1_migration()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut eq = default_eq_bands();
+        eq[0].gain_db = -3.5;
+        eq[2].gain_db = 4.25;
+        eq[2].q = 2.1;
+        eq[4].enabled = false;
+
+        let mut clip = sample_clip();
+        clip.name = "Hero".to_owned();
+        clip.transform = ClipTransform {
+            pos_x: 12.0,
+            pos_y: -8.0,
+            scale_x: 1.4,
+            scale_y: 1.3,
+            rotation_deg: 15.0,
+            crop_left: 5.0,
+            crop_right: 4.0,
+            crop_top: 2.0,
+            crop_bottom: 3.0,
+            crop_softness: 12.5,
+            retain_image_pos: true,
+            composite_mode: CompositeMode::Overlay,
+            opacity: 0.78,
+            anchor_x: 0.25,
+            anchor_y: -0.1,
+            pitch_deg: 3.0,
+            yaw_deg: -4.0,
+            flip_x: true,
+            flip_y: false,
+            dynamic_zoom_enabled: true,
+            dynamic_zoom_start: 1.0,
+            dynamic_zoom_end: 1.35,
+            speed: 1.5,
+            retime_process: RetimeProcess::OpticalFlow,
+            volume_db: -2.0,
+            audio_pan: 0.35,
+            audio_pitch_semitones: 2.0,
+            audio_pitch_cents: -15.0,
+            voice_isolation: true,
+            dialogue_leveler: true,
+            eq_bands: eq,
+            lens_distortion: -0.18,
+            image_scaling: ImageScaling::Fill,
+            image_sharpness: 0.4,
+        };
+        clip.selected_lut = Some("LogC to Rec.709".to_owned());
+        clip.transition_spec = Some(ClipTransitionSpec {
+            kind: "Dip to Color".to_owned(),
+            duration_frames: 18,
+            alignment: TransitionAlignment::End,
+            ease: TransitionEase::EaseInOut,
+        });
+        clip.node_graph = Some(ClipNodeGraph {
+            nodes: vec![ClipGraphNode {
+                id: 1,
+                name: "FileLUT1".to_owned(),
+                kind: "Lut".to_owned(),
+                pos_x: 120.0,
+                pos_y: 80.0,
+                bypassed: false,
+                params: NodeGraphParams::Lut {
+                    name: "Film Print 2383".to_owned(),
+                    pre_gain: 1.2,
+                    post_gain: 0.9,
+                    pre_divide: true,
+                },
+                comments: "hero grade".to_owned(),
+                frame_script: "gain = 1.0".to_owned(),
+                keyframes: vec![("pre_gain".to_owned(), 10, 1.4)],
+            }],
+            links: vec![ClipGraphLink { from: 1, to: 1 }],
+            selected: Some(1),
+            apply_mask_inverted: true,
+            multiply_by_mask: false,
+            use_object: true,
+            use_material: false,
+        });
+
+        let project = Project {
+            schema_version: PROJECT_SCHEMA_VERSION,
+            name: "Unified".to_owned(),
+            media_pool: Vec::new(),
+            timeline: Timeline {
+                name: "Main".to_owned(),
+                fps: 24,
+                playhead_frame: 0,
+                mark_in: None,
+                mark_out: None,
+                tracks: vec![Track {
+                    id: 1,
+                    name: "V1".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    clips: vec![clip],
+                }],
+                markers: Vec::new(),
+                transitions: vec![Transition {
+                    id: 9,
+                    track_id: 1,
+                    frame: 12,
+                    duration_frames: 24,
+                    kind: "Cross Dissolve".to_owned(),
+                    alignment: TransitionAlignment::Start,
+                    ease: TransitionEase::EaseOut,
+                }],
+            },
+            lut_path: Some("rec709.cube".to_owned()),
+            selected_lut: Some("Rec.709 Linear".to_owned()),
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
+        };
+
+        let json = serde_json::to_string(&project)?;
+        let reloaded: Project = serde_json::from_str(&json)?;
+        assert_eq!(reloaded, project);
+
+        // Legacy v1 JSON (missing schema_version and all new Step 1 fields) must load & migrate.
+        let legacy_json = r##"{
+            "name": "Legacy v1",
+            "media_pool": [],
+            "lut_path": "old_show.cube",
+            "timeline": {
+                "name": "T1",
+                "fps": 24,
+                "playhead_frame": 0,
+                "mark_in": null,
+                "mark_out": null,
+                "tracks": [{
+                    "id": 1,
+                    "name": "Video 1",
+                    "kind": "video",
+                    "muted": false,
+                    "solo": false,
+                    "locked": false,
+                    "clips": [{
+                        "id": 10,
+                        "name": "OldClip",
+                        "track_id": 1,
+                        "start_frame": 0,
+                        "duration_frames": 48,
+                        "source_in_frame": 0,
+                        "color_hex": "#4a6fa5",
+                        "grade": { "lift": 0.0, "gamma": 0.0, "gain": 1.0, "offset": 0.0, "contrast": 1.0, "saturation": 1.0 },
+                        "transform": {
+                            "pos_x": 0.0, "pos_y": 0.0,
+                            "scale_x": 1.0, "scale_y": 1.0,
+                            "rotation_deg": 0.0,
+                            "crop_left": 0.0, "crop_right": 0.0, "crop_top": 0.0, "crop_bottom": 0.0,
+                            "opacity": 1.0, "speed": 1.0, "volume_db": 0.0
+                        }
+                    }]
+                }],
+                "markers": []
+            }
+        }"##;
+        let mut legacy: Project = serde_json::from_str(legacy_json)?;
+        assert_eq!(legacy.schema_version, 1);
+        assert!(migrate_project(&mut legacy));
+        assert_eq!(legacy.schema_version, PROJECT_SCHEMA_VERSION);
+        assert_eq!(legacy.selected_lut.as_deref(), Some("old_show.cube"));
+        assert_eq!(
+            legacy.timeline.tracks[0].clips[0].transform.eq_bands.len(),
+            6
+        );
+        assert!(legacy.timeline.tracks[0].clips[0].node_graph.is_none());
+        assert!(!migrate_project(&mut legacy));
+        Ok(())
     }
 }

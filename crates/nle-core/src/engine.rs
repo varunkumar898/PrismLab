@@ -228,6 +228,7 @@ impl EditorEngine {
             .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
 
         let project = Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
             name: name.to_owned(),
             media_pool: Vec::new(),
             timeline: Timeline {
@@ -287,6 +288,7 @@ impl EditorEngine {
                 transitions: Vec::new(),
             },
             lut_path: None,
+            selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
         };
@@ -1815,6 +1817,9 @@ impl EditorEngine {
                 grade: ColorGrade::default(),
                 transform: ClipTransform::default(),
                 keyframes: Vec::new(),
+                selected_lut: None,
+                transition_spec: None,
+                node_graph: None,
             });
             track.clips.sort_by_key(|c| c.start_frame);
         }
@@ -1842,6 +1847,9 @@ impl EditorEngine {
                 grade: ColorGrade::default(),
                 transform: ClipTransform::default(),
                 keyframes: Vec::new(),
+                selected_lut: None,
+                transition_spec: None,
+                node_graph: None,
             });
             audio_track.clips.sort_by_key(|c| c.start_frame);
         }
@@ -1929,6 +1937,97 @@ impl EditorEngine {
             self.history.push(prev);
             self.mark_mutated();
             self.last_status = format!("Updated transform on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Sets the selected clip's LUT identifier (undoable).
+    pub fn set_selected_clip_lut(&mut self, lut: Option<String>) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.selected_lut = lut.clone();
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated LUT on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Sets the project-level selected LUT identifier (undoable via timeline snapshot).
+    pub fn set_project_lut(&mut self, lut: Option<String>) {
+        if self.project.selected_lut == lut {
+            return;
+        }
+        self.project.selected_lut = lut;
+        self.mark_mutated();
+        self.last_status = "Updated project LUT".to_owned();
+    }
+
+    /// Sets the selected clip's transition specification (undoable).
+    pub fn set_selected_clip_transition(
+        &mut self,
+        spec: Option<crate::model::ClipTransitionSpec>,
+    ) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.transition_spec = spec;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated transition on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Stores a per-clip Compose node graph on the selected clip (undoable).
+    pub fn set_selected_clip_node_graph(
+        &mut self,
+        graph: Option<crate::model::ClipNodeGraph>,
+    ) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.node_graph = graph;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated node graph on clip #{target_id}");
         }
         updated
     }
@@ -2642,6 +2741,8 @@ impl EditorEngine {
             frame: frame.max(0),
             duration_frames: duration_frames.max(1),
             kind: kind.to_owned(),
+            alignment: crate::model::TransitionAlignment::Center,
+            ease: crate::model::TransitionEase::Linear,
         });
         self.history.push(prev);
         self.mark_mutated();
@@ -2679,6 +2780,9 @@ impl EditorEngine {
             grade: ColorGrade::default(),
             transform: ClipTransform::default(),
             keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
         });
         track.clips.sort_by_key(|c| c.start_frame);
         self.history.push(prev);
@@ -2731,7 +2835,8 @@ impl EditorEngine {
 
     /// Replaces the current project from a validated JSON payload and recalculates `next_id`.
     pub fn import_project_json(&mut self, json: &str) -> Result<(), CoreError> {
-        let project: Project = serde_json::from_str(json)?;
+        let mut project: Project = serde_json::from_str(json)?;
+        let _ = crate::model::migrate_project(&mut project);
         validate_project(&project)?;
         self.next_id = next_available_id(&project);
         self.project = project;
@@ -3223,6 +3328,7 @@ impl EditorEngine {
 
 fn demo_project() -> Project {
     Project {
+        schema_version: crate::model::PROJECT_SCHEMA_VERSION,
         name: "CleanRoom_Studio_Demo".to_owned(),
         media_pool: vec![
             MediaAsset {
@@ -3323,6 +3429,9 @@ fn demo_project() -> Project {
                             grade: ColorGrade::default(),
                             transform: ClipTransform::default(),
                             keyframes: Vec::new(),
+                            selected_lut: None,
+                            transition_spec: None,
+                            node_graph: None,
                         },
                         Clip {
                             id: 102,
@@ -3338,6 +3447,9 @@ fn demo_project() -> Project {
                             grade: ColorGrade::default(),
                             transform: ClipTransform::default(),
                             keyframes: Vec::new(),
+                            selected_lut: None,
+                            transition_spec: None,
+                            node_graph: None,
                         },
                     ],
                 },
@@ -3362,6 +3474,9 @@ fn demo_project() -> Project {
                         grade: ColorGrade::default(),
                         transform: ClipTransform::default(),
                         keyframes: Vec::new(),
+                        selected_lut: None,
+                        transition_spec: None,
+                        node_graph: None,
                     }],
                 },
                 Track {
@@ -3385,6 +3500,9 @@ fn demo_project() -> Project {
                         grade: ColorGrade::default(),
                         transform: ClipTransform::default(),
                         keyframes: Vec::new(),
+                        selected_lut: None,
+                        transition_spec: None,
+                        node_graph: None,
                     }],
                 },
             ],
@@ -3397,6 +3515,7 @@ fn demo_project() -> Project {
             transitions: Vec::new(),
         },
         lut_path: None,
+        selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
     }
@@ -3703,5 +3822,128 @@ mod tests {
                 .find(|t| t.id == audio_id)
                 .is_some_and(|t| t.solo)
         );
+    }
+
+    #[test]
+    fn step1_unified_model_commands_are_undoable_and_roundtrip_json()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let clip_id = engine.snapshot().project.timeline.tracks[0].clips[0].id;
+        engine.select_clip(Some(clip_id));
+
+        // LUT command + undo/redo
+        assert!(engine.set_selected_clip_lut(Some("LogC to Rec.709".to_owned())));
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .as_deref(),
+            Some("LogC to Rec.709")
+        );
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .as_deref(),
+            Some("LogC to Rec.709")
+        );
+
+        // Transition command + undo/redo
+        let spec = crate::model::ClipTransitionSpec {
+            kind: "Edge Wipe".to_owned(),
+            duration_frames: 16,
+            alignment: crate::model::TransitionAlignment::Start,
+            ease: crate::model::TransitionEase::EaseOut,
+        };
+        assert!(engine.set_selected_clip_transition(Some(spec.clone())));
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0].transition_spec,
+            Some(spec.clone())
+        );
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .transition_spec
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+
+        // Node graph command + undo/redo
+        let graph = crate::model::ClipNodeGraph {
+            nodes: vec![crate::model::ClipGraphNode {
+                id: 1,
+                name: "CC1".to_owned(),
+                kind: "ColorCorrect".to_owned(),
+                pos_x: 40.0,
+                pos_y: 80.0,
+                bypassed: false,
+                params: crate::model::NodeGraphParams::ColorCorrect {
+                    lift: 0.0,
+                    gamma: 1.1,
+                    gain: 1.25,
+                    saturation: 1.2,
+                },
+                comments: "shot match".to_owned(),
+                frame_script: String::new(),
+                keyframes: vec![("gain".to_owned(), 5, 1.3)],
+            }],
+            links: Vec::new(),
+            selected: Some(1),
+            ..crate::model::ClipNodeGraph::default()
+        };
+        assert!(engine.set_selected_clip_node_graph(Some(graph.clone())));
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .node_graph
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0].node_graph,
+            Some(graph)
+        );
+
+        // Transform + EQ command + undo/redo + full JSON roundtrip
+        let mut tr = engine.snapshot().project.timeline.tracks[0].clips[0]
+            .transform
+            .clone();
+        tr.composite_mode = crate::model::CompositeMode::Screen;
+        tr.crop_softness = 8.0;
+        tr.flip_x = true;
+        tr.audio_pan = -0.5;
+        tr.eq_bands[1].gain_db = 3.5;
+        tr.image_scaling = crate::model::ImageScaling::Fit;
+        assert!(engine.update_selected_transform_at_playhead(tr.clone()));
+        engine.apply_action(Action::Undo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .transform
+                .composite_mode,
+            crate::model::CompositeMode::Normal
+        );
+        engine.apply_action(Action::Redo);
+
+        let json = engine.export_project_json()?;
+        let mut restored = EditorEngine::new_empty_named("Restore")?;
+        restored.import_project_json(&json)?;
+        assert_eq!(
+            restored.snapshot().project.schema_version,
+            crate::model::PROJECT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            restored.snapshot().project.timeline.tracks[0].clips[0].transform,
+            tr
+        );
+        assert_eq!(
+            restored.snapshot().project.timeline.tracks[0].clips[0].transition_spec,
+            Some(spec)
+        );
+        Ok(())
     }
 }

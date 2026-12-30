@@ -374,8 +374,12 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
         grade: ColorGrade::default(),
         transform: nle_core::model::ClipTransform::default(),
         keyframes: Vec::new(),
+        selected_lut: None,
+        transition_spec: None,
+        node_graph: None,
     };
     let make_project = |clips: Vec<Clip>, muted: bool| Project {
+        schema_version: nle_core::model::PROJECT_SCHEMA_VERSION,
         name: "Mix Test".to_owned(),
         media_pool: Vec::new(),
         timeline: Timeline {
@@ -408,6 +412,7 @@ fn pcm_conform_mixdown_and_timeline_mix() -> Result<(), Box<dyn std::error::Erro
             transitions: Vec::new(),
         },
         lut_path: None,
+        selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
     };
@@ -1385,8 +1390,12 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
         grade: ColorGrade::default(),
         transform: nle_core::model::ClipTransform::default(),
         keyframes: Vec::new(),
+        selected_lut: None,
+        transition_spec: None,
+        node_graph: None,
     };
     let make_project = |muted: bool| Project {
+        schema_version: nle_core::model::PROJECT_SCHEMA_VERSION,
         name: "Render Test".to_owned(),
         media_pool: Vec::new(),
         timeline: Timeline {
@@ -1408,6 +1417,7 @@ fn export_job_validation_and_timeline_frame_rendering() -> Result<(), Box<dyn st
             transitions: Vec::new(),
         },
         lut_path: None,
+        selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
     };

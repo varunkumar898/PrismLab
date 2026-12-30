@@ -146,7 +146,9 @@ pub fn draw_cut_page(
     let tc = Timecode { fps: tl.fps };
     let avail = ui.available_size();
     let params_h = if state.show_parameters {
-        state.params_height.clamp(64.0_f32, (avail.y * 0.40_f32).max(96.0_f32))
+        state
+            .params_height
+            .clamp(64.0_f32, (avail.y * 0.40_f32).max(96.0_f32))
     } else {
         0.0_f32
     };
@@ -156,17 +158,15 @@ pub fn draw_cut_page(
     let dual_h = (avail.y - upper_h - strip_h - params_h - 20.0_f32).max(140.0_f32);
 
     let pool_w = (avail.x * state.pool_ratio).clamp(240.0_f32, (avail.x * 0.48_f32).max(260.0_f32));
-    let meter_w = state.meter_width.clamp(110.0_f32, (avail.x * 0.32_f32).max(150.0_f32));
+    let meter_w = state
+        .meter_width
+        .clamp(110.0_f32, (avail.x * 0.32_f32).max(150.0_f32));
     let insp_w = if state.show_inspector {
         220.0_f32
     } else {
         0.0_f32
     };
-    let mixer_w = if state.show_mixer {
-        220.0_f32
-    } else {
-        0.0_f32
-    };
+    let mixer_w = if state.show_mixer { 220.0_f32 } else { 0.0_f32 };
     let viewer_w = (avail.x - pool_w - meter_w - insp_w - mixer_w - 22.0_f32).max(220.0_f32);
 
     // ── UPPER ROW: Media Pool / Left Tab | Single Fast Viewer | dB Meter ─────
@@ -1185,47 +1185,167 @@ pub fn draw_cut_page(
                     match kind {
                         "smart_insert" => {
                             p.rect_stroke(
-                                Rect::from_center_size(Pos2::new(c.x, c.y + 2.0_f32), Vec2::new(12.0_f32, 7.0_f32)),
+                                Rect::from_center_size(
+                                    Pos2::new(c.x, c.y + 2.0_f32),
+                                    Vec2::new(12.0_f32, 7.0_f32),
+                                ),
                                 CornerRadius::same(1),
                                 Stroke::new(1.2_f32, col),
                                 StrokeKind::Inside,
                             );
-                            p.line_segment([Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.4_f32, theme::ACCENT_CYAN));
-                            p.line_segment([Pos2::new(c.x - 3.0_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_CYAN));
-                            p.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y + 1.0_f32)], Stroke::new(1.3_f32, theme::ACCENT_CYAN));
+                            p.line_segment(
+                                [Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 1.0_f32)],
+                                Stroke::new(1.4_f32, theme::ACCENT_CYAN),
+                            );
+                            p.line_segment(
+                                [
+                                    Pos2::new(c.x - 3.0_f32, c.y - 2.0_f32),
+                                    Pos2::new(c.x, c.y + 1.0_f32),
+                                ],
+                                Stroke::new(1.3_f32, theme::ACCENT_CYAN),
+                            );
+                            p.line_segment(
+                                [
+                                    Pos2::new(c.x + 3.0_f32, c.y - 2.0_f32),
+                                    Pos2::new(c.x, c.y + 1.0_f32),
+                                ],
+                                Stroke::new(1.3_f32, theme::ACCENT_CYAN),
+                            );
                         }
                         "append" => {
-                            p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 7.0_f32, c.y - 3.0_f32), Vec2::new(6.0_f32, 6.0_f32)), CornerRadius::same(1), col.gamma_multiply(0.6_f32));
-                            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x + 1.0_f32, c.y - 3.0_f32), Vec2::new(6.0_f32, 6.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, col), StrokeKind::Inside);
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(c.x - 7.0_f32, c.y - 3.0_f32),
+                                    Vec2::new(6.0_f32, 6.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                col.gamma_multiply(0.6_f32),
+                            );
+                            p.rect_stroke(
+                                Rect::from_min_size(
+                                    Pos2::new(c.x + 1.0_f32, c.y - 3.0_f32),
+                                    Vec2::new(6.0_f32, 6.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, col),
+                                StrokeKind::Inside,
+                            );
                         }
                         "ripple_ovr" => {
-                            p.line_segment([Pos2::new(c.x - 6.0_f32, c.y + 4.0_f32), Pos2::new(c.x + 6.0_f32, c.y + 4.0_f32)], Stroke::new(1.2_f32, col));
-                            p.rect_stroke(Rect::from_center_size(Pos2::new(c.x, c.y - 2.0_f32), Vec2::new(9.0_f32, 6.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_AMBER), StrokeKind::Inside);
+                            p.line_segment(
+                                [
+                                    Pos2::new(c.x - 6.0_f32, c.y + 4.0_f32),
+                                    Pos2::new(c.x + 6.0_f32, c.y + 4.0_f32),
+                                ],
+                                Stroke::new(1.2_f32, col),
+                            );
+                            p.rect_stroke(
+                                Rect::from_center_size(
+                                    Pos2::new(c.x, c.y - 2.0_f32),
+                                    Vec2::new(9.0_f32, 6.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, theme::ACCENT_AMBER),
+                                StrokeKind::Inside,
+                            );
                         }
                         "close_up" => {
-                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, col), StrokeKind::Inside);
-                            p.rect_filled(Rect::from_center_size(c, Vec2::new(6.0_f32, 5.0_f32)), CornerRadius::same(1), theme::ACCENT_CYAN);
+                            p.rect_stroke(
+                                Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)),
+                                CornerRadius::same(1),
+                                Stroke::new(1.1_f32, col),
+                                StrokeKind::Inside,
+                            );
+                            p.rect_filled(
+                                Rect::from_center_size(c, Vec2::new(6.0_f32, 5.0_f32)),
+                                CornerRadius::same(1),
+                                theme::ACCENT_CYAN,
+                            );
                         }
                         "place_top" => {
-                            p.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.0_f32, c.y + 1.0_f32), Vec2::new(12.0_f32, 4.0_f32)), CornerRadius::same(1), col.gamma_multiply(0.55_f32));
-                            p.rect_stroke(Rect::from_min_size(Pos2::new(c.x - 4.0_f32, c.y - 5.0_f32), Vec2::new(8.0_f32, 4.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, col), StrokeKind::Inside);
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(c.x - 6.0_f32, c.y + 1.0_f32),
+                                    Vec2::new(12.0_f32, 4.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                col.gamma_multiply(0.55_f32),
+                            );
+                            p.rect_stroke(
+                                Rect::from_min_size(
+                                    Pos2::new(c.x - 4.0_f32, c.y - 5.0_f32),
+                                    Vec2::new(8.0_f32, 4.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, col),
+                                StrokeKind::Inside,
+                            );
                         }
                         "src_ovr" => {
-                            p.rect_stroke(Rect::from_center_size(Pos2::new(c.x - 2.0_f32, c.y), Vec2::new(9.0_f32, 7.0_f32)), CornerRadius::same(1), Stroke::new(1.1_f32, col), StrokeKind::Inside);
-                            p.circle_filled(Pos2::new(c.x + 4.0_f32, c.y - 3.0_f32), 2.5_f32, theme::ACCENT_AMBER);
+                            p.rect_stroke(
+                                Rect::from_center_size(
+                                    Pos2::new(c.x - 2.0_f32, c.y),
+                                    Vec2::new(9.0_f32, 7.0_f32),
+                                ),
+                                CornerRadius::same(1),
+                                Stroke::new(1.1_f32, col),
+                                StrokeKind::Inside,
+                            );
+                            p.circle_filled(
+                                Pos2::new(c.x + 4.0_f32, c.y - 3.0_f32),
+                                2.5_f32,
+                                theme::ACCENT_AMBER,
+                            );
                         }
                         "v_only" => {
-                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::CLIP_VIDEO_BLUE), StrokeKind::Inside);
-                            p.text(c, Align2::CENTER_CENTER, "V", FontId::monospace(7.5_f32), theme::CLIP_VIDEO_BLUE);
+                            p.rect_stroke(
+                                Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, theme::CLIP_VIDEO_BLUE),
+                                StrokeKind::Inside,
+                            );
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                "V",
+                                FontId::monospace(7.5_f32),
+                                theme::CLIP_VIDEO_BLUE,
+                            );
                         }
                         "a_only" => {
-                            p.rect_stroke(Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)), CornerRadius::same(1), Stroke::new(1.2_f32, theme::ACCENT_GREEN), StrokeKind::Inside);
-                            p.text(c, Align2::CENTER_CENTER, "A", FontId::monospace(7.5_f32), theme::ACCENT_GREEN);
+                            p.rect_stroke(
+                                Rect::from_center_size(c, Vec2::new(12.0_f32, 9.0_f32)),
+                                CornerRadius::same(1),
+                                Stroke::new(1.2_f32, theme::ACCENT_GREEN),
+                                StrokeKind::Inside,
+                            );
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                "A",
+                                FontId::monospace(7.5_f32),
+                                theme::ACCENT_GREEN,
+                            );
                         }
                         "split" => {
-                            p.line_segment([Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)], Stroke::new(1.4_f32, theme::ACCENT_RED));
-                            p.line_segment([Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x - 2.0_f32, c.y)], Stroke::new(1.2_f32, col));
-                            p.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 2.0_f32, c.y)], Stroke::new(1.2_f32, col));
+                            p.line_segment(
+                                [Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)],
+                                Stroke::new(1.4_f32, theme::ACCENT_RED),
+                            );
+                            p.line_segment(
+                                [
+                                    Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32),
+                                    Pos2::new(c.x - 2.0_f32, c.y),
+                                ],
+                                Stroke::new(1.2_f32, col),
+                            );
+                            p.line_segment(
+                                [
+                                    Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32),
+                                    Pos2::new(c.x + 2.0_f32, c.y),
+                                ],
+                                Stroke::new(1.2_f32, col),
+                            );
                         }
                         "marker" => {
                             p.add(Shape::convex_polygon(
@@ -1244,8 +1364,11 @@ pub fn draw_cut_page(
                     }
                     resp.on_hover_text(tip).clicked()
                 };
-                if draw_edit_icon(ui, "smart_insert", "Smart Insert — insert at playhead or nearest cut")
-                    && let Some(asset) = snap.project.media_pool.first()
+                if draw_edit_icon(
+                    ui,
+                    "smart_insert",
+                    "Smart Insert — insert at playhead or nearest cut",
+                ) && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
@@ -1254,18 +1377,27 @@ pub fn draw_cut_page(
                 {
                     engine.append_media_asset(asset.id, 1, None);
                 }
-                if draw_edit_icon(ui, "ripple_ovr", "Ripple Overwrite — replace clip and ripple")
-                    && let Some(asset) = snap.project.media_pool.first()
+                if draw_edit_icon(
+                    ui,
+                    "ripple_ovr",
+                    "Ripple Overwrite — replace clip and ripple",
+                ) && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 1, Some(tl.playhead_frame));
                 }
-                if draw_edit_icon(ui, "close_up", "Close Up — insert zoomed shot on upper track")
-                    && let Some(asset) = snap.project.media_pool.first()
+                if draw_edit_icon(
+                    ui,
+                    "close_up",
+                    "Close Up — insert zoomed shot on upper track",
+                ) && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
                 }
-                if draw_edit_icon(ui, "place_top", "Place on Top — place clip on upper video track")
-                    && let Some(asset) = snap.project.media_pool.first()
+                if draw_edit_icon(
+                    ui,
+                    "place_top",
+                    "Place on Top — place clip on upper video track",
+                ) && let Some(asset) = snap.project.media_pool.first()
                 {
                     engine.append_media_asset(asset.id, 2, Some(tl.playhead_frame));
                 }
@@ -1299,7 +1431,8 @@ pub fn draw_cut_page(
                                  tip: &str,
                                  active: bool|
                  -> bool {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0_f32, 20.0_f32), Sense::click());
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(22.0_f32, 20.0_f32), Sense::click());
                     let fill = if active {
                         theme::ACCENT_RED
                     } else if resp.hovered() {
@@ -1321,15 +1454,16 @@ pub fn draw_cut_page(
                     );
                     resp.on_hover_text(tip).clicked()
                 };
-                if draw_tbtn(ui, crate::icons::TransportIcon::JumpStart, "Jump to timeline start (Home)", false) {
-                    engine.apply_action(Action::JumpBoundary { to_end: false });
-                }
                 if draw_tbtn(
                     ui,
-                    crate::icons::TransportIcon::Stop,
-                    "Stop",
-                    !snap.playing,
-                ) && snap.playing
+                    crate::icons::TransportIcon::JumpStart,
+                    "Jump to timeline start (Home)",
+                    false,
+                ) {
+                    engine.apply_action(Action::JumpBoundary { to_end: false });
+                }
+                if draw_tbtn(ui, crate::icons::TransportIcon::Stop, "Stop", !snap.playing)
+                    && snap.playing
                 {
                     engine.apply_action(Action::TogglePlayPause);
                 }
@@ -1345,7 +1479,12 @@ pub fn draw_cut_page(
                 ) {
                     engine.apply_action(Action::TogglePlayPause);
                 }
-                if draw_tbtn(ui, crate::icons::TransportIcon::JumpEnd, "Jump to timeline end (End)", false) {
+                if draw_tbtn(
+                    ui,
+                    crate::icons::TransportIcon::JumpEnd,
+                    "Jump to timeline end (End)",
+                    false,
+                ) {
                     engine.apply_action(Action::JumpBoundary { to_end: true });
                 }
                 if ui
@@ -1450,7 +1589,10 @@ pub fn draw_cut_page(
         while f <= total_frames as i64 {
             let x = m_lane.left() + (f as f32 / total_frames) * lane_w;
             p_m.line_segment(
-                [Pos2::new(x, m_lane.top()), Pos2::new(x, m_lane.top() + 8.0_f32)],
+                [
+                    Pos2::new(x, m_lane.top()),
+                    Pos2::new(x, m_lane.top() + 8.0_f32),
+                ],
                 Stroke::new(1.0_f32, theme::BORDER_STRONG),
             );
             p_m.text(
@@ -1538,7 +1680,10 @@ pub fn draw_cut_page(
         while f <= win_end {
             let x = d_lane.left() + ((f - win_start) as f32 / win_span) * lane_w;
             p_d.line_segment(
-                [Pos2::new(x, d_lane.top()), Pos2::new(x, d_lane.top() + 9.0_f32)],
+                [
+                    Pos2::new(x, d_lane.top()),
+                    Pos2::new(x, d_lane.top() + 9.0_f32),
+                ],
                 Stroke::new(1.0_f32, theme::BORDER_STRONG),
             );
             p_d.text(
@@ -1568,16 +1713,16 @@ pub fn draw_cut_page(
             Pos2::new(thumb_x, sb_track.top() + 1.0_f32),
             Vec2::new(thumb_w, sb_h - 2.0_f32),
         );
-        p_d.rect_filled(sb_thumb, CornerRadius::same(3), Color32::from_rgb(78, 82, 94));
-        let sb_resp = ui.interact(
-            sb_track,
-            ui.id().with("cut_bottom_hscroll"),
-            Sense::drag(),
+        p_d.rect_filled(
+            sb_thumb,
+            CornerRadius::same(3),
+            Color32::from_rgb(78, 82, 94),
         );
+        let sb_resp = ui.interact(sb_track, ui.id().with("cut_bottom_hscroll"), Sense::drag());
         if sb_resp.dragged() {
-            state.scroll_frames =
-                (state.scroll_frames + sb_resp.drag_delta().x * (max_off / lane_w.max(1.0_f32)))
-                    .clamp(0.0_f32, max_off);
+            state.scroll_frames = (state.scroll_frames
+                + sb_resp.drag_delta().x * (max_off / lane_w.max(1.0_f32)))
+            .clamp(0.0_f32, max_off);
         }
     }
     let d_resp = ui.interact(d_lane, ui.id().with("cut_detail_scroll"), Sense::hover());
@@ -1739,13 +1884,21 @@ pub fn draw_cut_page(
                 Color32::WHITE,
             );
             if ui
-                .interact(m_rect, ui.id().with(("cut_trk_m", track.id)), Sense::click())
+                .interact(
+                    m_rect,
+                    ui.id().with(("cut_trk_m", track.id)),
+                    Sense::click(),
+                )
                 .clicked()
             {
                 engine.toggle_track_mute(track.id);
             }
             if ui
-                .interact(s_rect, ui.id().with(("cut_trk_s", track.id)), Sense::click())
+                .interact(
+                    s_rect,
+                    ui.id().with(("cut_trk_s", track.id)),
+                    Sense::click(),
+                )
                 .clicked()
             {
                 engine.toggle_track_solo(track.id);

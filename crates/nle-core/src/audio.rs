@@ -1362,6 +1362,9 @@ mod parity_audio_tests {
             grade: ColorGrade::default(),
             transform: ClipTransform::default(),
             keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
         };
         let make_track = |id: u64, kind: TrackKind, asset_id: u64, muted: bool, solo: bool| Track {
             id,
@@ -1373,6 +1376,7 @@ mod parity_audio_tests {
             clips: vec![make_clip(id * 10, id, asset_id)],
         };
         let make_project = |tracks: Vec<Track>| Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
             name: "Solo Mix".to_owned(),
             media_pool: Vec::new(),
             timeline: Timeline {
@@ -1386,6 +1390,7 @@ mod parity_audio_tests {
                 transitions: Vec::new(),
             },
             lut_path: None,
+            selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
         };

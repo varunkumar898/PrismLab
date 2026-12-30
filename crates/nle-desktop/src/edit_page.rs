@@ -127,31 +127,6 @@ pub struct EditPageState {
     pub params_height: f32,
     pub dim_audio: bool,
     pub monitor_volume: f32,
-    pub composite_mode: usize,
-    pub crop_left: f32,
-    pub crop_right: f32,
-    pub crop_top: f32,
-    pub crop_bottom: f32,
-    pub crop_softness: f32,
-    pub pitch_deg: f32,
-    pub yaw_deg: f32,
-    pub flip_x: bool,
-    pub flip_y: bool,
-    pub dynamic_zoom: bool,
-    pub lens_distortion: f32,
-    pub audio_pan: f32,
-    pub audio_pitch_semi: f32,
-    pub audio_pitch_cents: f32,
-    pub eq_enabled: [bool; 6],
-    pub eq_gains: [f32; 6],
-    pub voice_isolation: bool,
-    pub dialogue_leveler: bool,
-    pub trans_kind: usize,
-    pub trans_duration_f: f32,
-    pub trans_align: usize,
-    pub trans_ease: usize,
-    pub image_scaling: usize,
-    pub image_sharpness: f32,
     pub preview: PreviewTexture,
     pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
 }
@@ -189,31 +164,6 @@ impl EditPageState {
             params_height: 118.0_f32,
             dim_audio: false,
             monitor_volume: 0.85_f32,
-            composite_mode: 0,
-            crop_left: 0.0_f32,
-            crop_right: 0.0_f32,
-            crop_top: 0.0_f32,
-            crop_bottom: 0.0_f32,
-            crop_softness: 0.0_f32,
-            pitch_deg: 0.0_f32,
-            yaw_deg: 0.0_f32,
-            flip_x: false,
-            flip_y: false,
-            dynamic_zoom: false,
-            lens_distortion: 0.0_f32,
-            audio_pan: 0.0_f32,
-            audio_pitch_semi: 0.0_f32,
-            audio_pitch_cents: 0.0_f32,
-            eq_enabled: [true, true, true, true, true, true],
-            eq_gains: [0.0_f32; 6],
-            voice_isolation: false,
-            dialogue_leveler: false,
-            trans_kind: 0,
-            trans_duration_f: 24.0_f32,
-            trans_align: 1,
-            trans_ease: 0,
-            image_scaling: 0,
-            image_sharpness: 0.0_f32,
             preview: PreviewTexture::default(),
             thumb_cache: HashMap::new(),
         }
@@ -258,7 +208,12 @@ fn draw_top_tab_icon(painter: &egui::Painter, idx: usize, center: Pos2, color: C
         }
         3 => {
             // Sound Library: audio waveform bars
-            for (dx, h) in [(-4.0_f32, 2.2_f32), (-1.4_f32, 4.4_f32), (1.4_f32, 3.2_f32), (4.0_f32, 1.8_f32)] {
+            for (dx, h) in [
+                (-4.0_f32, 2.2_f32),
+                (-1.4_f32, 4.4_f32),
+                (1.4_f32, 3.2_f32),
+                (4.0_f32, 1.8_f32),
+            ] {
                 painter.line_segment(
                     [
                         Pos2::new(center.x + dx, center.y - h),
@@ -287,13 +242,23 @@ fn draw_top_right_icon(painter: &egui::Painter, kind: &str, center: Pos2, color:
     let s = Stroke::new(1.15_f32, color);
     match kind {
         "mixer" => {
-            for (dx, ky) in [(-3.6_f32, -1.5_f32), (0.0_f32, 2.0_f32), (3.6_f32, -0.5_f32)] {
+            for (dx, ky) in [
+                (-3.6_f32, -1.5_f32),
+                (0.0_f32, 2.0_f32),
+                (3.6_f32, -0.5_f32),
+            ] {
                 painter.line_segment(
-                    [Pos2::new(center.x + dx, center.y - 4.5_f32), Pos2::new(center.x + dx, center.y + 4.5_f32)],
+                    [
+                        Pos2::new(center.x + dx, center.y - 4.5_f32),
+                        Pos2::new(center.x + dx, center.y + 4.5_f32),
+                    ],
                     Stroke::new(0.95_f32, color),
                 );
                 painter.rect_filled(
-                    Rect::from_center_size(Pos2::new(center.x + dx, center.y + ky), Vec2::new(3.0_f32, 2.0_f32)),
+                    Rect::from_center_size(
+                        Pos2::new(center.x + dx, center.y + ky),
+                        Vec2::new(3.0_f32, 2.0_f32),
+                    ),
                     CornerRadius::ZERO,
                     color,
                 );
@@ -303,11 +268,17 @@ fn draw_top_right_icon(painter: &egui::Painter, kind: &str, center: Pos2, color:
             let tag = Rect::from_center_size(center, Vec2::new(9.5_f32, 7.5_f32));
             painter.rect_stroke(tag, CornerRadius::same(1), s, StrokeKind::Inside);
             painter.line_segment(
-                [Pos2::new(tag.left() + 2.0_f32, center.y - 1.2_f32), Pos2::new(tag.right() - 2.0_f32, center.y - 1.2_f32)],
+                [
+                    Pos2::new(tag.left() + 2.0_f32, center.y - 1.2_f32),
+                    Pos2::new(tag.right() - 2.0_f32, center.y - 1.2_f32),
+                ],
                 Stroke::new(0.9_f32, color),
             );
             painter.line_segment(
-                [Pos2::new(tag.left() + 2.0_f32, center.y + 1.5_f32), Pos2::new(tag.right() - 3.5_f32, center.y + 1.5_f32)],
+                [
+                    Pos2::new(tag.left() + 2.0_f32, center.y + 1.5_f32),
+                    Pos2::new(tag.right() - 3.5_f32, center.y + 1.5_f32),
+                ],
                 Stroke::new(0.9_f32, color),
             );
         }
@@ -315,19 +286,43 @@ fn draw_top_right_icon(painter: &egui::Painter, kind: &str, center: Pos2, color:
             let box_r = Rect::from_center_size(center, Vec2::new(9.5_f32, 8.5_f32));
             painter.rect_stroke(box_r, CornerRadius::same(1), s, StrokeKind::Inside);
             painter.line_segment(
-                [Pos2::new(box_r.right() - 3.2_f32, box_r.top() + 0.5_f32), Pos2::new(box_r.right() - 3.2_f32, box_r.bottom() - 0.5_f32)],
+                [
+                    Pos2::new(box_r.right() - 3.2_f32, box_r.top() + 0.5_f32),
+                    Pos2::new(box_r.right() - 3.2_f32, box_r.bottom() - 0.5_f32),
+                ],
                 s,
             );
         }
         _ => {
             // Quick Export: tray + up arrow
-            let tray = Rect::from_center_size(Pos2::new(center.x, center.y + 1.6_f32), Vec2::new(9.0_f32, 4.6_f32));
+            let tray = Rect::from_center_size(
+                Pos2::new(center.x, center.y + 1.6_f32),
+                Vec2::new(9.0_f32, 4.6_f32),
+            );
             painter.line_segment([tray.left_top(), tray.left_bottom()], s);
             painter.line_segment([tray.left_bottom(), tray.right_bottom()], s);
             painter.line_segment([tray.right_bottom(), tray.right_top()], s);
-            painter.line_segment([Pos2::new(center.x, center.y + 1.5_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
-            painter.line_segment([Pos2::new(center.x - 2.4_f32, center.y - 1.8_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
-            painter.line_segment([Pos2::new(center.x + 2.4_f32, center.y - 1.8_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(center.x, center.y + 1.5_f32),
+                    Pos2::new(center.x, center.y - 4.2_f32),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 2.4_f32, center.y - 1.8_f32),
+                    Pos2::new(center.x, center.y - 4.2_f32),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x + 2.4_f32, center.y - 1.8_f32),
+                    Pos2::new(center.x, center.y - 4.2_f32),
+                ],
+                s,
+            );
         }
     }
 }
@@ -346,7 +341,9 @@ fn top_toolbar_chip(
         theme::TEXT_SECONDARY
     };
     let font = FontId::proportional(FONT_BODY);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), text_color);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_color);
     let w = 18.0_f32 + galley.size().x + 10.0_f32;
     let h = 21.0_f32;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
@@ -519,8 +516,10 @@ pub fn draw_edit_page(
     } else {
         0.0_f32
     };
-    let upper_h = (avail.y * state.upper_ratio)
-        .clamp(160.0_f32, (avail.y - 190.0_f32 - params_h * 0.45_f32).max(165.0_f32));
+    let upper_h = (avail.y * state.upper_ratio).clamp(
+        160.0_f32,
+        (avail.y - 190.0_f32 - params_h * 0.45_f32).max(165.0_f32),
+    );
     let lower_h = (avail.y - upper_h - tool_strip_h - params_h - 16.0_f32).max(110.0_f32);
 
     let bins_w = (avail.x * state.bins_ratio).clamp(80.0_f32, (avail.x * 0.22_f32).max(100.0_f32));
@@ -1220,6 +1219,9 @@ pub fn draw_edit_page(
                                 grade: nle_core::ColorGrade::default(),
                                 transform: nle_core::ClipTransform::default(),
                                 keyframes: Vec::new(),
+                                selected_lut: None,
+                                transition_spec: None,
+                                node_graph: None,
                             });
                             if has_clip {
                                 ui.add(
@@ -1408,23 +1410,12 @@ pub fn draw_edit_page(
                 {
                     engine.apply_action(Action::AddMarker);
                 }
-                if edit_icon_button(
-                    ui,
-                    EditToolIcon::MarkIn,
-                    false,
-                    "Mark In point (I)",
-                )
-                .clicked()
+                if edit_icon_button(ui, EditToolIcon::MarkIn, false, "Mark In point (I)").clicked()
                 {
                     engine.apply_action(Action::MarkIn);
                 }
-                if edit_icon_button(
-                    ui,
-                    EditToolIcon::MarkOut,
-                    false,
-                    "Mark Out point (O)",
-                )
-                .clicked()
+                if edit_icon_button(ui, EditToolIcon::MarkOut, false, "Mark Out point (O)")
+                    .clicked()
                 {
                     engine.apply_action(Action::MarkOut);
                 }
@@ -1439,8 +1430,7 @@ pub fn draw_edit_page(
                     engine.apply_action(Action::ClearMarks);
                 }
                 ui.separator();
-                if edit_icon_button(ui, EditToolIcon::AddVideo, false, "Add Video track")
-                    .clicked()
+                if edit_icon_button(ui, EditToolIcon::AddVideo, false, "Add Video track").clicked()
                 {
                     let count = tl
                         .tracks
@@ -1450,8 +1440,7 @@ pub fn draw_edit_page(
                         + 1;
                     let _ = engine.add_track(&format!("Video {count}"), TrackKind::Video);
                 }
-                if edit_icon_button(ui, EditToolIcon::AddAudio, false, "Add Audio track")
-                    .clicked()
+                if edit_icon_button(ui, EditToolIcon::AddAudio, false, "Add Audio track").clicked()
                 {
                     let count = tl
                         .tracks
@@ -1478,13 +1467,17 @@ pub fn draw_edit_page(
                     } else {
                         state.monitor_volume
                     };
-                    let (bar_r, _) = ui.allocate_exact_size(Vec2::new(56.0_f32, 6.0_f32), Sense::hover());
+                    let (bar_r, _) =
+                        ui.allocate_exact_size(Vec2::new(56.0_f32, 6.0_f32), Sense::hover());
                     let bp = ui.painter_at(bar_r);
                     bp.rect_filled(bar_r, CornerRadius::same(2), theme::BG_PANEL);
                     bp.rect_filled(
                         Rect::from_min_size(
                             bar_r.min,
-                            Vec2::new(bar_r.width() * eff_vol.clamp(0.0_f32, 1.0_f32), bar_r.height()),
+                            Vec2::new(
+                                bar_r.width() * eff_vol.clamp(0.0_f32, 1.0_f32),
+                                bar_r.height(),
+                            ),
                         ),
                         CornerRadius::same(2),
                         if state.dim_audio {
@@ -1529,7 +1522,10 @@ pub fn draw_edit_page(
                         egui::Slider::new(&mut state.monitor_volume, 0.0_f32..=1.0_f32)
                             .show_value(false),
                     )
-                    .on_hover_text(format!("Monitor volume: {:.0}%", state.monitor_volume * 100.0_f32));
+                    .on_hover_text(format!(
+                        "Monitor volume: {:.0}%",
+                        state.monitor_volume * 100.0_f32
+                    ));
                     ui.separator();
                     ui.add(
                         egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32)
@@ -1555,10 +1551,10 @@ pub fn draw_edit_page(
 
     // ── BOTTOM ROW: Clean Multi-Track Timeline (+ optional Mixer) ──────────
     let mixer_w = if state.show_mixer { 168.0_f32 } else { 0.0_f32 };
-    let tl_w = (avail.x - mixer_w - if state.show_mixer { 6.0_f32 } else { 0.0_f32 }).max(240.0_f32);
+    let tl_w =
+        (avail.x - mixer_w - if state.show_mixer { 6.0_f32 } else { 0.0_f32 }).max(240.0_f32);
 
     ui.horizontal(|ui| {
-
         ui.allocate_ui_with_layout(
             Vec2::new(tl_w, lower_h),
             egui::Layout::top_down(egui::Align::Min),
@@ -2357,8 +2353,8 @@ fn draw_inspector_tab_body(
     tc: Timecode,
     drop_frame: bool,
 ) {
-    let local_frame = (playhead_frame - clip.start_frame)
-        .clamp(0, clip.duration_frames.saturating_sub(1).max(0));
+    let local_frame =
+        (playhead_frame - clip.start_frame).clamp(0, clip.duration_frames.saturating_sub(1).max(0));
     match state.inspector_tab {
         // 0 = Video
         0 => {
@@ -2373,21 +2369,29 @@ fn draw_inspector_tab_body(
             .default_open(true)
             .show(ui, |ui| {
                 let modes = [
-                    "Normal",
-                    "Add",
-                    "Multiply",
-                    "Screen",
-                    "Overlay",
-                    "Darken",
-                    "Lighten",
-                    "Soft Light",
+                    (nle_core::CompositeMode::Normal, "Normal"),
+                    (nle_core::CompositeMode::Add, "Add"),
+                    (nle_core::CompositeMode::Multiply, "Multiply"),
+                    (nle_core::CompositeMode::Screen, "Screen"),
+                    (nle_core::CompositeMode::Overlay, "Overlay"),
+                    (nle_core::CompositeMode::Darken, "Darken"),
+                    (nle_core::CompositeMode::Lighten, "Lighten"),
+                    (nle_core::CompositeMode::SoftLight, "Soft Light"),
                 ];
-                let sel_mode = modes[state.composite_mode.min(modes.len() - 1)];
+                let sel_mode = modes
+                    .iter()
+                    .find(|(m, _)| *m == tr.composite_mode)
+                    .map_or("Normal", |(_, lbl)| *lbl);
                 egui::ComboBox::from_id_salt("edit_comp_mode")
                     .selected_text(sel_mode)
                     .show_ui(ui, |ui| {
-                        for (i, m) in modes.iter().enumerate() {
-                            ui.selectable_value(&mut state.composite_mode, i, *m);
+                        for (m, lbl) in modes {
+                            if ui
+                                .selectable_value(&mut tr.composite_mode, m, lbl)
+                                .clicked()
+                            {
+                                tr_changed = true;
+                            }
                         }
                     });
                 tr_changed |= draw_kf_slider(
@@ -2459,11 +2463,15 @@ fn draw_inspector_tab_body(
                     &mut tr.rotation_deg,
                     -180.0_f32..=180.0_f32,
                 );
-                ui.add(egui::Slider::new(&mut state.pitch_deg, -180.0_f32..=180.0_f32).text("Pitch"));
-                ui.add(egui::Slider::new(&mut state.yaw_deg, -180.0_f32..=180.0_f32).text("Yaw"));
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.pitch_deg, -180.0_f32..=180.0_f32).text("Pitch"))
+                    .changed();
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.yaw_deg, -180.0_f32..=180.0_f32).text("Yaw"))
+                    .changed();
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut state.flip_x, "Flip X");
-                    ui.checkbox(&mut state.flip_y, "Flip Y");
+                    tr_changed |= ui.checkbox(&mut tr.flip_x, "Flip X").changed();
+                    tr_changed |= ui.checkbox(&mut tr.flip_y, "Flip Y").changed();
                 });
             });
             egui::CollapsingHeader::new(
@@ -2474,11 +2482,26 @@ fn draw_inspector_tab_body(
             )
             .default_open(false)
             .show(ui, |ui| {
-                ui.add(egui::Slider::new(&mut state.crop_left, 0.0_f32..=50.0_f32).text("Left %"));
-                ui.add(egui::Slider::new(&mut state.crop_right, 0.0_f32..=50.0_f32).text("Right %"));
-                ui.add(egui::Slider::new(&mut state.crop_top, 0.0_f32..=50.0_f32).text("Top %"));
-                ui.add(egui::Slider::new(&mut state.crop_bottom, 0.0_f32..=50.0_f32).text("Bottom %"));
-                ui.add(egui::Slider::new(&mut state.crop_softness, 0.0_f32..=100.0_f32).text("Softness"));
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.crop_left, 0.0_f32..=50.0_f32).text("Left %"))
+                    .changed();
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.crop_right, 0.0_f32..=50.0_f32).text("Right %"))
+                    .changed();
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.crop_top, 0.0_f32..=50.0_f32).text("Top %"))
+                    .changed();
+                tr_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut tr.crop_bottom, 0.0_f32..=50.0_f32).text("Bottom %"),
+                    )
+                    .changed();
+                tr_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut tr.crop_softness, 0.0_f32..=100.0_f32)
+                            .text("Softness"),
+                    )
+                    .changed();
             });
             egui::CollapsingHeader::new(
                 egui::RichText::new("Dynamic Zoom & Lens")
@@ -2488,11 +2511,15 @@ fn draw_inspector_tab_body(
             )
             .default_open(false)
             .show(ui, |ui| {
-                ui.checkbox(&mut state.dynamic_zoom, "Enable Dynamic Zoom");
-                ui.add(
-                    egui::Slider::new(&mut state.lens_distortion, -1.0_f32..=1.0_f32)
-                        .text("Distortion"),
-                );
+                tr_changed |= ui
+                    .checkbox(&mut tr.dynamic_zoom_enabled, "Enable Dynamic Zoom")
+                    .changed();
+                tr_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut tr.lens_distortion, -1.0_f32..=1.0_f32)
+                            .text("Distortion"),
+                    )
+                    .changed();
             });
             egui::CollapsingHeader::new(
                 egui::RichText::new("Speed & Retime")
@@ -2548,11 +2575,10 @@ fn draw_inspector_tab_body(
                 tr_changed |= ui
                     .add(egui::Slider::new(&mut tr.volume_db, -48.0_f32..=12.0_f32).text("Vol dB"))
                     .changed();
-                ui.add(egui::Slider::new(&mut state.audio_pan, -1.0_f32..=1.0_f32).text("Pan"));
+                tr_changed |= ui
+                    .add(egui::Slider::new(&mut tr.audio_pan, -1.0_f32..=1.0_f32).text("Pan"))
+                    .changed();
             });
-            if tr_changed && has_clip {
-                engine.update_selected_transform_at_playhead(tr);
-            }
             egui::CollapsingHeader::new(
                 egui::RichText::new("Pitch")
                     .strong()
@@ -2561,14 +2587,18 @@ fn draw_inspector_tab_body(
             )
             .default_open(false)
             .show(ui, |ui| {
-                ui.add(
-                    egui::Slider::new(&mut state.audio_pitch_semi, -12.0_f32..=12.0_f32)
-                        .text("Semitones"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut state.audio_pitch_cents, -100.0_f32..=100.0_f32)
-                        .text("Cents"),
-                );
+                tr_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut tr.audio_pitch_semitones, -12.0_f32..=12.0_f32)
+                            .text("Semitones"),
+                    )
+                    .changed();
+                tr_changed |= ui
+                    .add(
+                        egui::Slider::new(&mut tr.audio_pitch_cents, -100.0_f32..=100.0_f32)
+                            .text("Cents"),
+                    )
+                    .changed();
             });
             egui::CollapsingHeader::new(
                 egui::RichText::new("Equalizer (6-Band)")
@@ -2581,7 +2611,7 @@ fn draw_inspector_tab_body(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0_f32;
                     for i in 0..6 {
-                        let on = state.eq_enabled[i];
+                        let on = tr.eq_bands[i].enabled;
                         let lbl = format!("B{}", i + 1);
                         let resp = ui.selectable_label(
                             on,
@@ -2595,7 +2625,8 @@ fn draw_inspector_tab_body(
                                 }),
                         );
                         if resp.clicked() {
-                            state.eq_enabled[i] = !state.eq_enabled[i];
+                            tr.eq_bands[i].enabled = !on;
+                            tr_changed = true;
                         }
                     }
                 });
@@ -2613,7 +2644,10 @@ fn draw_inspector_tab_body(
                 // 0 dB center line and grid
                 let mid_y = eq_r.center().y;
                 ep.line_segment(
-                    [Pos2::new(eq_r.left(), mid_y), Pos2::new(eq_r.right(), mid_y)],
+                    [
+                        Pos2::new(eq_r.left(), mid_y),
+                        Pos2::new(eq_r.right(), mid_y),
+                    ],
                     Stroke::new(0.8_f32, theme::BORDER_STRONG),
                 );
                 for frac in [0.25_f32, 0.75_f32] {
@@ -2628,8 +2662,8 @@ fn draw_inspector_tab_body(
                 for (i, band_lbl) in band_labels.iter().enumerate() {
                     let fx = (i as f32 + 0.5_f32) / 6.0_f32;
                     let bx = eq_r.left() + eq_r.width() * fx;
-                    let g = if state.eq_enabled[i] {
-                        state.eq_gains[i]
+                    let g = if tr.eq_bands[i].enabled {
+                        tr.eq_bands[i].gain_db
                     } else {
                         0.0_f32
                     };
@@ -2651,7 +2685,7 @@ fn draw_inspector_tab_body(
                     ep.circle_filled(
                         *pt,
                         3.2_f32,
-                        if state.eq_enabled[i] {
+                        if tr.eq_bands[i].enabled {
                             theme::ACCENT_AMBER
                         } else {
                             theme::TEXT_MUTED
@@ -2659,10 +2693,12 @@ fn draw_inspector_tab_body(
                     );
                 }
                 for (i, lbl) in ["B1", "B2", "B3", "B4", "B5", "B6"].iter().enumerate() {
-                    ui.add(
-                        egui::Slider::new(&mut state.eq_gains[i], -18.0_f32..=18.0_f32)
-                            .text(format!("{lbl} dB")),
-                    );
+                    tr_changed |= ui
+                        .add(
+                            egui::Slider::new(&mut tr.eq_bands[i].gain_db, -18.0_f32..=18.0_f32)
+                                .text(format!("{lbl} dB")),
+                        )
+                        .changed();
                 }
             });
             egui::CollapsingHeader::new(
@@ -2673,14 +2709,24 @@ fn draw_inspector_tab_body(
             )
             .default_open(false)
             .show(ui, |ui| {
-                ui.checkbox(&mut state.voice_isolation, "Voice Isolation");
-                ui.checkbox(&mut state.dialogue_leveler, "Dialogue Leveler");
+                tr_changed |= ui
+                    .checkbox(&mut tr.voice_isolation, "Voice Isolation")
+                    .changed();
+                tr_changed |= ui
+                    .checkbox(&mut tr.dialogue_leveler, "Dialogue Leveler")
+                    .changed();
             });
+            if tr_changed && has_clip {
+                engine.update_selected_transform_at_playhead(tr);
+            }
         }
         // 2 = FX
         2 => {
             section_label(ui, "Video & Audio FX");
-            meta_label(ui, "Click a family to preview or stack on the selected clip.");
+            meta_label(
+                ui,
+                "Click a family to preview or stack on the selected clip.",
+            );
             ui.add_space(4.0_f32);
             for fam in nle_core::RESOLVE_FX_FAMILIES {
                 let w = (ui.available_width() - 4.0_f32).max(120.0_f32);
@@ -2717,9 +2763,11 @@ fn draw_inspector_tab_body(
                 ui.add_space(2.0_f32);
             }
         }
-        // 3 = Trans (Transition)
+        // 3 = Trans (Transition — persisted via engine.set_selected_clip_transition)
         3 => {
             section_label(ui, "Transition Settings");
+            let mut spec = clip.transition_spec.clone().unwrap_or_default();
+            let mut t_changed = false;
             let types = [
                 "Cross Dissolve",
                 "Dip to Color",
@@ -2728,53 +2776,98 @@ fn draw_inspector_tab_body(
                 "Edge Wipe",
                 "Iris Round",
             ];
-            let cur_type = types[state.trans_kind.min(types.len() - 1)];
+            let cur_type = spec.kind.clone();
             egui::ComboBox::from_id_salt("edit_trans_type")
                 .selected_text(cur_type)
                 .show_ui(ui, |ui| {
-                    for (i, t) in types.iter().enumerate() {
-                        ui.selectable_value(&mut state.trans_kind, i, *t);
+                    for t in types {
+                        if ui
+                            .selectable_value(&mut spec.kind, t.to_owned(), t)
+                            .clicked()
+                        {
+                            t_changed = true;
+                        }
                     }
                 });
-            ui.add(
-                egui::Slider::new(&mut state.trans_duration_f, 1.0_f32..=120.0_f32)
-                    .text("Duration (f)"),
-            );
+            let mut dur_f = spec.duration_frames as f32;
+            if ui
+                .add(egui::Slider::new(&mut dur_f, 1.0_f32..=120.0_f32).text("Duration (f)"))
+                .changed()
+            {
+                spec.duration_frames = dur_f.round() as i64;
+                t_changed = true;
+            }
             section_label(ui, "Alignment");
             ui.horizontal(|ui| {
-                for (i, lbl) in ["Start", "Center", "End"].iter().enumerate() {
-                    ui.selectable_value(&mut state.trans_align, i, *lbl);
+                for (a, lbl) in [
+                    (nle_core::TransitionAlignment::Start, "Start"),
+                    (nle_core::TransitionAlignment::Center, "Center"),
+                    (nle_core::TransitionAlignment::End, "End"),
+                ] {
+                    if ui.selectable_value(&mut spec.alignment, a, lbl).clicked() {
+                        t_changed = true;
+                    }
                 }
             });
             section_label(ui, "Ease Curve");
-            let eases = ["Linear", "Ease In", "Ease Out", "Ease In/Out"];
-            let cur_ease = eases[state.trans_ease.min(eases.len() - 1)];
+            let eases = [
+                (nle_core::TransitionEase::Linear, "Linear"),
+                (nle_core::TransitionEase::EaseIn, "Ease In"),
+                (nle_core::TransitionEase::EaseOut, "Ease Out"),
+                (nle_core::TransitionEase::EaseInOut, "Ease In/Out"),
+            ];
+            let cur_ease = eases
+                .iter()
+                .find(|(e, _)| *e == spec.ease)
+                .map_or("Linear", |(_, l)| *l);
             egui::ComboBox::from_id_salt("edit_trans_ease")
                 .selected_text(cur_ease)
                 .show_ui(ui, |ui| {
-                    for (i, e) in eases.iter().enumerate() {
-                        ui.selectable_value(&mut state.trans_ease, i, *e);
+                    for (e, lbl) in eases {
+                        if ui.selectable_value(&mut spec.ease, e, lbl).clicked() {
+                            t_changed = true;
+                        }
                     }
                 });
+            if t_changed && has_clip {
+                engine.set_selected_clip_transition(Some(spec));
+            }
         }
         // 4 = Image (matching Source Color Space / Gamma Curve reference frame)
         4 => {
             section_label(ui, "Resolution & Scaling");
             param_row(ui, "Resolution", "1920 × 1080");
             param_row(ui, "Pixel Aspect", "1.0 × 1.0");
-            let scales = ["Project", "Crop", "Fit", "Fill", "Stretch"];
-            let cur_scale = scales[state.image_scaling.min(scales.len() - 1)];
+            let mut tr = clip.eval_transform(local_frame);
+            let mut tr_changed = false;
+            let scales = [
+                (nle_core::ImageScaling::Project, "Project"),
+                (nle_core::ImageScaling::Crop, "Crop"),
+                (nle_core::ImageScaling::Fit, "Fit"),
+                (nle_core::ImageScaling::Fill, "Fill"),
+                (nle_core::ImageScaling::Stretch, "Stretch"),
+            ];
+            let cur_scale = scales
+                .iter()
+                .find(|(s, _)| *s == tr.image_scaling)
+                .map_or("Project", |(_, l)| *l);
             egui::ComboBox::from_id_salt("edit_img_scale")
                 .selected_text(cur_scale)
                 .show_ui(ui, |ui| {
-                    for (i, s) in scales.iter().enumerate() {
-                        ui.selectable_value(&mut state.image_scaling, i, *s);
+                    for (s, lbl) in scales {
+                        if ui.selectable_value(&mut tr.image_scaling, s, lbl).clicked() {
+                            tr_changed = true;
+                        }
                     }
                 });
-            ui.add(
-                egui::Slider::new(&mut state.image_sharpness, 0.0_f32..=1.0_f32)
-                    .text("Sharpness"),
-            );
+            tr_changed |= ui
+                .add(
+                    egui::Slider::new(&mut tr.image_sharpness, 0.0_f32..=1.0_f32).text("Sharpness"),
+                )
+                .changed();
+            if tr_changed && has_clip {
+                engine.update_selected_transform_at_playhead(tr.clone());
+            }
             ui.separator();
             section_label(ui, "Source Color & Gamma");
             param_row(ui, "Color Space", "Rec.709");
@@ -2796,13 +2889,19 @@ fn draw_inspector_tab_body(
                 let gx = gr.left() + gr.width() * frac;
                 let gy = gr.top() + gr.height() * frac;
                 let grid_s = Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(90, 96, 110, 75));
-                gp.line_segment([Pos2::new(gx, gr.top()), Pos2::new(gx, gr.bottom())], grid_s);
-                gp.line_segment([Pos2::new(gr.left(), gy), Pos2::new(gr.right(), gy)], grid_s);
+                gp.line_segment(
+                    [Pos2::new(gx, gr.top()), Pos2::new(gx, gr.bottom())],
+                    grid_s,
+                );
+                gp.line_segment(
+                    [Pos2::new(gr.left(), gy), Pos2::new(gr.right(), gy)],
+                    grid_s,
+                );
             }
             let curve_pts: Vec<Pos2> = (0..=20)
                 .map(|i| {
                     let t = i as f32 / 20.0_f32;
-                    let y = t.powf(0.82_f32 + state.image_sharpness * 0.35_f32);
+                    let y = t.powf(0.82_f32 + tr.image_sharpness * 0.35_f32);
                     Pos2::new(gr.left() + t * gr.width(), gr.bottom() - y * gr.height())
                 })
                 .collect();
@@ -2836,12 +2935,12 @@ fn draw_inspector_tab_body(
                 .iter()
                 .find(|a| Some(a.id) == clip.asset_id)
             {
-                param_row(ui, "Resolution", &format!("{}×{}", asset.width, asset.height));
                 param_row(
                     ui,
-                    "Has Audio",
-                    if asset.has_audio { "Yes" } else { "No" },
+                    "Resolution",
+                    &format!("{}×{}", asset.width, asset.height),
                 );
+                param_row(ui, "Has Audio", if asset.has_audio { "Yes" } else { "No" });
                 let path_str = asset
                     .path
                     .as_ref()
@@ -2886,11 +2985,17 @@ fn draw_bottom_parameters_dopesheet(
             let hp = ui.painter_at(hr);
             hp.rect_filled(hr, CornerRadius::ZERO, theme::BG_BAR);
             hp.line_segment(
-                [Pos2::new(hr.left(), hr.bottom()), Pos2::new(hr.right(), hr.bottom())],
+                [
+                    Pos2::new(hr.left(), hr.bottom()),
+                    Pos2::new(hr.right(), hr.bottom()),
+                ],
                 Stroke::new(1.0_f32, theme::BORDER),
             );
             let sel_clip = snap.selected_clip_id.and_then(|id| {
-                tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == id)
+                tl.tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter())
+                    .find(|c| c.id == id)
             });
             hp.text(
                 Pos2::new(hr.left() + 10.0_f32, hr.center().y),
@@ -3003,7 +3108,10 @@ fn draw_bottom_parameters_dopesheet(
                     for (grp_name, items) in groups {
                         let gy = body_r.top() + row_idx as f32 * row_h;
                         bp.rect_filled(
-                            Rect::from_min_size(Pos2::new(body_r.left(), gy), Vec2::new(panel_w, row_h)),
+                            Rect::from_min_size(
+                                Pos2::new(body_r.left(), gy),
+                                Vec2::new(panel_w, row_h),
+                            ),
                             CornerRadius::ZERO,
                             Color32::from_rgb(24, 25, 31),
                         );
@@ -3026,14 +3134,23 @@ fn draw_bottom_parameters_dopesheet(
                             let ry = body_r.top() + row_idx as f32 * row_h;
                             if row_idx % 2 == 1 {
                                 bp.rect_filled(
-                                    Rect::from_min_size(Pos2::new(body_r.left(), ry), Vec2::new(panel_w, row_h)),
+                                    Rect::from_min_size(
+                                        Pos2::new(body_r.left(), ry),
+                                        Vec2::new(panel_w, row_h),
+                                    ),
                                     CornerRadius::ZERO,
                                     Color32::from_rgba_unmultiplied(255, 255, 255, 4),
                                 );
                             }
                             bp.line_segment(
-                                [Pos2::new(body_r.left(), ry + row_h), Pos2::new(body_r.right(), ry + row_h)],
-                                Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(70, 74, 86, 70)),
+                                [
+                                    Pos2::new(body_r.left(), ry + row_h),
+                                    Pos2::new(body_r.right(), ry + row_h),
+                                ],
+                                Stroke::new(
+                                    0.5_f32,
+                                    Color32::from_rgba_unmultiplied(70, 74, 86, 70),
+                                ),
                             );
                             bp.circle_filled(
                                 Pos2::new(body_r.left() + 24.0_f32, ry + row_h * 0.5_f32),
@@ -3061,7 +3178,10 @@ fn draw_bottom_parameters_dopesheet(
                     let ph_ratio = (tl.playhead_frame as f32 / total_f).clamp(0.0_f32, 1.0_f32);
                     let ph_x = body_r.left() + left_w + ph_ratio * lane_w;
                     bp.line_segment(
-                        [Pos2::new(ph_x, body_r.top()), Pos2::new(ph_x, body_r.bottom())],
+                        [
+                            Pos2::new(ph_x, body_r.top()),
+                            Pos2::new(ph_x, body_r.bottom()),
+                        ],
                         Stroke::new(1.5_f32, theme::ACCENT_RED),
                     );
                     bp.add(egui::Shape::convex_polygon(
@@ -3156,6 +3276,9 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
         grade: nle_core::ColorGrade::default(),
         transform: nle_core::ClipTransform::default(),
         keyframes: Vec::new(),
+        selected_lut: None,
+        transition_spec: None,
+        node_graph: None,
     });
     let local = (tl.playhead_frame - clip.start_frame)
         .clamp(0, clip.duration_frames.saturating_sub(1).max(0));
@@ -3582,36 +3705,131 @@ fn draw_edit_tool_icon(painter: &egui::Painter, icon: EditToolIcon, c: Pos2, col
                 [Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)],
                 Stroke::new(1.4_f32, theme::ACCENT_RED),
             );
-            painter.line_segment([Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x - 2.0_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 2.0_f32, c.y)], s);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32),
+                    Pos2::new(c.x - 2.0_f32, c.y),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32),
+                    Pos2::new(c.x + 2.0_f32, c.y),
+                ],
+                s,
+            );
         }
         EditToolIcon::Lift => {
             // Leave gap: two side clips + upward arrow
-            painter.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.5_f32, c.y + 0.5_f32), Vec2::new(3.5_f32, 5.0_f32)), CornerRadius::same(1), color.gamma_multiply(0.6_f32));
-            painter.rect_filled(Rect::from_min_size(Pos2::new(c.x + 3.0_f32, c.y + 0.5_f32), Vec2::new(3.5_f32, 5.0_f32)), CornerRadius::same(1), color.gamma_multiply(0.6_f32));
-            painter.line_segment([Pos2::new(c.x, c.y + 4.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
-            painter.line_segment([Pos2::new(c.x - 2.5_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
-            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(c.x - 6.5_f32, c.y + 0.5_f32),
+                    Vec2::new(3.5_f32, 5.0_f32),
+                ),
+                CornerRadius::same(1),
+                color.gamma_multiply(0.6_f32),
+            );
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(c.x + 3.0_f32, c.y + 0.5_f32),
+                    Vec2::new(3.5_f32, 5.0_f32),
+                ),
+                CornerRadius::same(1),
+                color.gamma_multiply(0.6_f32),
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y + 4.0_f32), Pos2::new(c.x, c.y - 4.5_f32)],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 2.5_f32, c.y - 2.0_f32),
+                    Pos2::new(c.x, c.y - 4.5_f32),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 2.5_f32, c.y - 2.0_f32),
+                    Pos2::new(c.x, c.y - 4.5_f32),
+                ],
+                s,
+            );
         }
         EditToolIcon::Ripple => {
             // Ripple close: inward arrows pinching gap
-            painter.line_segment([Pos2::new(c.x, c.y - 5.5_f32), Pos2::new(c.x, c.y + 5.5_f32)], Stroke::new(1.1_f32, theme::ACCENT_AMBER));
-            painter.line_segment([Pos2::new(c.x - 6.0_f32, c.y), Pos2::new(c.x - 1.8_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x - 3.6_f32, c.y - 2.2_f32), Pos2::new(c.x - 1.8_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x - 3.6_f32, c.y + 2.2_f32), Pos2::new(c.x - 1.8_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x + 6.0_f32, c.y), Pos2::new(c.x + 1.8_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x + 3.6_f32, c.y - 2.2_f32), Pos2::new(c.x + 1.8_f32, c.y)], s);
-            painter.line_segment([Pos2::new(c.x + 3.6_f32, c.y + 2.2_f32), Pos2::new(c.x + 1.8_f32, c.y)], s);
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - 5.5_f32), Pos2::new(c.x, c.y + 5.5_f32)],
+                Stroke::new(1.1_f32, theme::ACCENT_AMBER),
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 6.0_f32, c.y), Pos2::new(c.x - 1.8_f32, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 3.6_f32, c.y - 2.2_f32),
+                    Pos2::new(c.x - 1.8_f32, c.y),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 3.6_f32, c.y + 2.2_f32),
+                    Pos2::new(c.x - 1.8_f32, c.y),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + 6.0_f32, c.y), Pos2::new(c.x + 1.8_f32, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 3.6_f32, c.y - 2.2_f32),
+                    Pos2::new(c.x + 1.8_f32, c.y),
+                ],
+                s,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 3.6_f32, c.y + 2.2_f32),
+                    Pos2::new(c.x + 1.8_f32, c.y),
+                ],
+                s,
+            );
         }
         EditToolIcon::Snap => {
             // Horseshoe magnet
             let top = c.y - 4.5_f32;
             let bot = c.y + 4.0_f32;
-            painter.line_segment([Pos2::new(c.x - 4.0_f32, top), Pos2::new(c.x - 4.0_f32, bot)], Stroke::new(1.8_f32, color));
-            painter.line_segment([Pos2::new(c.x + 4.0_f32, top), Pos2::new(c.x + 4.0_f32, bot)], Stroke::new(1.8_f32, color));
-            painter.line_segment([Pos2::new(c.x - 4.0_f32, bot), Pos2::new(c.x + 4.0_f32, bot)], Stroke::new(1.8_f32, color));
-            painter.line_segment([Pos2::new(c.x - 4.0_f32, top), Pos2::new(c.x - 4.0_f32, top + 2.4_f32)], Stroke::new(2.0_f32, theme::ACCENT_CYAN));
-            painter.line_segment([Pos2::new(c.x + 4.0_f32, top), Pos2::new(c.x + 4.0_f32, top + 2.4_f32)], Stroke::new(2.0_f32, theme::ACCENT_CYAN));
+            painter.line_segment(
+                [Pos2::new(c.x - 4.0_f32, top), Pos2::new(c.x - 4.0_f32, bot)],
+                Stroke::new(1.8_f32, color),
+            );
+            painter.line_segment(
+                [Pos2::new(c.x + 4.0_f32, top), Pos2::new(c.x + 4.0_f32, bot)],
+                Stroke::new(1.8_f32, color),
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 4.0_f32, bot), Pos2::new(c.x + 4.0_f32, bot)],
+                Stroke::new(1.8_f32, color),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 4.0_f32, top),
+                    Pos2::new(c.x - 4.0_f32, top + 2.4_f32),
+                ],
+                Stroke::new(2.0_f32, theme::ACCENT_CYAN),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 4.0_f32, top),
+                    Pos2::new(c.x + 4.0_f32, top + 2.4_f32),
+                ],
+                Stroke::new(2.0_f32, theme::ACCENT_CYAN),
+            );
         }
         EditToolIcon::Link => {
             icons::draw_badge_link(painter, c, 12.5_f32, color);
@@ -3639,22 +3857,82 @@ fn draw_edit_tool_icon(painter: &egui::Painter, icon: EditToolIcon, c: Pos2, col
             let box_r = Rect::from_center_size(c, Vec2::new(10.5_f32, 8.5_f32));
             painter.line_segment([box_r.left_top(), box_r.left_bottom()], s);
             painter.line_segment([box_r.right_top(), box_r.right_bottom()], s);
-            painter.line_segment([Pos2::new(c.x - 2.6_f32, c.y - 2.6_f32), Pos2::new(c.x + 2.6_f32, c.y + 2.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_RED));
-            painter.line_segment([Pos2::new(c.x + 2.6_f32, c.y - 2.6_f32), Pos2::new(c.x - 2.6_f32, c.y + 2.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_RED));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 2.6_f32, c.y - 2.6_f32),
+                    Pos2::new(c.x + 2.6_f32, c.y + 2.6_f32),
+                ],
+                Stroke::new(1.2_f32, theme::ACCENT_RED),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 2.6_f32, c.y - 2.6_f32),
+                    Pos2::new(c.x - 2.6_f32, c.y + 2.6_f32),
+                ],
+                Stroke::new(1.2_f32, theme::ACCENT_RED),
+            );
         }
         EditToolIcon::AddVideo => {
-            let box_r = Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
-            painter.rect_stroke(box_r, CornerRadius::same(1), Stroke::new(1.15_f32, theme::CLIP_VIDEO_BLUE), StrokeKind::Inside);
-            painter.text(box_r.center(), Align2::CENTER_CENTER, "V", FontId::monospace(6.8_f32), theme::CLIP_VIDEO_BLUE);
-            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32), Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32)], Stroke::new(1.2_f32, color));
-            painter.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32)], Stroke::new(1.2_f32, color));
+            let box_r =
+                Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
+            painter.rect_stroke(
+                box_r,
+                CornerRadius::same(1),
+                Stroke::new(1.15_f32, theme::CLIP_VIDEO_BLUE),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                box_r.center(),
+                Align2::CENTER_CENTER,
+                "V",
+                FontId::monospace(6.8_f32),
+                theme::CLIP_VIDEO_BLUE,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32),
+                    Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32),
+                ],
+                Stroke::new(1.2_f32, color),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32),
+                    Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32),
+                ],
+                Stroke::new(1.2_f32, color),
+            );
         }
         EditToolIcon::AddAudio => {
-            let box_r = Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
-            painter.rect_stroke(box_r, CornerRadius::same(1), Stroke::new(1.15_f32, theme::ACCENT_GREEN), StrokeKind::Inside);
-            painter.text(box_r.center(), Align2::CENTER_CENTER, "A", FontId::monospace(6.8_f32), theme::ACCENT_GREEN);
-            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32), Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32)], Stroke::new(1.2_f32, color));
-            painter.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32)], Stroke::new(1.2_f32, color));
+            let box_r =
+                Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
+            painter.rect_stroke(
+                box_r,
+                CornerRadius::same(1),
+                Stroke::new(1.15_f32, theme::ACCENT_GREEN),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                box_r.center(),
+                Align2::CENTER_CENTER,
+                "A",
+                FontId::monospace(6.8_f32),
+                theme::ACCENT_GREEN,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32),
+                    Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32),
+                ],
+                Stroke::new(1.2_f32, color),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32),
+                    Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32),
+                ],
+                Stroke::new(1.2_f32, color),
+            );
         }
     }
 }
