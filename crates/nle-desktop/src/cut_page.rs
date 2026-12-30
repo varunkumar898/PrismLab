@@ -5,6 +5,58 @@ use eframe::egui::{
 };
 use nle_core::{Action, EditorEngine, EditorSnapshot, Timecode, Tool, TrackKind};
 
+#[derive(Debug, Clone)]
+enum CutDragPayload {
+    MediaAsset {
+        asset_id: u64,
+        name: String,
+        is_audio: bool,
+    },
+    Transition {
+        name: String,
+    },
+    Title {
+        name: String,
+    },
+    Effect {
+        name: String,
+    },
+}
+
+impl CutDragPayload {
+    fn label(&self) -> &str {
+        match self {
+            Self::MediaAsset { name, .. }
+            | Self::Transition { name }
+            | Self::Title { name }
+            | Self::Effect { name } => name.as_str(),
+        }
+    }
+
+    fn tag(&self) -> &'static str {
+        match self {
+            Self::MediaAsset { .. } => "MEDIA",
+            Self::Transition { .. } => "TRANSITION",
+            Self::Title { .. } => "TITLE",
+            Self::Effect { .. } => "FX",
+        }
+    }
+
+    fn accent(&self) -> Color32 {
+        match self {
+            Self::MediaAsset { is_audio, .. } => {
+                if *is_audio {
+                    theme::ACCENT_GREEN
+                } else {
+                    theme::ACCENT_CYAN
+                }
+            }
+            Self::Transition { .. } | Self::Effect { .. } => theme::ACCENT_AMBER,
+            Self::Title { .. } => theme::ACCENT_CYAN,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CutPageState {
     pub active_left_tab: usize, // 0=Media Pool, 1=Sync Bin, 2=Transitions, 3=Titles, 4=Effects, 5=Keyframes
@@ -22,6 +74,7 @@ pub struct CutPageState {
     pub meter_width: f32,
     pub params_height: f32,
     pub preview: PreviewTexture,
+    active_drag: Option<CutDragPayload>,
 }
 
 impl Default for CutPageState {
@@ -48,6 +101,7 @@ impl CutPageState {
             meter_width: 216.0_f32,
             params_height: 118.0_f32,
             preview: PreviewTexture::default(),
+            active_drag: None,
         }
     }
 }
@@ -259,8 +313,22 @@ pub fn draw_cut_page(
                                                     let card_h = 84.0_f32;
                                                     let (c_rect, c_resp) = ui.allocate_exact_size(
                                                         Vec2::new(card_w, card_h),
-                                                        Sense::click(),
+                                                        Sense::click_and_drag(),
                                                     );
+                                                    let is_dragging_this = matches!(
+                                                        &state.active_drag,
+                                                        Some(CutDragPayload::MediaAsset { asset_id, .. })
+                                                            if *asset_id == asset.id
+                                                    );
+                                                    if c_resp.drag_started() {
+                                                        state.active_drag = Some(
+                                                            CutDragPayload::MediaAsset {
+                                                                asset_id: asset.id,
+                                                                name: asset.name.clone(),
+                                                                is_audio,
+                                                            },
+                                                        );
+                                                    }
                                                     let cp = ui.painter_at(c_rect);
                                                     cp.rect_filled(
                                                         c_rect,
@@ -317,7 +385,9 @@ pub fn draw_cut_page(
                                                             );
                                                         }
                                                     }
-                                                    let stroke_col = if is_sel {
+                                                    let stroke_col = if is_dragging_this {
+                                                        theme::ACCENT_CYAN
+                                                    } else if is_sel {
                                                         theme::ACCENT_RED
                                                     } else if c_resp.hovered() {
                                                         theme::ACCENT_AMBER
@@ -327,7 +397,14 @@ pub fn draw_cut_page(
                                                     cp.rect_stroke(
                                                         c_rect,
                                                         CornerRadius::same(4),
-                                                        Stroke::new(if is_sel { 1.8_f32 } else { 1.0_f32 }, stroke_col),
+                                                        Stroke::new(
+                                                            if is_sel || is_dragging_this {
+                                                                1.8_f32
+                                                            } else {
+                                                                1.0_f32
+                                                            },
+                                                            stroke_col,
+                                                        ),
                                                         StrokeKind::Inside,
                                                     );
                                                     if is_sel {
@@ -376,7 +453,7 @@ pub fn draw_cut_page(
                                                         engine.append_media_asset(asset.id, tid, None);
                                                     }
                                                     c_resp.on_hover_text(format!(
-                                                        "{}\nDouble-click to append to timeline",
+                                                        "{}\nDrag onto timeline or double-click to append",
                                                         asset.name
                                                     ));
                                                 }
@@ -392,19 +469,58 @@ pub fn draw_cut_page(
                                         .max(110.0_f32);
                                     let card_h = 26.0_f32;
 
-                                    let draw_visual_card = |ui: &mut egui::Ui, label: &str, dot_col: Color32, glyph: &str| {
+                                    let active_tab = state.active_left_tab;
+                                    let dragging_label: Option<&str> = state
+                                        .active_drag
+                                        .as_ref()
+                                        .map(CutDragPayload::label);
+                                    let mut started_drag: Option<CutDragPayload> = None;
+
+                                    let mut draw_visual_card = |ui: &mut egui::Ui, label: &str, dot_col: Color32, glyph: &str| {
+                                        let is_draggable = matches!(active_tab, 2..=4);
+                                        let sense = if is_draggable {
+                                            Sense::click_and_drag()
+                                        } else {
+                                            Sense::click()
+                                        };
                                         let (cr, resp) = ui.allocate_exact_size(
                                             Vec2::new(card_w, card_h),
-                                            Sense::click(),
+                                            sense,
                                         );
+                                        if is_draggable && resp.drag_started() {
+                                            started_drag = match active_tab {
+                                                2 => Some(CutDragPayload::Transition {
+                                                    name: label.to_owned(),
+                                                }),
+                                                3 => Some(CutDragPayload::Title {
+                                                    name: label.to_owned(),
+                                                }),
+                                                4 => Some(CutDragPayload::Effect {
+                                                    name: label.to_owned(),
+                                                }),
+                                                _ => None,
+                                            };
+                                        }
+                                        let is_dragging_card =
+                                            is_draggable && dragging_label == Some(label);
                                         let cp = ui.painter_at(cr);
                                         cp.rect_filled(cr, CornerRadius::same(3), theme::BG_PANEL_RAISED);
                                         cp.rect_stroke(
                                             cr,
                                             CornerRadius::same(3),
                                             Stroke::new(
-                                                if resp.hovered() { 1.4_f32 } else { 0.8_f32 },
-                                                if resp.hovered() { theme::ACCENT_RED } else { theme::BORDER },
+                                                if resp.hovered() || is_dragging_card { 1.4_f32 } else { 0.8_f32 },
+                                                if is_dragging_card {
+                                                    if active_tab == 3 {
+                                                        theme::ACCENT_CYAN
+                                                    } else {
+                                                        theme::ACCENT_AMBER
+                                                    }
+                                                } else if resp.hovered() {
+                                                    theme::ACCENT_RED
+                                                } else {
+                                                    theme::BORDER
+                                                },
                                             ),
                                             StrokeKind::Inside,
                                         );
@@ -474,7 +590,13 @@ pub fn draw_cut_page(
                                             FontId::proportional(9.8_f32),
                                             if resp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
                                         );
-                                        resp.on_hover_text(label);
+                                        let tip = match active_tab {
+                                            2 => format!("{label}\nDrag onto a clip to apply transition"),
+                                            3 => format!("{label}\nDrag onto timeline or clip to add title"),
+                                            4 => format!("{label}\nDrag onto a clip to attach effect"),
+                                            _ => label.to_owned(),
+                                        };
+                                        resp.on_hover_text(tip);
                                     };
 
                                     type CardSection<'a> = (&'a str, Vec<(&'a str, Color32, &'a str)>);
@@ -617,6 +739,9 @@ pub fn draw_cut_page(
                                                 ui.add_space(3.0_f32);
                                             }
                                         });
+                                    }
+                                    if let Some(drag) = started_drag {
+                                        state.active_drag = Some(drag);
                                     }
                                 }
                             });
@@ -1807,11 +1932,35 @@ pub fn draw_cut_page(
         engine.apply_action(Action::SelectTool { tool: Tool::Blade });
     }
 
+    let drag_info = state
+        .active_drag
+        .as_ref()
+        .map(|d| (d.label().to_owned(), d.tag(), d.accent()));
+    let pointer_pos = ui.ctx().pointer_latest_pos();
+    let primary_released = ui.ctx().input(|i| i.pointer.any_released());
+    if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.active_drag = None;
+    }
+    let mut drop_clip_target: Option<(u64, u64, i64, TrackKind)> = None;
+    let mut drop_track_target: Option<(u64, TrackKind)> = None;
+
     let d_row_h = ((detail_h - 24.0_f32) / tl.tracks.len().max(1) as f32).max(20.0_f32);
     let mut v_idx = 0_usize;
     let mut a_idx = 0_usize;
     for (ti, track) in tl.tracks.iter().enumerate() {
         let ry = d_lane.top() + 20.0_f32 + (ti as f32) * d_row_h;
+        let row_rect =
+            Rect::from_min_size(Pos2::new(d_lane.left(), ry), Vec2::new(lane_w, d_row_h));
+        if let (Some((_, _, drag_accent)), Some(pos)) = (&drag_info, pointer_pos)
+            && row_rect.contains(pos)
+        {
+            drop_track_target = Some((track.id, track.kind));
+            p_d.rect_filled(
+                row_rect,
+                CornerRadius::ZERO,
+                drag_accent.gamma_multiply(0.08_f32),
+            );
+        }
         let kind_tag = if track.kind == TrackKind::Audio {
             a_idx += 1;
             format!("A{a_idx}")
@@ -1917,6 +2066,11 @@ pub fn draw_cut_page(
                 Vec2::new(cw, d_row_h - 4.0_f32),
             );
             let is_sel = snap.selected_clip_id == Some(clip.id);
+            let is_drop_hover =
+                drag_info.is_some() && pointer_pos.is_some_and(|p| c_rect.contains(p));
+            if is_drop_hover {
+                drop_clip_target = Some((clip.id, track.id, clip.start_frame, track.kind));
+            }
             let base = if is_sel && track.kind == TrackKind::Video {
                 Color32::from_rgb(174, 122, 44)
             } else if track.kind == TrackKind::Audio {
@@ -1925,12 +2079,27 @@ pub fn draw_cut_page(
                 theme::parse_hex_color(&clip.color_hex, Color32::from_rgb(64, 108, 148))
             };
             p_d.rect_filled(c_rect, CornerRadius::same(3), base);
+            if let (true, Some((_, _, drag_accent))) = (is_drop_hover, &drag_info) {
+                p_d.rect_filled(
+                    c_rect,
+                    CornerRadius::same(3),
+                    drag_accent.gamma_multiply(0.22_f32),
+                );
+            }
             p_d.rect_stroke(
                 c_rect,
                 CornerRadius::same(3),
                 Stroke::new(
-                    if is_sel { 1.5_f32 } else { 0.8_f32 },
-                    if is_sel {
+                    if is_drop_hover {
+                        2.2_f32
+                    } else if is_sel {
+                        1.5_f32
+                    } else {
+                        0.8_f32
+                    },
+                    if let (true, Some((_, _, drag_accent))) = (is_drop_hover, &drag_info) {
+                        *drag_accent
+                    } else if is_sel {
                         theme::ACCENT_AMBER
                     } else {
                         Color32::from_rgba_unmultiplied(220, 228, 240, 65)
@@ -1970,6 +2139,136 @@ pub fn draw_cut_page(
                     FontId::proportional(9.5_f32),
                     Color32::WHITE,
                 );
+            }
+            if let (true, Some((_, drag_tag, drag_accent))) = (is_drop_hover, &drag_info)
+                && cw > 48.0_f32
+            {
+                p_d.text(
+                    Pos2::new(c_rect.right() - 5.0_f32, c_rect.bottom() - 3.0_f32),
+                    Align2::RIGHT_BOTTOM,
+                    format!("+ {drag_tag}"),
+                    FontId::monospace(7.5_f32),
+                    *drag_accent,
+                );
+            }
+        }
+    }
+
+    // Handle active drag release / drop mutations onto Cut DETAIL timeline
+    if primary_released && let Some(payload) = state.active_drag.take() {
+        let drop_frame = pointer_pos.filter(|p| d_lane.contains(*p)).map(|p| {
+            let ratio = ((p.x - d_lane.left()) / lane_w).clamp(0.0_f32, 1.0_f32);
+            (win_start as f32 + ratio * win_span).round().max(0.0_f32) as i64
+        });
+        match payload {
+            CutDragPayload::Transition { name } => {
+                if let Some((clip_id, ..)) = drop_clip_target {
+                    engine.select_clip(Some(clip_id));
+                    let spec = nle_core::ClipTransitionSpec {
+                        kind: name,
+                        duration_frames: 12,
+                        alignment: nle_core::TransitionAlignment::Center,
+                        ease: nle_core::TransitionEase::Linear,
+                    };
+                    engine.set_selected_clip_transition(Some(spec));
+                }
+            }
+            CutDragPayload::Title { name } => {
+                let target = if let Some((_, tid, start_f, TrackKind::Video)) = drop_clip_target {
+                    Some((tid, drop_frame.unwrap_or(start_f)))
+                } else if let Some((tid, TrackKind::Video)) = drop_track_target {
+                    Some((tid, drop_frame.unwrap_or(tl.playhead_frame)))
+                } else if let Some(frame) = drop_frame {
+                    tl.tracks
+                        .iter()
+                        .find(|t| t.kind == TrackKind::Video && !t.locked)
+                        .map(|t| (t.id, frame))
+                } else {
+                    None
+                };
+                if let Some((tid, start_f)) = target {
+                    let dur = (i64::from(tl.fps) * 3).max(24);
+                    engine.add_title_clip(tid, start_f, dur, &name);
+                }
+            }
+            CutDragPayload::Effect { name } => {
+                if let Some((clip_id, ..)) = drop_clip_target {
+                    engine.select_clip(Some(clip_id));
+                    let existing = tl
+                        .tracks
+                        .iter()
+                        .flat_map(|t| t.clips.iter())
+                        .find(|c| c.id == clip_id)
+                        .and_then(|c| c.node_graph.clone());
+                    let mut graph = existing.unwrap_or_default();
+                    let next_node_id = graph
+                        .nodes
+                        .iter()
+                        .map(|n| n.id)
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    let lower = name.to_ascii_lowercase();
+                    let params = if lower.contains("blur") {
+                        nle_core::NodeGraphParams::Blur { radius: 8.0_f32 }
+                    } else if lower.contains("glow")
+                        || lower.contains("haze")
+                        || lower.contains("flare")
+                        || lower.contains("light")
+                    {
+                        nle_core::NodeGraphParams::ColorCorrect {
+                            lift: 0.0_f32,
+                            gamma: 1.08_f32,
+                            gain: 1.12_f32,
+                            saturation: 1.05_f32,
+                        }
+                    } else {
+                        nle_core::NodeGraphParams::Identity
+                    };
+                    let pos_x = 120.0_f32 + (graph.nodes.len() as f32 * 140.0_f32);
+                    if let Some(prev_id) = graph.nodes.last().map(|n| n.id) {
+                        graph.links.push(nle_core::ClipGraphLink {
+                            from: prev_id,
+                            to: next_node_id,
+                        });
+                    }
+                    graph.nodes.push(nle_core::ClipGraphNode {
+                        id: next_node_id,
+                        name: name.clone(),
+                        kind: name,
+                        pos_x,
+                        pos_y: 80.0_f32,
+                        bypassed: false,
+                        params,
+                        comments: String::new(),
+                        frame_script: String::new(),
+                        keyframes: Vec::new(),
+                    });
+                    graph.selected = Some(next_node_id);
+                    engine.set_selected_clip_node_graph(Some(graph));
+                }
+            }
+            CutDragPayload::MediaAsset {
+                asset_id, is_audio, ..
+            } => {
+                if let Some(frame) = drop_frame {
+                    let want_kind = if is_audio {
+                        TrackKind::Audio
+                    } else {
+                        TrackKind::Video
+                    };
+                    let target_tid = drop_track_target
+                        .filter(|(_, k)| *k == want_kind)
+                        .map(|(tid, _)| tid)
+                        .or_else(|| {
+                            tl.tracks
+                                .iter()
+                                .find(|t| t.kind == want_kind && !t.locked)
+                                .map(|t| t.id)
+                        })
+                        .unwrap_or(if is_audio { 3 } else { 1 });
+                    engine.append_media_asset(asset_id, target_tid, Some(frame));
+                }
             }
         }
     }
@@ -2252,5 +2551,59 @@ pub fn draw_cut_page(
                         ));
                     });
             });
+    }
+
+    // Crisp floating amber/cyan drag preview pill following the pointer
+    if let (Some(drag), Some(pos)) = (&state.active_drag, pointer_pos) {
+        let accent = drag.accent();
+        let over_target = drop_clip_target.is_some()
+            || (matches!(
+                drag,
+                CutDragPayload::MediaAsset { .. } | CutDragPayload::Title { .. }
+            ) && d_lane.contains(pos));
+        ui.ctx().set_cursor_icon(if over_target {
+            egui::CursorIcon::Copy
+        } else {
+            egui::CursorIcon::Grabbing
+        });
+        let pill_painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            ui.id().with("cut_drag_pill"),
+        ));
+        let short_lbl: String = drag.label().chars().take(24).collect();
+        let tag_text = drag.tag();
+        let pill_text = if over_target {
+            format!("{tag_text} · {short_lbl}  [Drop]")
+        } else {
+            format!("{tag_text} · {short_lbl}")
+        };
+        let galley =
+            pill_painter.layout_no_wrap(pill_text, FontId::proportional(10.5_f32), Color32::WHITE);
+        let pill_size = Vec2::new(galley.size().x + 26.0_f32, 24.0_f32);
+        let pill_rect = Rect::from_min_size(pos + Vec2::new(14.0_f32, -12.0_f32), pill_size);
+        pill_painter.rect_filled(
+            pill_rect,
+            CornerRadius::same(12),
+            Color32::from_rgba_unmultiplied(16, 18, 24, 240),
+        );
+        pill_painter.rect_stroke(
+            pill_rect,
+            CornerRadius::same(12),
+            Stroke::new(if over_target { 1.8_f32 } else { 1.2_f32 }, accent),
+            StrokeKind::Inside,
+        );
+        pill_painter.circle_filled(
+            Pos2::new(pill_rect.left() + 10.0_f32, pill_rect.center().y),
+            3.5_f32,
+            accent,
+        );
+        pill_painter.galley(
+            Pos2::new(
+                pill_rect.left() + 18.0_f32,
+                pill_rect.center().y - galley.size().y * 0.5_f32,
+            ),
+            galley,
+            Color32::WHITE,
+        );
     }
 }

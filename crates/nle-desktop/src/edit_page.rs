@@ -6,7 +6,8 @@ use eframe::egui::{
     StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
 use nle_core::{
-    Action, Clip, DEFAULT_TIMELINE_START_HOUR, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS,
+    Action, Clip, ClipGraphLink, ClipGraphNode, ClipNodeGraph, ClipTransitionSpec,
+    DEFAULT_TIMELINE_START_HOUR, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS, NodeGraphParams,
     Timecode, Tool, TrackKind, transform_param,
 };
 use std::collections::HashMap;
@@ -112,6 +113,228 @@ fn track_kind_color(kind: TrackKind) -> Color32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditDragKind {
+    VideoTransition,
+    AudioTransition,
+    Title,
+    Subtitle,
+    VideoFx,
+    AudioFx,
+}
+
+#[derive(Debug, Clone)]
+struct EditDragPayload {
+    kind: EditDragKind,
+    label: String,
+    tag: &'static str,
+    color: Color32,
+}
+
+#[derive(Debug, Clone)]
+enum EditDropTarget {
+    Clip {
+        clip_id: u64,
+        track_id: u64,
+        track_kind: TrackKind,
+        clip_start: i64,
+        clip_duration: i64,
+        drop_frame: i64,
+    },
+    Track {
+        track_id: u64,
+        track_kind: TrackKind,
+        drop_frame: i64,
+    },
+}
+
+fn node_params_for_fx(label: &str) -> NodeGraphParams {
+    if label.contains("Blur") {
+        NodeGraphParams::Blur { radius: 4.0_f32 }
+    } else if label.contains("Color")
+        || label.contains("Contrast")
+        || label.contains("Dehaze")
+        || label.contains("Gamut")
+        || label.contains("Chromatic")
+        || label.contains("Despill")
+    {
+        NodeGraphParams::ColorCorrect {
+            lift: 0.0_f32,
+            gamma: 1.0_f32,
+            gain: 1.0_f32,
+            saturation: 1.0_f32,
+        }
+    } else {
+        NodeGraphParams::Identity
+    }
+}
+
+fn apply_fx_node_to_clip(
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    clip_id: u64,
+    payload: &EditDragPayload,
+) {
+    let existing = snap
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter())
+        .find(|c| c.id == clip_id)
+        .and_then(|c| c.node_graph.clone());
+    let mut graph = existing.unwrap_or_else(ClipNodeGraph::default);
+    let prev_id = graph.nodes.last().map(|n| n.id);
+    let next_id = graph
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let idx = graph.nodes.len() as f32;
+    let node_kind = if payload.kind == EditDragKind::AudioFx {
+        "AudioFX"
+    } else {
+        "VideoFX"
+    };
+    graph.nodes.push(ClipGraphNode {
+        id: next_id,
+        name: payload.label.clone(),
+        kind: node_kind.to_owned(),
+        pos_x: 120.0_f32 + idx * 140.0_f32,
+        pos_y: 80.0_f32,
+        bypassed: false,
+        params: node_params_for_fx(&payload.label),
+        comments: String::new(),
+        frame_script: String::new(),
+        keyframes: Vec::new(),
+    });
+    if let Some(from) = prev_id {
+        graph.links.push(ClipGraphLink { from, to: next_id });
+    }
+    graph.selected = Some(next_id);
+    engine.select_clip(Some(clip_id));
+    engine.set_selected_clip_node_graph(Some(graph));
+}
+
+fn apply_edit_drop(
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    payload: &EditDragPayload,
+    target: EditDropTarget,
+) {
+    let tl = &snap.project.timeline;
+    let fps = i64::from(tl.fps.max(1));
+    let title_dur = fps.saturating_mul(3);
+    let transition_dur = (fps / 2).max(12);
+
+    let first_video_track = || {
+        tl.tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video && !t.locked)
+            .map(|t| t.id)
+    };
+
+    match payload.kind {
+        EditDragKind::VideoTransition | EditDragKind::AudioTransition => {
+            let spec = ClipTransitionSpec {
+                kind: payload.label.clone(),
+                duration_frames: transition_dur,
+                ..ClipTransitionSpec::default()
+            };
+            match target {
+                EditDropTarget::Clip {
+                    clip_id,
+                    track_id,
+                    clip_start,
+                    clip_duration,
+                    drop_frame,
+                    ..
+                } => {
+                    let clip_end = clip_start.saturating_add(clip_duration);
+                    let edge_frame =
+                        if (drop_frame - clip_start).abs() <= (clip_end - drop_frame).abs() {
+                            clip_start
+                        } else {
+                            clip_end
+                        };
+                    engine.select_clip(Some(clip_id));
+                    engine.set_selected_clip_transition(Some(spec));
+                    engine.add_transition(track_id, edge_frame, &payload.label, transition_dur);
+                }
+                EditDropTarget::Track {
+                    track_id,
+                    drop_frame,
+                    ..
+                } => {
+                    engine.add_transition(track_id, drop_frame, &payload.label, transition_dur);
+                    if let Some(clip) = tl.tracks.iter().find(|t| t.id == track_id).and_then(|t| {
+                        t.clips.iter().min_by_key(|c| {
+                            let mid = c.start_frame + c.duration_frames / 2;
+                            (mid - drop_frame).abs()
+                        })
+                    }) {
+                        engine.select_clip(Some(clip.id));
+                        engine.set_selected_clip_transition(Some(spec));
+                    }
+                }
+            }
+        }
+        EditDragKind::Title | EditDragKind::Subtitle => {
+            let (track_id, track_kind, drop_frame) = match target {
+                EditDropTarget::Clip {
+                    track_id,
+                    track_kind,
+                    drop_frame,
+                    ..
+                }
+                | EditDropTarget::Track {
+                    track_id,
+                    track_kind,
+                    drop_frame,
+                } => (track_id, track_kind, drop_frame),
+            };
+            let target_tid = if track_kind == TrackKind::Video {
+                Some(track_id)
+            } else {
+                first_video_track()
+            }
+            .unwrap_or_else(|| engine.add_track("Video 1", TrackKind::Video));
+            engine.add_title_clip(target_tid, drop_frame, title_dur, &payload.label);
+        }
+        EditDragKind::VideoFx | EditDragKind::AudioFx => match target {
+            EditDropTarget::Clip { clip_id, .. } => {
+                apply_fx_node_to_clip(engine, snap, clip_id, payload);
+            }
+            EditDropTarget::Track {
+                track_id,
+                drop_frame,
+                ..
+            } => {
+                let target_clip_id = tl.tracks.iter().find(|t| t.id == track_id).and_then(|t| {
+                    t.clips
+                        .iter()
+                        .find(|c| {
+                            drop_frame >= c.start_frame
+                                && drop_frame <= c.start_frame.saturating_add(c.duration_frames)
+                        })
+                        .or_else(|| {
+                            t.clips.iter().min_by_key(|c| {
+                                let mid = c.start_frame + c.duration_frames / 2;
+                                (mid - drop_frame).abs()
+                            })
+                        })
+                        .map(|c| c.id)
+                });
+                if let Some(clip_id) = target_clip_id {
+                    apply_fx_node_to_clip(engine, snap, clip_id, payload);
+                }
+            }
+        },
+    }
+}
+
 pub struct EditPageState {
     pub left_tab: usize, // 0=Media Pool, 1=Effects, 2=Index, 3=Sound Library, 4=Keyframes
     pub inspector_tab: usize, // 0=Video, 1=Audio, 2=Effects, 3=Transition, 4=Image, 5=File
@@ -129,6 +352,7 @@ pub struct EditPageState {
     pub monitor_volume: f32,
     pub preview: PreviewTexture,
     pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
+    dragging_item: Option<EditDragPayload>,
 }
 
 impl std::fmt::Debug for EditPageState {
@@ -166,6 +390,7 @@ impl EditPageState {
             monitor_volume: 0.85_f32,
             preview: PreviewTexture::default(),
             thumb_cache: HashMap::new(),
+            dragging_item: None,
         }
     }
 }
@@ -715,49 +940,161 @@ pub fn draw_edit_page(
                                 } else if state.left_tab == 4 {
                                     draw_keyframes_panel(ui, snap, engine);
                                 } else {
-                                    let draw_fx_card = |ui: &mut egui::Ui, label: &str, col: Color32, tag: &str| {
+                                    let mut draw_fx_card = |ui: &mut egui::Ui,
+                                                            label: &str,
+                                                            col: Color32,
+                                                            tag: &'static str,
+                                                            drag_kind: Option<EditDragKind>| {
                                         let w = (ui.available_width() - 4.0_f32).max(110.0_f32);
                                         let h = 24.0_f32;
-                                        let (cr, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+                                        let sense = if drag_kind.is_some() {
+                                            Sense::click_and_drag()
+                                        } else {
+                                            Sense::click()
+                                        };
+                                        let (cr, resp) = ui.allocate_exact_size(Vec2::new(w, h), sense);
+                                        let is_dragging_this = state
+                                            .dragging_item
+                                            .as_ref()
+                                            .is_some_and(|d| d.label == label && d.tag == tag);
+                                        if let Some(kind) = drag_kind {
+                                            if resp.drag_started() {
+                                                state.dragging_item = Some(EditDragPayload {
+                                                    kind,
+                                                    label: label.to_owned(),
+                                                    tag,
+                                                    color: col,
+                                                });
+                                            }
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                                            }
+                                        }
                                         let cp = ui.painter_at(cr);
                                         cp.rect_filled(cr, CornerRadius::same(3), theme::BG_PANEL_RAISED);
                                         cp.rect_stroke(
                                             cr,
                                             CornerRadius::same(3),
                                             Stroke::new(
-                                                if resp.hovered() { 1.3_f32 } else { 0.8_f32 },
-                                                if resp.hovered() { theme::ACCENT_RED } else { theme::BORDER },
+                                                if is_dragging_this || resp.hovered() {
+                                                    1.3_f32
+                                                } else {
+                                                    0.8_f32
+                                                },
+                                                if is_dragging_this {
+                                                    col
+                                                } else if resp.hovered() {
+                                                    theme::ACCENT_RED
+                                                } else {
+                                                    theme::BORDER
+                                                },
                                             ),
                                             StrokeKind::Inside,
                                         );
-                                        let thumb = Rect::from_min_size(cr.min + Vec2::new(2.0_f32, 2.0_f32), Vec2::new(24.0_f32, h - 4.0_f32));
-                                        cp.rect_filled(thumb, CornerRadius::same(2), Color32::from_rgb(16, 17, 21));
-                                        cp.rect_stroke(thumb, CornerRadius::same(2), Stroke::new(0.6_f32, col.gamma_multiply(0.55_f32)), StrokeKind::Inside);
-                                        cp.text(thumb.center(), Align2::CENTER_CENTER, tag, FontId::monospace(7.5_f32), col);
+                                        let thumb = Rect::from_min_size(
+                                            cr.min + Vec2::new(2.0_f32, 2.0_f32),
+                                            Vec2::new(24.0_f32, h - 4.0_f32),
+                                        );
+                                        cp.rect_filled(
+                                            thumb,
+                                            CornerRadius::same(2),
+                                            Color32::from_rgb(16, 17, 21),
+                                        );
+                                        cp.rect_stroke(
+                                            thumb,
+                                            CornerRadius::same(2),
+                                            Stroke::new(0.6_f32, col.gamma_multiply(0.55_f32)),
+                                            StrokeKind::Inside,
+                                        );
+                                        cp.text(
+                                            thumb.center(),
+                                            Align2::CENTER_CENTER,
+                                            tag,
+                                            FontId::monospace(7.5_f32),
+                                            col,
+                                        );
                                         let short: String = label.chars().take(22).collect();
                                         cp.text(
                                             Pos2::new(thumb.right() + 6.0_f32, cr.center().y),
                                             Align2::LEFT_CENTER,
                                             short,
                                             FontId::proportional(9.8_f32),
-                                            if resp.hovered() { Color32::WHITE } else { theme::TEXT_PRIMARY },
+                                            if resp.hovered() || is_dragging_this {
+                                                Color32::WHITE
+                                            } else {
+                                                theme::TEXT_PRIMARY
+                                            },
                                         );
-                                        resp.on_hover_text(label);
+                                        if drag_kind.is_some() {
+                                            resp.on_hover_text(format!(
+                                                "{label} (drag onto timeline clip or track)"
+                                            ));
+                                        } else {
+                                            resp.on_hover_text(label);
+                                        }
                                     };
 
                                     match state.left_tab {
                                         1 => {
-                                            type EditFxSection<'a> = (&'a str, &'a str, Color32, Vec<&'a str>);
+                                            type EditFxSection<'a> = (
+                                                &'a str,
+                                                &'static str,
+                                                Color32,
+                                                EditDragKind,
+                                                Vec<&'a str>,
+                                            );
                                             let sections: Vec<EditFxSection<'_>> = vec![
-                                                ("Video Transitions", "VT", theme::ACCENT_AMBER, vec!["Cross Dissolve", "Smooth Cut", "Dip to Color", "Non-Additive", "Blur Dissolve", "Edge Wipe", "Push Left", "Iris Circle", "Eye Iris", "Diamond Iris"]),
-                                                ("Audio Transitions", "AT", theme::ACCENT_GREEN, vec!["Cross Fade 0dB", "Cross Fade +3dB", "Cross Fade -3dB"]),
-                                                ("Titles", "Aa", theme::ACCENT_CYAN, vec!["Text", "Text+ Studio", "Lower Third", "Fade On Lower Third", "Flip Over", "Glass Title", "Gradient Outline", "Headline", "Scrolling Credits"]),
-                                                ("Subtitles", "CC", Color32::WHITE, vec!["Black on White", "Black on White Rounded", "Black on Yellow Shear", "Simple White", "Simple Yellow", "White on Blue Shear", "White on Red Rounded", "White with Shadow"]),
-                                                ("FX Blur", "FX", theme::ACCENT_CYAN, vec!["Box Blur", "CineFocus", "Directional Blur", "Gaussian Blur", "Lens Blur", "Mosaic Blur", "Radial Blur", "Zoom Blur"]),
-                                                ("FX Color", "CL", theme::ACCENT_ORANGE, vec!["Color Space Transform", "Chromatic Adaptation", "Color Compressor", "Contrast Pop", "Dehaze", "Despill", "False Color", "Gamut Limiter", "Gamut Mapping"]),
-                                                ("All FX Families", "RF", theme::ACCENT_ORANGE, nle_core::RESOLVE_FX_FAMILIES.to_vec()),
+                                                (
+                                                    "Video Transitions",
+                                                    "VT",
+                                                    theme::ACCENT_AMBER,
+                                                    EditDragKind::VideoTransition,
+                                                    vec!["Cross Dissolve", "Smooth Cut", "Dip to Color", "Non-Additive", "Blur Dissolve", "Edge Wipe", "Push Left", "Iris Circle", "Eye Iris", "Diamond Iris"],
+                                                ),
+                                                (
+                                                    "Audio Transitions",
+                                                    "AT",
+                                                    theme::ACCENT_GREEN,
+                                                    EditDragKind::AudioTransition,
+                                                    vec!["Cross Fade 0dB", "Cross Fade +3dB", "Cross Fade -3dB"],
+                                                ),
+                                                (
+                                                    "Titles",
+                                                    "Aa",
+                                                    theme::ACCENT_CYAN,
+                                                    EditDragKind::Title,
+                                                    vec!["Text", "Text+ Studio", "Lower Third", "Fade On Lower Third", "Flip Over", "Glass Title", "Gradient Outline", "Headline", "Scrolling Credits"],
+                                                ),
+                                                (
+                                                    "Subtitles",
+                                                    "CC",
+                                                    Color32::WHITE,
+                                                    EditDragKind::Subtitle,
+                                                    vec!["Black on White", "Black on White Rounded", "Black on Yellow Shear", "Simple White", "Simple Yellow", "White on Blue Shear", "White on Red Rounded", "White with Shadow"],
+                                                ),
+                                                (
+                                                    "FX Blur",
+                                                    "FX",
+                                                    theme::ACCENT_CYAN,
+                                                    EditDragKind::VideoFx,
+                                                    vec!["Box Blur", "CineFocus", "Directional Blur", "Gaussian Blur", "Lens Blur", "Mosaic Blur", "Radial Blur", "Zoom Blur"],
+                                                ),
+                                                (
+                                                    "FX Color",
+                                                    "CL",
+                                                    theme::ACCENT_ORANGE,
+                                                    EditDragKind::VideoFx,
+                                                    vec!["Color Space Transform", "Chromatic Adaptation", "Color Compressor", "Contrast Pop", "Dehaze", "Despill", "False Color", "Gamut Limiter", "Gamut Mapping"],
+                                                ),
+                                                (
+                                                    "All FX Families",
+                                                    "RF",
+                                                    theme::ACCENT_ORANGE,
+                                                    EditDragKind::VideoFx,
+                                                    nle_core::RESOLVE_FX_FAMILIES.to_vec(),
+                                                ),
                                             ];
-                                            for (title, tag, col, items) in sections {
+                                            for (title, tag, col, drag_kind, items) in sections {
                                                 egui::CollapsingHeader::new(
                                                     egui::RichText::new(title)
                                                         .strong()
@@ -767,7 +1104,7 @@ pub fn draw_edit_page(
                                                 .default_open(title == "Video Transitions" || title == "FX Blur")
                                                 .show(ui, |ui| {
                                                     for item in items {
-                                                        draw_fx_card(ui, item, col, tag);
+                                                        draw_fx_card(ui, item, col, tag, Some(drag_kind));
                                                         ui.add_space(2.0_f32);
                                                     }
                                                 });
@@ -784,7 +1121,7 @@ pub fn draw_edit_page(
                                                 for trk in &tl.tracks {
                                                     let tag = if trk.kind == TrackKind::Audio { "A" } else { "V" };
                                                     let col = if trk.kind == TrackKind::Audio { theme::ACCENT_GREEN } else { theme::CLIP_VIDEO_BLUE };
-                                                    draw_fx_card(ui, &format!("{} ({} clips)", trk.name, trk.clips.len()), col, tag);
+                                                    draw_fx_card(ui, &format!("{} ({} clips)", trk.name, trk.clips.len()), col, tag, None);
                                                     ui.add_space(2.0_f32);
                                                 }
                                             });
@@ -796,7 +1133,7 @@ pub fn draw_edit_page(
                                             .default_open(true)
                                             .show(ui, |ui| {
                                                 for mk in &tl.markers {
-                                                    draw_fx_card(ui, &format!("{} · {}f", mk.label, mk.frame), theme::ACCENT_CYAN, "M");
+                                                    draw_fx_card(ui, &format!("{} · {}f", mk.label, mk.frame), theme::ACCENT_CYAN, "M", None);
                                                     ui.add_space(2.0_f32);
                                                 }
                                                 if tl.markers.is_empty() {
@@ -806,13 +1143,13 @@ pub fn draw_edit_page(
                                         }
                                         3 => {
                                             for fx in nle_core::FAIRLIGHT_FX_CATALOG {
-                                                draw_fx_card(ui, fx, theme::ACCENT_GREEN, "AF");
+                                                draw_fx_card(ui, fx, theme::ACCENT_GREEN, "AF", Some(EditDragKind::AudioFx));
                                                 ui.add_space(2.0_f32);
                                             }
                                         }
                                         _ => {
-                                            draw_fx_card(ui, "Add Keyframe", theme::ACCENT_AMBER, "KF");
-                                            draw_fx_card(ui, "Remove Keyframe", theme::ACCENT_RED, "KF");
+                                            draw_fx_card(ui, "Add Keyframe", theme::ACCENT_AMBER, "KF", None);
+                                            draw_fx_card(ui, "Remove Keyframe", theme::ACCENT_RED, "KF", None);
                                         }
                                     }
                                 }
@@ -1695,6 +2032,13 @@ pub fn draw_edit_page(
                 let mut new_thumbs_this_frame = 0_usize;
                 let mut video_idx = 0_usize;
                 let mut audio_idx = 0_usize;
+                let active_drag = state.dragging_item.clone();
+                let drag_ptr = if active_drag.is_some() {
+                    ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()))
+                } else {
+                    None
+                };
+                let mut drop_target: Option<EditDropTarget> = None;
 
                 for (ti, track) in tl.tracks.iter().enumerate() {
                     let kind_num = match track.kind {
@@ -1860,6 +2204,7 @@ pub fn draw_edit_page(
                         ],
                         Stroke::new(1.0_f32, theme::BORDER),
                     );
+                    let mut clip_hit_on_track = false;
 
                     for clip in &track.clips {
                         let x0 = lane_left + (clip.start_frame as f32 / total_frames) * lane_w;
@@ -2080,6 +2425,33 @@ pub fn draw_edit_page(
                                 StrokeKind::Inside,
                             );
                         }
+                        if let (Some(drag), Some(pos)) = (&active_drag, drag_ptr)
+                            && !track.locked
+                            && crect.contains(pos)
+                        {
+                            clip_hit_on_track = true;
+                            let ratio = ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
+                            let drop_frame = (ratio * total_frames).round() as i64;
+                            p.rect_filled(
+                                crect,
+                                CornerRadius::same(2),
+                                drag.color.gamma_multiply(0.18_f32),
+                            );
+                            p.rect_stroke(
+                                crect,
+                                CornerRadius::same(2),
+                                Stroke::new(2.0_f32, drag.color),
+                                StrokeKind::Inside,
+                            );
+                            drop_target = Some(EditDropTarget::Clip {
+                                clip_id: clip.id,
+                                track_id: track.id,
+                                track_kind: track.kind,
+                                clip_start: clip.start_frame,
+                                clip_duration: clip.duration_frames,
+                                drop_frame,
+                            });
+                        }
                         let cresp = ui.interact(
                             crect,
                             ui.id().with(("edit_clip", clip.id)),
@@ -2099,13 +2471,49 @@ pub fn draw_edit_page(
                                 clicked_clip = Some(clip.id);
                             }
                         }
-                        if cresp.dragged() && !track.locked {
+                        if cresp.dragged() && !track.locked && active_drag.is_none() {
                             let df = (cresp.drag_delta().x / lane_w) * total_frames;
                             let raw_start = (clip.start_frame + df.round() as i64).max(0);
                             let snapped = engine.snap_frame(raw_start, 4);
                             if snapped != clip.start_frame {
                                 move_op = Some((clip.id, snapped));
                             }
+                        }
+                    }
+                    if !clip_hit_on_track
+                        && let (Some(drag), Some(pos)) = (&active_drag, drag_ptr)
+                        && !track.locked
+                    {
+                        let lane_rect = Rect::from_min_size(
+                            Pos2::new(lane_left, ry + 1.0_f32),
+                            Vec2::new(lane_w, (row_h - 2.0_f32).max(4.0_f32)),
+                        );
+                        if lane_rect.contains(pos) {
+                            let ratio = ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
+                            let drop_frame = (ratio * total_frames).round() as i64;
+                            p.rect_filled(
+                                lane_rect,
+                                CornerRadius::same(2),
+                                drag.color.gamma_multiply(0.09_f32),
+                            );
+                            p.rect_stroke(
+                                lane_rect,
+                                CornerRadius::same(2),
+                                Stroke::new(1.5_f32, drag.color),
+                                StrokeKind::Inside,
+                            );
+                            p.line_segment(
+                                [
+                                    Pos2::new(pos.x, lane_rect.top()),
+                                    Pos2::new(pos.x, lane_rect.bottom()),
+                                ],
+                                Stroke::new(1.5_f32, drag.color),
+                            );
+                            drop_target = Some(EditDropTarget::Track {
+                                track_id: track.id,
+                                track_kind: track.kind,
+                                drop_frame,
+                            });
                         }
                     }
                 }
@@ -2167,6 +2575,70 @@ pub fn draw_edit_page(
                 }
                 if let Some((cid, new_start)) = move_op {
                     engine.move_clip(cid, new_start, None);
+                }
+                if let Some(drag) = active_drag {
+                    let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    let released = ui.input(|i| i.pointer.any_released());
+                    if cancel {
+                        state.dragging_item = None;
+                    } else if released {
+                        if let Some(target) = drop_target {
+                            apply_edit_drop(engine, snap, &drag, target);
+                        }
+                        state.dragging_item = None;
+                    } else if let Some(pos) = drag_ptr {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::new("edit_fx_drag_preview"),
+                        ));
+                        let tag_font = FontId::monospace(8.0_f32);
+                        let lbl_font = FontId::proportional(10.0_f32);
+                        let short: String = drag.label.chars().take(28).collect();
+                        let lbl_w = overlay
+                            .layout_no_wrap(short.clone(), lbl_font.clone(), Color32::WHITE)
+                            .size()
+                            .x;
+                        let pill_w = (36.0_f32 + lbl_w).clamp(80.0_f32, 240.0_f32);
+                        let pill_rect = Rect::from_min_size(
+                            pos + Vec2::new(12.0_f32, -10.0_f32),
+                            Vec2::new(pill_w, 22.0_f32),
+                        );
+                        overlay.rect_filled(
+                            pill_rect,
+                            CornerRadius::same(4),
+                            Color32::from_rgba_unmultiplied(18, 20, 26, 235),
+                        );
+                        overlay.rect_stroke(
+                            pill_rect,
+                            CornerRadius::same(4),
+                            Stroke::new(1.5_f32, drag.color),
+                            StrokeKind::Inside,
+                        );
+                        let badge = Rect::from_min_size(
+                            pill_rect.min + Vec2::new(3.0_f32, 3.0_f32),
+                            Vec2::new(22.0_f32, 16.0_f32),
+                        );
+                        overlay.rect_filled(
+                            badge,
+                            CornerRadius::same(2),
+                            drag.color.gamma_multiply(0.22_f32),
+                        );
+                        overlay.text(
+                            badge.center(),
+                            Align2::CENTER_CENTER,
+                            drag.tag,
+                            tag_font,
+                            drag.color,
+                        );
+                        overlay.text(
+                            Pos2::new(badge.right() + 6.0_f32, pill_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            short,
+                            lbl_font,
+                            Color32::WHITE,
+                        );
+                    }
                 }
             },
         );
