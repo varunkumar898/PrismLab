@@ -570,11 +570,15 @@ impl StudioApp {
             self.report_state.location = snap.active_page.label().to_owned();
         }
         let mut open = self.report_state.open;
+        let screen = ctx.screen_rect().size();
+        let modal_w = (screen.x * 0.45_f32).clamp(360.0_f32, 640.0_f32);
+        let modal_h = (screen.y * 0.35_f32).clamp(240.0_f32, 380.0_f32);
         egui::Window::new("Report Issue / Feedback")
             .open(&mut open)
             .collapsible(false)
-            .resizable(true)
-            .default_width(440.0_f32)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::Vec2::new(modal_w, modal_h))
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new("Submit bugs, crashes, or feedback straight to GitHub Issues.")
