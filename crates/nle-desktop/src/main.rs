@@ -584,7 +584,16 @@ impl eframe::App for StudioApp {
         }
         let snap_before = self.engine.snapshot();
         if snap_before.playing {
-            self.engine.poll_playback(elapsed);
+            // Zoom-sensitive precision playback: slowing down smoothly when zoomed in
+            // on Cut/Edit makes tracking and frame-accurate cutting effortless.
+            let active_zoom = match snap_before.active_page {
+                Page::Cut => self.cut_state.timeline_zoom,
+                Page::Edit => self.edit_state.timeline_zoom,
+                _ => 1.0_f32,
+            };
+            let zoom_factor = active_zoom.max(1.0_f32).sqrt().clamp(1.0_f32, 4.0_f32);
+            let scaled_elapsed = elapsed.div_f32(zoom_factor);
+            self.engine.poll_playback(scaled_elapsed);
             ctx.request_repaint_after(Duration::from_millis(16));
         }
 

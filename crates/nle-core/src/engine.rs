@@ -1425,8 +1425,19 @@ impl EditorEngine {
         if !needed_assets.contains(&asset_id) {
             needed_assets.push(asset_id);
         }
-        for aid in needed_assets {
-            self.ensure_asset_audio_cached(aid);
+        // Only mix assets already decoded in memory so pressing Play never blocks the UI thread.
+        // Uncached assets are warmed asynchronously and join playback on the next start/seek.
+        let has_cached_audio = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .flat_map(|t| t.clips.iter())
+            .filter_map(|c| c.asset_id)
+            .any(|aid| self.audio_cache.contains_key(&aid));
+        if !has_cached_audio {
+            return;
         }
         let mut mix = crate::audio::mix_timeline_audio(&self.project, &self.audio_cache, 48_000, 2);
         crate::audio::apply_monitor_gain(&mut mix, self.monitor_volume, self.dim_audio);
@@ -3468,13 +3479,42 @@ impl EditorEngine {
         let mut right_by_original: HashMap<u64, u64> = HashMap::new();
         let mut original_by_right: HashMap<u64, u64> = HashMap::new();
 
+        // If a specific clip is selected and straddles the playhead on an unlocked track,
+        // split ONLY that clip (and its linked A/V partner) instead of cutting every track.
+        let target_ids: Option<std::collections::HashSet<u64>> =
+            self.selected_clip_id.and_then(|sel_id| {
+                let mut sel_clip = None;
+                for track in &self.project.timeline.tracks {
+                    if track.locked {
+                        continue;
+                    }
+                    if let Some(c) = track
+                        .clips
+                        .iter()
+                        .find(|c| c.id == sel_id && ph > c.start_frame && ph < c.end_frame())
+                    {
+                        sel_clip = Some((c.id, c.linked_clip_id));
+                        break;
+                    }
+                }
+                sel_clip.map(|(id, linked)| {
+                    let mut set = std::collections::HashSet::new();
+                    set.insert(id);
+                    if let Some(lid) = linked {
+                        set.insert(lid);
+                    }
+                    set
+                })
+            });
+
         for track in &mut self.project.timeline.tracks {
             if track.locked {
                 continue;
             }
             let mut updated = Vec::with_capacity(track.clips.len() + 1);
             for clip in track.clips.drain(..) {
-                if ph > clip.start_frame && ph < clip.end_frame() {
+                let targeted = target_ids.as_ref().is_none_or(|ids| ids.contains(&clip.id));
+                if targeted && ph > clip.start_frame && ph < clip.end_frame() {
                     let left_dur = ph - clip.start_frame;
                     let right_dur = clip.duration_frames - left_dur;
                     let original_id = clip.id;

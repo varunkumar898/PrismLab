@@ -53,7 +53,14 @@ fn write_worker_bundle(
     fs::write(bundle.join("manifest.json"), manifest_json)?;
     if copy_worker {
         let source = PathBuf::from(env!("CARGO_BIN_EXE_prismlab-sample-plugin"));
-        fs::copy(&source, bundle.join(sample_worker_filename()))?;
+        let dest = bundle.join(sample_worker_filename());
+        // Hard-link avoids opening a writable fd on the executable, preventing Linux ETXTBSY
+        // races when parallel tests spawn child processes concurrently.
+        if fs::hard_link(&source, &dest).is_err() {
+            let tmp = bundle.join(format!("{}.tmp", sample_worker_filename()));
+            fs::copy(&source, &tmp)?;
+            fs::rename(&tmp, &dest)?;
+        }
     }
     Ok(bundle)
 }
