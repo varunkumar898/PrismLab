@@ -819,7 +819,7 @@ pub fn draw_cut_page(
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
-                let (pw, ph) = engine.preview_dimensions(1920, 1080);
+                let (pw, ph) = engine.preview_dimensions(960, 540);
                 let frame_img = engine.preview_frame(pw, ph);
                 state.preview.paint_with_source(
                     ui,

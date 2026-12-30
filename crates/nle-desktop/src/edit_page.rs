@@ -150,18 +150,35 @@ enum EditDropTarget {
 }
 
 fn node_params_for_fx(label: &str) -> NodeGraphParams {
-    if label.contains("Blur") {
-        NodeGraphParams::Blur { radius: 4.0_f32 }
-    } else if label.contains("Color")
-        || label.contains("Contrast")
-        || label.contains("Dehaze")
-        || label.contains("Gamut")
-        || label.contains("Chromatic")
-        || label.contains("Despill")
+    let lower = label.to_ascii_lowercase();
+    if lower.contains("blur") || lower.contains("cinefocus") {
+        NodeGraphParams::Blur { radius: 6.0_f32 }
+    } else if lower.contains("contrast") {
+        NodeGraphParams::ColorCorrect {
+            lift: -0.04_f32,
+            gamma: 0.0_f32,
+            gain: 1.15_f32,
+            saturation: 1.08_f32,
+        }
+    } else if lower.contains("dehaze") {
+        NodeGraphParams::ColorCorrect {
+            lift: -0.06_f32,
+            gamma: 0.05_f32,
+            gain: 1.12_f32,
+            saturation: 1.15_f32,
+        }
+    } else if lower.contains("color")
+        || lower.contains("gamut")
+        || lower.contains("chromatic")
+        || lower.contains("despill")
+        || lower.contains("glow")
+        || lower.contains("haze")
+        || lower.contains("light")
+        || lower.contains("flare")
     {
         NodeGraphParams::ColorCorrect {
             lift: 0.0_f32,
-            gamma: 1.0_f32,
+            gamma: 0.0_f32,
             gain: 1.0_f32,
             saturation: 1.0_f32,
         }
@@ -1231,7 +1248,7 @@ pub fn draw_edit_page(
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, scr_h), Sense::hover());
                 let p = ui.painter_at(rect);
                 p.rect_filled(rect, CornerRadius::ZERO, theme::BG_VIEWER);
-                let (pw, ph) = engine.preview_dimensions(1920, 1080);
+                let (pw, ph) = engine.preview_dimensions(960, 540);
                 let frame_img = engine.preview_frame(pw, ph);
                 state.preview.paint_with_source(
                     ui,

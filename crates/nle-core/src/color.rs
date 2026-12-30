@@ -947,16 +947,17 @@ impl ColorPipeline {
         [out[0], out[1], out[2], rgba[3]]
     }
 
-    /// Applies the pipeline to an entire RGBA image.
+    /// Applies the pipeline to an entire RGBA image using parallel workers.
     pub fn process_image(&self, image: &RgbaImage) -> RgbaImage {
         if self.is_identity() {
             return image.clone();
         }
+        use rayon::prelude::*;
         let mut out = image.clone();
-        for px in out.data.chunks_exact_mut(4) {
+        out.data.par_chunks_exact_mut(4).for_each(|px| {
             let mapped = self.process_pixel([px[0], px[1], px[2], px[3]]);
             px.copy_from_slice(&mapped);
-        }
+        });
         out
     }
 }

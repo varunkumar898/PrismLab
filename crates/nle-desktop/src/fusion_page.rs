@@ -89,12 +89,10 @@ impl FusionPageState {
     fn evaluate_if_needed(
         &mut self,
         graph: &NodeGraph,
-        engine: &mut EditorEngine,
+        base: &RgbaImage,
         revision: u64,
         frame: i64,
     ) -> RgbaImage {
-        let (pw, ph) = engine.preview_dimensions(1920, 1080);
-        let base = engine.preview_frame(pw, ph);
         let fp = graph.fingerprint();
         let fresh = self.eval_cache.as_ref().is_some_and(|cache| {
             cache.graph_fp == fp && cache.revision == revision && cache.frame == frame
@@ -102,7 +100,7 @@ impl FusionPageState {
         if fresh && let Some(cache) = &self.eval_cache {
             return cache.output.clone();
         }
-        let (output, status, ok) = match graph.to_exec_graph().evaluate(&base, frame) {
+        let (output, status, ok) = match graph.to_exec_graph().evaluate(base, frame) {
             Ok(image) => {
                 let order = graph
                     .to_exec_graph()
@@ -509,9 +507,10 @@ pub fn draw_fusion_page(
                 let vw = (center_w - 6.0_f32) * 0.5_f32;
                 let frame_idx = snap.project.timeline.playhead_frame;
                 let total_f = snap.project.timeline.total_duration_frames().max(44);
-                let (pw, ph) = engine.preview_dimensions(1920, 1080);
+                let (pw, ph) = engine.preview_dimensions(960, 540);
                 let input_img = engine.preview_frame(pw, ph);
-                let output_img = state.evaluate_if_needed(graph, engine, snap.revision, frame_idx);
+                let output_img =
+                    state.evaluate_if_needed(graph, &input_img, snap.revision, frame_idx);
                 let graph_fp = graph.fingerprint();
                 let (eval_status, eval_ok) = state
                     .eval_cache
