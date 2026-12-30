@@ -354,7 +354,7 @@ impl Lut3d {
         }
     }
 
-    /// Parses an Adobe/Resolve-style `.cube` file (1D or 3D), enforcing size and numeric limits.
+    /// Parses a standard `.cube` file (1D or 3D), enforcing size and numeric limits.
     pub fn parse_cube(text: &str) -> Result<Self, ColorError> {
         if text.len() > MAX_LUT_FILE_BYTES {
             return Err(ColorError::LutTooLarge {
@@ -974,4 +974,212 @@ pub fn parse_ocio_config(text: &str) -> Result<OcioConfigInfo, ColorError> {
     let lower = text.to_ascii_lowercase();
     info.is_aces = lower.contains("acescg") || lower.contains("aces_") || lower.contains("aces 1");
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx_eq(a: [f32; 3], b: [f32; 3], eps: f32) -> bool {
+        (a[0] - b[0]).abs() <= eps && (a[1] - b[1]).abs() <= eps && (a[2] - b[2]).abs() <= eps
+    }
+
+    #[test]
+    fn cube_identity_lut_preserves_values() -> Result<(), ColorError> {
+        let cube = "\
+# Identity 2x2x2 cube
+TITLE \"Identity 2\"
+DOMAIN_MIN 0.0 0.0 0.0
+DOMAIN_MAX 1.0 1.0 1.0
+LUT_3D_SIZE 2
+0.0 0.0 0.0
+1.0 0.0 0.0
+0.0 1.0 0.0
+1.0 1.0 0.0
+0.0 0.0 1.0
+1.0 0.0 1.0
+0.0 1.0 1.0
+1.0 1.0 1.0
+";
+        let lut = Lut3d::parse_cube(cube)?;
+        assert_eq!(lut.title, "Identity 2");
+        assert_eq!(lut.size, 2);
+        assert_eq!(lut.data.len(), 8);
+
+        for sample in [
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.25, 0.5, 0.75],
+            [0.5, 0.5, 0.5],
+        ] {
+            let out = lut.apply_rgb(sample);
+            assert!(
+                approx_eq(out, sample, 1e-5),
+                "expected {sample:?}, got {out:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cube_inverted_lut_inverts_values() -> Result<(), ColorError> {
+        let cube = "\
+TITLE \"Invert 2\"
+LUT_3D_SIZE 2
+1.0 1.0 1.0
+0.0 1.0 1.0
+1.0 0.0 1.0
+0.0 0.0 1.0
+1.0 1.0 0.0
+0.0 1.0 0.0
+1.0 0.0 0.0
+0.0 0.0 0.0
+";
+        let lut = Lut3d::parse_cube(cube)?;
+        assert_eq!(lut.title, "Invert 2");
+        assert_eq!(lut.size, 2);
+
+        let cases = [
+            ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ([1.0, 1.0, 1.0], [0.0, 0.0, 0.0]),
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 1.0]),
+            ([0.2, 0.5, 0.8], [0.8, 0.5, 0.2]),
+        ];
+        for (input, expected) in cases {
+            let out = lut.apply_rgb(input);
+            assert!(
+                approx_eq(out, expected, 1e-5),
+                "input {input:?}: expected {expected:?}, got {out:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cube_1d_inverted_and_custom_domain() -> Result<(), ColorError> {
+        let cube_1d = "\
+TITLE \"Invert 1D\"
+LUT_1D_SIZE 2
+1.0 1.0 1.0
+0.0 0.0 0.0
+";
+        let lut_1d = Lut3d::parse_cube(cube_1d)?;
+        assert_eq!(lut_1d.size, 33);
+        assert!(approx_eq(
+            lut_1d.apply_rgb([0.25, 0.5, 0.75]),
+            [0.75, 0.5, 0.25],
+            1e-4
+        ));
+
+        let custom_domain = "\
+LUT_3D_SIZE 2
+DOMAIN_MIN 0.5 0.5 0.5
+DOMAIN_MAX 1.0 1.0 1.0
+0.0 0.0 0.0
+1.0 0.0 0.0
+0.0 1.0 0.0
+1.0 1.0 0.0
+0.0 0.0 1.0
+1.0 0.0 1.0
+0.0 1.0 1.0
+1.0 1.0 1.0
+";
+        let lut_dom = Lut3d::parse_cube(custom_domain)?;
+        assert!(approx_eq(
+            lut_dom.apply_rgb([0.5, 0.5, 0.5]),
+            [0.0, 0.0, 0.0],
+            1e-5
+        ));
+        assert!(approx_eq(
+            lut_dom.apply_rgb([0.75, 0.5, 1.0]),
+            [0.5, 0.0, 1.0],
+            1e-5
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn cube_rejects_malformed_inputs() {
+        assert!(Lut3d::parse_cube("0.0 0.0 0.0\n").is_err());
+        assert!(Lut3d::parse_cube("LUT_3D_SIZE 2\n0.0 0.0 0.0\n").is_err());
+        assert!(
+            Lut3d::parse_cube(
+                "LUT_3D_SIZE 2\nDOMAIN_MIN 1.0 0.0 0.0\nDOMAIN_MAX 0.5 1.0 1.0\n\
+                 0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn three_dl_identity_and_inverted() -> Result<(), ColorError> {
+        let id_3dl = "\
+3DMESH
+# 12-bit identity 2x2x2
+0 0 0
+4095 0 0
+0 4095 0
+4095 4095 0
+0 0 4095
+4095 0 4095
+0 4095 4095
+4095 4095 4095
+";
+        let id_lut = Lut3d::parse_3dl(id_3dl)?;
+        assert_eq!(id_lut.size, 2);
+        assert!(approx_eq(
+            id_lut.apply_rgb([0.25, 0.5, 0.75]),
+            [0.25, 0.5, 0.75],
+            1e-5
+        ));
+
+        let inv_3dl = "\
+3DLUTCONFIG
+4095 4095 4095
+0 4095 4095
+4095 0 4095
+0 0 4095
+4095 4095 0
+0 4095 0
+4095 0 0
+0 0 0
+";
+        let inv_lut = Lut3d::parse_3dl(inv_3dl)?;
+        assert_eq!(inv_lut.size, 2);
+        assert!(approx_eq(
+            inv_lut.apply_rgb([0.0, 0.25, 1.0]),
+            [1.0, 0.75, 0.0],
+            1e-5
+        ));
+
+        assert!(Lut3d::parse_3dl("0 0 0\n1 1 1\n").is_err());
+        assert!(Lut3d::parse_3dl("0 0 0\n".repeat(9).as_str()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_applies_inverted_lut_and_preserves_alpha() -> Result<(), ColorError> {
+        let inv_cube = "\
+LUT_3D_SIZE 2
+1.0 1.0 1.0
+0.0 1.0 1.0
+1.0 0.0 1.0
+0.0 0.0 1.0
+1.0 1.0 0.0
+0.0 1.0 0.0
+1.0 0.0 0.0
+0.0 0.0 0.0
+";
+        let pipeline = ColorPipeline {
+            working_space: WorkingSpace::LinearRec709,
+            grade: ColorGrade::default(),
+            lut: Some(Lut3d::parse_cube(inv_cube)?),
+        };
+        let out = pipeline.process_pixel([0, 255, 0, 128]);
+        assert_eq!(out, [255, 0, 255, 128]);
+        Ok(())
+    }
 }

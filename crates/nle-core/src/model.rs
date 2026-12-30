@@ -569,6 +569,74 @@ pub struct Clip {
     pub node_graph: Option<ClipNodeGraph>,
 }
 
+/// Interpolation mode used between adjacent keyframes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeyframeInterp {
+    Hold,
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Bezier,
+}
+
+/// Evaluates normalized progress `t` in `[0.0, 1.0]` using `interp`.
+/// Non-finite `NaN` inputs return `0.0`; values outside `[0.0, 1.0]` are clamped.
+#[must_use]
+pub fn eval_interp(t: f32, interp: KeyframeInterp) -> f32 {
+    if t.is_nan() {
+        return 0.0;
+    }
+    let u = t.clamp(0.0, 1.0);
+    match interp {
+        KeyframeInterp::Hold => {
+            if u < 1.0 {
+                0.0
+            } else {
+                1.0
+            }
+        }
+        KeyframeInterp::Linear => u,
+        KeyframeInterp::EaseIn => u * u * u,
+        KeyframeInterp::EaseOut => {
+            let inv = 1.0 - u;
+            1.0 - inv * inv * inv
+        }
+        KeyframeInterp::EaseInOut => u * u * (3.0 - 2.0 * u),
+        KeyframeInterp::Bezier => eval_cubic_bezier_y(u, 0.42, 0.0, 0.58, 1.0),
+    }
+}
+
+/// Evaluates `y` on the cubic Bezier curve `[(0,0), (x1,y1), (x2,y2), (1,1)]` at `x = target_x`.
+fn eval_cubic_bezier_y(target_x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if target_x <= 0.0 {
+        return 0.0;
+    }
+    if target_x >= 1.0 {
+        return 1.0;
+    }
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    let mut s = target_x;
+    for _ in 0..16 {
+        s = 0.5 * (lo + hi);
+        let x = cubic_bezier_sample(s, x1, x2);
+        if x < target_x {
+            lo = s;
+        } else {
+            hi = s;
+        }
+    }
+    cubic_bezier_sample(s, y1, y2).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn cubic_bezier_sample(s: f32, p1: f32, p2: f32) -> f32 {
+    let inv = 1.0 - s;
+    3.0 * inv * inv * s * p1 + 3.0 * inv * s * s * p2 + s * s * s
+}
+
 /// Animatable clip parameters stored in [`Clip::keyframes`] as `(param_key, clip_local_frame, value)`.
 pub const KEYFRAME_PARAMS: [(&str, &str); 10] = [
     ("pos_x", "Pos X"),
@@ -604,11 +672,24 @@ impl Clip {
             .map(|(_, _, v)| *v)
     }
 
-    /// Evaluates keyframes at the given clip-local frame for a specific parameter.
+    /// Evaluates keyframes at the given clip-local frame for a specific parameter using linear interpolation.
     /// Returns the keyframe value at `frame`, clamped to first/last keyframe values.
     /// If no keyframes exist for this parameter, returns 0.0.
     #[must_use]
     pub fn eval_parameter(&self, param: &str, frame: i64) -> f32 {
+        self.eval_parameter_with_interp(param, frame, KeyframeInterp::Linear)
+    }
+
+    /// Evaluates keyframes at the given clip-local frame for a specific parameter using `interp`.
+    /// Returns the keyframe value at `frame`, clamped to first/last keyframe values.
+    /// If no keyframes exist for this parameter, returns 0.0.
+    #[must_use]
+    pub fn eval_parameter_with_interp(
+        &self,
+        param: &str,
+        frame: i64,
+        interp: KeyframeInterp,
+    ) -> f32 {
         let mut keys: Vec<(i64, f32)> = self
             .keyframes
             .iter()
@@ -639,7 +720,8 @@ impl Clip {
                     return v1;
                 }
                 let t = (frame - f0) as f32 / (f1 - f0) as f32;
-                return v0 + (v1 - v0) * t;
+                let eased = eval_interp(t, interp);
+                return v0 + (v1 - v0) * eased;
             }
         }
         0.0
@@ -1507,6 +1589,89 @@ mod tests {
         );
         assert!(legacy.timeline.tracks[0].clips[0].node_graph.is_none());
         assert!(!migrate_project(&mut legacy));
+        Ok(())
+    }
+
+    #[test]
+    fn step3_keyframe_interp_curves_serde_and_zoom_opacity_parity()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let approx = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+        // Endpoints and NaN/clamping safety for all modes.
+        let all_modes = [
+            KeyframeInterp::Hold,
+            KeyframeInterp::Linear,
+            KeyframeInterp::EaseIn,
+            KeyframeInterp::EaseOut,
+            KeyframeInterp::EaseInOut,
+            KeyframeInterp::Bezier,
+        ];
+        for mode in all_modes {
+            assert!(approx(eval_interp(-0.5, mode), 0.0));
+            assert!(approx(eval_interp(0.0, mode), 0.0));
+            assert!(approx(eval_interp(1.0, mode), 1.0));
+            assert!(approx(eval_interp(1.5, mode), 1.0));
+            assert!(approx(eval_interp(f32::NAN, mode), 0.0));
+
+            let json = serde_json::to_string(&mode)?;
+            let back: KeyframeInterp = serde_json::from_str(&json)?;
+            assert_eq!(back, mode);
+        }
+
+        // #[serde(default)] defaults to Linear when omitted.
+        #[derive(Deserialize)]
+        struct InterpHolder {
+            #[serde(default)]
+            interp: KeyframeInterp,
+        }
+        let holder: InterpHolder = serde_json::from_str("{}")?;
+        assert_eq!(holder.interp, KeyframeInterp::Linear);
+
+        // Curve shapes at interior points.
+        assert!(approx(eval_interp(0.5, KeyframeInterp::Hold), 0.0));
+        assert!(approx(eval_interp(0.99, KeyframeInterp::Hold), 0.0));
+        assert!(approx(eval_interp(0.5, KeyframeInterp::Linear), 0.5));
+        assert!(approx(eval_interp(0.5, KeyframeInterp::EaseIn), 0.125));
+        assert!(approx(eval_interp(0.5, KeyframeInterp::EaseOut), 0.875));
+        assert!(approx(eval_interp(0.5, KeyframeInterp::EaseInOut), 0.5));
+        assert!(eval_interp(0.25, KeyframeInterp::EaseInOut) < 0.25);
+        assert!(eval_interp(0.75, KeyframeInterp::EaseInOut) > 0.75);
+        assert!(approx(eval_interp(0.5, KeyframeInterp::Bezier), 0.5));
+        assert!(eval_interp(0.25, KeyframeInterp::Bezier) < 0.25);
+        assert!(eval_interp(0.75, KeyframeInterp::Bezier) > 0.75);
+
+        // Zoom (scale_x/scale_y) and Opacity parity between eval_transform and eval_parameter*.
+        let mut clip = sample_clip();
+        clip.keyframes = vec![
+            ("scale_x".to_owned(), 0, 1.0),
+            ("scale_x".to_owned(), 100, 2.0),
+            ("scale_y".to_owned(), 0, 1.0),
+            ("scale_y".to_owned(), 100, 2.0),
+            ("opacity".to_owned(), 0, 0.2),
+            ("opacity".to_owned(), 100, 1.0),
+        ];
+        for frame in [-10_i64, 0, 25, 50, 75, 100, 120] {
+            let tr = clip.eval_transform(frame);
+            assert!(approx(tr.scale_x, clip.eval_parameter("scale_x", frame)));
+            assert!(approx(tr.scale_y, clip.eval_parameter("scale_y", frame)));
+            assert!(approx(tr.opacity, clip.eval_parameter("opacity", frame)));
+            assert!(approx(
+                tr.scale_x,
+                clip.eval_parameter_with_interp("scale_x", frame, KeyframeInterp::Linear)
+            ));
+            assert!(approx(
+                tr.opacity,
+                clip.eval_parameter_with_interp("opacity", frame, KeyframeInterp::Linear)
+            ));
+        }
+        assert!(approx(
+            clip.eval_parameter_with_interp("scale_x", 50, KeyframeInterp::Hold),
+            1.0
+        ));
+        assert!(approx(
+            clip.eval_parameter_with_interp("opacity", 50, KeyframeInterp::EaseIn),
+            0.2 + 0.8 * 0.125
+        ));
         Ok(())
     }
 }

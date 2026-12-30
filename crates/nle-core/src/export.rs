@@ -592,6 +592,39 @@ fn overlay(dst: &mut RgbaImage, src: &RgbaImage, opacity: f32) {
     }
 }
 
+fn blend_channel(dst: f32, src: f32, mode: crate::model::CompositeMode) -> f32 {
+    use crate::model::CompositeMode;
+    let d = dst.clamp(0.0, 1.0);
+    let s = src.clamp(0.0, 1.0);
+    match mode {
+        CompositeMode::Normal => s,
+        CompositeMode::Add => (d + s).min(1.0),
+        CompositeMode::Multiply => d * s,
+        CompositeMode::Screen => 1.0 - (1.0 - d) * (1.0 - s),
+        CompositeMode::Overlay => {
+            if d < 0.5 {
+                2.0 * d * s
+            } else {
+                1.0 - 2.0 * (1.0 - d) * (1.0 - s)
+            }
+        }
+        CompositeMode::Darken => d.min(s),
+        CompositeMode::Lighten => d.max(s),
+        CompositeMode::SoftLight => {
+            if s <= 0.5 {
+                d - (1.0 - 2.0 * s) * d * (1.0 - d)
+            } else {
+                let g = if d <= 0.25 {
+                    ((16.0 * d - 12.0) * d + 4.0) * d
+                } else {
+                    d.sqrt()
+                };
+                d + (2.0 * s - 1.0) * (g - d)
+            }
+        }
+    }
+}
+
 fn is_identity_transform(tr: &crate::model::ClipTransform) -> bool {
     tr.pos_x.abs() < 1e-4
         && tr.pos_y.abs() < 1e-4
@@ -602,6 +635,9 @@ fn is_identity_transform(tr: &crate::model::ClipTransform) -> bool {
         && tr.crop_right.abs() < 1e-4
         && tr.crop_top.abs() < 1e-4
         && tr.crop_bottom.abs() < 1e-4
+        && !tr.flip_x
+        && !tr.flip_y
+        && tr.composite_mode == crate::model::CompositeMode::Normal
 }
 
 fn overlay_transformed(
@@ -641,8 +677,14 @@ fn overlay_transformed(
             let dx = x as f32 - cx - tx;
             let rx = dx * cos_a + dy * sin_a;
             let ry = -dx * sin_a + dy * cos_a;
-            let sx = rx / sx_scale + scx;
-            let sy = ry / sy_scale + scy;
+            let mut sx = rx / sx_scale + scx;
+            let mut sy = ry / sy_scale + scy;
+            if tr.flip_x {
+                sx = src.width as f32 - 1.0 - sx;
+            }
+            if tr.flip_y {
+                sy = src.height as f32 - 1.0 - sy;
+            }
             if sx < 0.0 || sy < 0.0 || sx >= src.width as f32 || sy >= src.height as f32 {
                 continue;
             }
@@ -655,11 +697,19 @@ fn overlay_transformed(
             let b = dst.pixel(x, y);
             let alpha = (f32::from(f[3]) / 255.0) * alpha_mul;
             let mut px = [0_u8; 4];
-            for c in 0..4 {
-                px[c] = (f32::from(f[c]) * alpha + f32::from(b[c]) * (1.0 - alpha))
+            for c in 0..3 {
+                let blended = blend_channel(
+                    f32::from(b[c]) / 255.0,
+                    f32::from(f[c]) / 255.0,
+                    tr.composite_mode,
+                );
+                px[c] = (blended * 255.0 * alpha + f32::from(b[c]) * (1.0 - alpha))
                     .round()
                     .clamp(0.0, 255.0) as u8;
             }
+            px[3] = (f32::from(f[3]) * alpha + f32::from(b[3]) * (1.0 - alpha))
+                .round()
+                .clamp(0.0, 255.0) as u8;
             dst.set_pixel(x, y, px);
         }
     }
@@ -1669,4 +1719,124 @@ fn build_windows_export_audio(
     let start_sample_frame =
         ((start_frame.max(0) as f64 / fps) * f64::from(sample_rate)).round() as usize;
     Some((mixed, start_sample_frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Clip, ClipTransform, ColorGrade, CompositeMode, Timeline, Track};
+
+    struct SolidSource {
+        color: [u8; 4],
+    }
+
+    impl RenderSource for SolidSource {
+        fn frame_at(
+            &mut self,
+            _asset_id: u64,
+            _source_frame: i64,
+            width: u32,
+            height: u32,
+        ) -> Option<RgbaImage> {
+            Some(RgbaImage::new(width, height, self.color))
+        }
+    }
+
+    fn make_test_project(clip: Clip) -> Project {
+        Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
+            name: "Step4Parity".to_owned(),
+            media_pool: Vec::new(),
+            timeline: Timeline {
+                name: "Main".to_owned(),
+                fps: 24,
+                playhead_frame: 0,
+                mark_in: None,
+                mark_out: None,
+                tracks: vec![Track {
+                    id: 1,
+                    name: "V1".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    clips: vec![clip],
+                }],
+                markers: Vec::new(),
+                transitions: Vec::new(),
+            },
+            lut_path: None,
+            selected_lut: None,
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
+        }
+    }
+
+    #[test]
+    fn render_timeline_frame_is_deterministic_with_title_grade_and_transform() {
+        let clip = Clip {
+            id: 1,
+            asset_id: Some(42),
+            linked_clip_id: None,
+            title_text: Some("Opening Title".to_owned()),
+            name: "Hero".to_owned(),
+            track_id: 1,
+            start_frame: 0,
+            duration_frames: 48,
+            source_in_frame: 0,
+            color_hex: "#4488cc".to_owned(),
+            grade: ColorGrade {
+                lift: 0.05,
+                gamma: 0.02,
+                gain: 1.1,
+                offset: 0.0,
+                contrast: 1.05,
+                saturation: 1.1,
+            },
+            transform: ClipTransform {
+                pos_x: 40.0,
+                pos_y: -20.0,
+                scale_x: 0.8,
+                scale_y: 0.8,
+                rotation_deg: 5.0,
+                crop_left: 0.05,
+                crop_right: 0.05,
+                opacity: 0.85,
+                composite_mode: CompositeMode::Screen,
+                flip_x: true,
+                ..ClipTransform::default()
+            },
+            keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
+        };
+        let project = make_test_project(clip);
+        let pipeline = ColorPipeline::default();
+        let mut src_a = SolidSource {
+            color: [120, 80, 200, 255],
+        };
+        let mut src_b = SolidSource {
+            color: [120, 80, 200, 255],
+        };
+
+        let frame_a = render_timeline_frame(&mut src_a, &project, 12, 64, 36, &pipeline);
+        let frame_b = render_timeline_frame(&mut src_b, &project, 12, 64, 36, &pipeline);
+
+        assert_eq!(frame_a.width, frame_b.width);
+        assert_eq!(frame_a.height, frame_b.height);
+        assert_eq!(frame_a.data, frame_b.data);
+    }
+
+    #[test]
+    fn composite_modes_blend_channels_correctly() {
+        assert!((blend_channel(0.2, 0.7, CompositeMode::Normal) - 0.7).abs() < 1e-6);
+        assert!((blend_channel(0.6, 0.7, CompositeMode::Add) - 1.0).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.4, CompositeMode::Multiply) - 0.2).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.5, CompositeMode::Screen) - 0.75).abs() < 1e-6);
+        assert!((blend_channel(0.25, 0.5, CompositeMode::Overlay) - 0.25).abs() < 1e-6);
+        assert!((blend_channel(0.3, 0.8, CompositeMode::Darken) - 0.3).abs() < 1e-6);
+        assert!((blend_channel(0.3, 0.8, CompositeMode::Lighten) - 0.8).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.5, CompositeMode::SoftLight) - 0.5).abs() < 1e-6);
+    }
 }
