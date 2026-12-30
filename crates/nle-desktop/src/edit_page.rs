@@ -3520,8 +3520,8 @@ fn draw_inspector_tab_body(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0_f32;
-                    for i in 0..6 {
-                        let on = tr.eq_bands[i].enabled;
+                    for (i, band) in tr.eq_bands.iter_mut().enumerate() {
+                        let on = band.enabled;
                         let lbl = format!("B{}", i + 1);
                         let resp = ui.selectable_label(
                             on,
@@ -3535,7 +3535,7 @@ fn draw_inspector_tab_body(
                                 }),
                         );
                         if resp.clicked() {
-                            tr.eq_bands[i].enabled = !on;
+                            band.enabled = !on;
                             tr_changed = true;
                         }
                     }
