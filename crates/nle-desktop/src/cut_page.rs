@@ -2364,9 +2364,14 @@ pub fn draw_cut_page(
         }
     }
 
-    // Commit clip drag release (horizontal and/or vertical same-kind track move)
+    // Commit clip drag release (horizontal, cross-track, or auto-create new track above/below)
     if primary_released && let Some(cd) = state.clip_drag.take() {
-        if cd.target_track_id != cd.source_track_id {
+        let drag_y = pointer_pos.map(|p| p.y);
+        if drag_y.is_some_and(|y| y < d_lane.top() - 2.0_f32) {
+            let _ = engine.move_clip_to_new_track(cd.clip_id, cd.current_start_frame, true);
+        } else if drag_y.is_some_and(|y| y > d_lane.bottom() + 2.0_f32) {
+            let _ = engine.move_clip_to_new_track(cd.clip_id, cd.current_start_frame, false);
+        } else if cd.target_track_id != cd.source_track_id {
             let _ =
                 engine.move_clip_to_track(cd.clip_id, cd.target_track_id, cd.current_start_frame);
         } else if cd.current_start_frame != cd.orig_start_frame {

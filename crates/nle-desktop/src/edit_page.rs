@@ -1055,9 +1055,82 @@ pub fn draw_edit_page(
                                                 theme::TEXT_PRIMARY
                                             },
                                         );
-                                        if drag_kind.is_some() {
+                                        if let Some(kind) = drag_kind {
+                                            if resp.clicked() {
+                                                let payload = EditDragPayload {
+                                                    kind,
+                                                    label: label.to_owned(),
+                                                    tag,
+                                                    color: col,
+                                                };
+                                                let want_kind = if kind == EditDragKind::AudioFx
+                                                    || kind == EditDragKind::AudioTransition
+                                                {
+                                                    TrackKind::Audio
+                                                } else {
+                                                    TrackKind::Video
+                                                };
+                                                let fallback_clip = snap
+                                                    .project
+                                                    .timeline
+                                                    .tracks
+                                                    .iter()
+                                                    .filter(|t| t.kind == want_kind && !t.locked)
+                                                    .flat_map(|t| t.clips.iter())
+                                                    .next()
+                                                    .map(|c| (c.id, c.track_id, c.start_frame, c.duration_frames));
+                                                let target_clip = snap
+                                                    .selected_clip_id
+                                                    .and_then(|sid| {
+                                                        snap.project
+                                                            .timeline
+                                                            .tracks
+                                                            .iter()
+                                                            .filter(|t| !t.locked)
+                                                            .find_map(|t| {
+                                                                t.clips
+                                                                    .iter()
+                                                                    .find(|c| c.id == sid)
+                                                                    .map(|c| (c.id, t.id, c.start_frame, c.duration_frames, t.kind))
+                                                            })
+                                                    })
+                                                    .or_else(|| fallback_clip.map(|(cid, tid, s, d)| (cid, tid, s, d, want_kind)));
+                                                if let Some((cid, tid, s, d, tk)) = target_clip {
+                                                    apply_edit_drop(
+                                                        engine,
+                                                        snap,
+                                                        &payload,
+                                                        EditDropTarget::Clip {
+                                                            clip_id: cid,
+                                                            track_id: tid,
+                                                            track_kind: tk,
+                                                            clip_start: s,
+                                                            clip_duration: d,
+                                                            drop_frame: snap.project.timeline.playhead_frame,
+                                                        },
+                                                    );
+                                                } else if let Some(tid) = snap
+                                                    .project
+                                                    .timeline
+                                                    .tracks
+                                                    .iter()
+                                                    .find(|t| t.kind == want_kind && !t.locked)
+                                                    .map(|t| t.id)
+                                                {
+                                                    apply_edit_drop(
+                                                        engine,
+                                                        snap,
+                                                        &payload,
+                                                        EditDropTarget::Track {
+                                                            track_id: tid,
+                                                            track_kind: want_kind,
+                                                            drop_frame: snap.project.timeline.playhead_frame,
+                                                        },
+                                                    );
+                                                }
+                                            }
                                             resp.on_hover_text(format!(
-                                                "{label} (drag onto timeline clip or track)"
+                                                "{label} (click to apply or drag onto timeline)"
                                             ));
                                         } else {
                                             resp.on_hover_text(label);
@@ -2116,6 +2189,7 @@ pub fn draw_edit_page(
                 let mut toggle_solo: Option<u64> = None;
                 let mut move_op: Option<(u64, i64)> = None;
                 let mut move_track_op: Option<(u64, u64, i64)> = None;
+                let mut move_new_track_op: Option<(u64, i64, bool)> = None;
                 let mut clip_drag_highlight: Option<(usize, TrackKind, f32, f32)> = None;
                 let mut new_thumbs_this_frame = 0_usize;
                 let mut video_idx = 0_usize;
@@ -2608,7 +2682,12 @@ pub fn draw_edit_page(
                                     .map(|t| (idx, t.id, t.kind))
                             });
                             if cresp.drag_stopped() {
-                                if let Some((_, target_tid, _)) = hovered_same_kind
+                                let tracks_bottom_y = row_top + (tl.tracks.len() as f32) * row_h;
+                                if ptr_pos.is_some_and(|p| p.y < row_top - 2.0_f32) {
+                                    move_new_track_op = Some((clip.id, snapped, true));
+                                } else if ptr_pos.is_some_and(|p| p.y > tracks_bottom_y + 2.0_f32) {
+                                    move_new_track_op = Some((clip.id, snapped, false));
+                                } else if let Some((_, target_tid, _)) = hovered_same_kind
                                     && target_tid != track.id
                                 {
                                     move_track_op = Some((clip.id, target_tid, snapped));
@@ -2767,7 +2846,9 @@ pub fn draw_edit_page(
                 if let Some(tid) = toggle_solo {
                     engine.toggle_track_solo(tid);
                 }
-                if let Some((cid, target_tid, new_start)) = move_track_op {
+                if let Some((cid, new_start, above)) = move_new_track_op {
+                    let _ = engine.move_clip_to_new_track(cid, new_start, above);
+                } else if let Some((cid, target_tid, new_start)) = move_track_op {
                     let _ = engine.move_clip_to_track(cid, target_tid, new_start);
                 } else if let Some((cid, new_start)) = move_op {
                     engine.move_clip(cid, new_start, None);
