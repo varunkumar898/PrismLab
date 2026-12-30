@@ -96,8 +96,9 @@ struct ThumbResult {
 #[derive(Debug)]
 pub struct EditorEngine {
     project: Project,
-    cached_project: RwLock<(u64, Arc<Project>)>,
+    cached_project: RwLock<(u64, u64, Arc<Project>)>,
     revision: u64,
+    content_revision: u64,
     dirty: bool,
     current_project_path: Option<PathBuf>,
     active_page: Page,
@@ -122,8 +123,11 @@ pub struct EditorEngine {
     playback_dropped_frames: u64,
     playback_accum_secs: f64,
     audio_cache: std::collections::HashMap<u64, crate::audio::PcmBuffer>,
+    waveform_peak_cache: RwLock<HashMap<(u64, usize), Vec<f32>>>,
     device_audio: Option<crate::audio::DevicePlaybackHandle>,
     audio_clock: Option<Arc<crate::playback::AudioClock>>,
+    monitor_volume: f32,
+    dim_audio: bool,
     loop_enabled: bool,
     linked_selection: bool,
     snapping: bool,
@@ -157,11 +161,12 @@ impl EditorEngine {
             .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
 
         let project = demo_project();
-        let cached_project = RwLock::new((1, Arc::new(project.clone())));
+        let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let mut engine = Self {
             project,
             cached_project,
             revision: 1,
+            content_revision: 1,
             dirty: false,
             current_project_path: None,
             active_page: Page::Edit,
@@ -185,8 +190,11 @@ impl EditorEngine {
             playback_dropped_frames: 0,
             playback_accum_secs: 0.0,
             audio_cache: std::collections::HashMap::new(),
+            waveform_peak_cache: RwLock::new(HashMap::new()),
             device_audio: None,
             audio_clock: None,
+            monitor_volume: 1.0_f32,
+            dim_audio: false,
             loop_enabled: false,
             linked_selection: true,
             snapping: true,
@@ -228,6 +236,7 @@ impl EditorEngine {
             .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
 
         let project = Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
             name: name.to_owned(),
             media_pool: Vec::new(),
             timeline: Timeline {
@@ -287,15 +296,17 @@ impl EditorEngine {
                 transitions: Vec::new(),
             },
             lut_path: None,
+            selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
         };
-        let cached_project = RwLock::new((1, Arc::new(project.clone())));
+        let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let next_id = next_available_id(&project);
         Ok(Self {
             project,
             cached_project,
             revision: 1,
+            content_revision: 1,
             dirty: false,
             current_project_path: None,
             active_page: Page::Edit,
@@ -319,8 +330,11 @@ impl EditorEngine {
             playback_dropped_frames: 0,
             playback_accum_secs: 0.0,
             audio_cache: std::collections::HashMap::new(),
+            waveform_peak_cache: RwLock::new(HashMap::new()),
             device_audio: None,
             audio_clock: None,
+            monitor_volume: 1.0_f32,
+            dim_audio: false,
             loop_enabled: false,
             linked_selection: true,
             snapping: true,
@@ -914,14 +928,23 @@ impl EditorEngine {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0 != self.revision {
-            guard.0 = self.revision;
-            guard.1 = Arc::new(self.project.clone());
+            if guard.1 == self.content_revision
+                && let Some(proj) = Arc::get_mut(&mut guard.2)
+            {
+                proj.timeline.playhead_frame = self.project.timeline.playhead_frame;
+                guard.0 = self.revision;
+            } else {
+                guard.0 = self.revision;
+                guard.1 = self.content_revision;
+                guard.2 = Arc::new(self.project.clone());
+            }
         }
-        Arc::clone(&guard.1)
+        Arc::clone(&guard.2)
     }
 
     fn mark_mutated(&mut self) {
         self.revision = self.revision.saturating_add(1);
+        self.content_revision = self.content_revision.saturating_add(1);
         self.dirty = true;
     }
 
@@ -1048,6 +1071,7 @@ impl EditorEngine {
         if ext == "wav" {
             if let Ok(pcm) = crate::audio::load_wav_file(&path) {
                 self.audio_cache.insert(asset_id, pcm);
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
         } else {
             #[cfg(windows)]
@@ -1063,6 +1087,7 @@ impl EditorEngine {
                         samples: samples.samples,
                     },
                 );
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
             // Cross-platform fallback: decode through the ffmpeg subprocess adapter when the
             // native Media Foundation path is unavailable (non-Windows) or produced nothing.
@@ -1079,7 +1104,14 @@ impl EditorEngine {
                         samples: samples.samples,
                     },
                 );
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
+        }
+    }
+
+    fn invalidate_waveform_peak_cache_for_asset(&self, asset_id: u64) {
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            cache.retain(|(aid, _), _| *aid != asset_id);
         }
     }
 
@@ -1179,13 +1211,16 @@ impl EditorEngine {
     pub fn scrub_playhead(&mut self, frame: i64, velocity_rate: f32) -> (f32, f32) {
         let prev = self.project.timeline.playhead_frame;
         self.set_playhead(frame);
+        let tl_frame = self.project.timeline.playhead_frame;
+        if tl_frame == prev && velocity_rate.abs() <= 1e-3 {
+            return self.meter_levels;
+        }
         let rate = if velocity_rate.abs() > 1e-3 {
             velocity_rate
         } else {
-            (self.project.timeline.playhead_frame - prev) as f32
+            (tl_frame - prev) as f32
         };
         let fps = f64::from(self.project.timeline.fps.max(1));
-        let tl_frame = self.project.timeline.playhead_frame;
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
 
@@ -1373,24 +1408,95 @@ impl EditorEngine {
         self.playback_session = Some(session);
         self.playback_dropped_frames = 0;
 
-        // Task 2.4: start real audio output using audio clock as master when audio exists.
-        self.ensure_asset_audio_cached(asset_id);
-        if let Some(pcm) = self.audio_cache.get(&asset_id).cloned()
-            && !pcm.is_empty()
-        {
+        // Task 2.4 / Step 2: mix the ENTIRE timeline across all unmuted/soloed audio tracks
+        // (with volume, pan, 6-band EQ, monitor level & DIM) so playback matches export.
+        let mut needed_assets: Vec<u64> = Vec::new();
+        for track in &self.project.timeline.tracks {
+            if track.kind == TrackKind::Audio {
+                for c in &track.clips {
+                    if let Some(aid) = c.asset_id
+                        && !needed_assets.contains(&aid)
+                    {
+                        needed_assets.push(aid);
+                    }
+                }
+            }
+        }
+        if !needed_assets.contains(&asset_id) {
+            needed_assets.push(asset_id);
+        }
+        // Only mix assets already decoded in memory so pressing Play never blocks the UI thread.
+        // Uncached assets are warmed asynchronously and join playback on the next start/seek.
+        let has_cached_audio = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .flat_map(|t| t.clips.iter())
+            .filter_map(|c| c.asset_id)
+            .any(|aid| self.audio_cache.contains_key(&aid));
+        if !has_cached_audio {
+            return;
+        }
+        let mut mix = crate::audio::mix_timeline_audio(&self.project, &self.audio_cache, 48_000, 2);
+        crate::audio::apply_monitor_gain(&mut mix, self.monitor_volume, self.dim_audio);
+        if !mix.is_empty() {
             let fps_f = fps.as_f64().max(1.0);
-            let start_sample = ((start_src as f64 / fps_f) * f64::from(pcm.sample_rate)) as usize;
+            let start_sample =
+                ((playhead.max(0) as f64 / fps_f) * f64::from(mix.sample_rate)) as usize;
             let clock = Arc::new(crate::playback::AudioClock::new(
-                pcm.sample_rate,
-                pcm.channels,
+                mix.sample_rate,
+                mix.channels,
             ));
             if let Ok(handle) =
-                crate::audio::spawn_device_playback(pcm, Arc::clone(&clock), start_sample)
+                crate::audio::spawn_device_playback(mix, Arc::clone(&clock), start_sample)
             {
                 self.audio_clock = Some(clock);
                 self.device_audio = Some(handle);
             }
         }
+    }
+
+    pub fn set_monitor_volume(&mut self, volume: f32) {
+        self.monitor_volume = volume.clamp(0.0, 1.0);
+    }
+
+    #[must_use]
+    pub const fn monitor_volume(&self) -> f32 {
+        self.monitor_volume
+    }
+
+    pub fn set_dim_audio(&mut self, dim: bool) {
+        self.dim_audio = dim;
+    }
+
+    #[must_use]
+    pub const fn dim_audio(&self) -> bool {
+        self.dim_audio
+    }
+
+    /// Returns normalized per-asset waveform peaks at the requested bin count,
+    /// caching results by `(asset_id, bins)` until the asset's audio cache updates.
+    #[must_use]
+    pub fn waveform_peaks_for_asset(&self, asset_id: u64, bins: usize) -> Vec<f32> {
+        let Some(pcm) = self.audio_cache.get(&asset_id) else {
+            return Vec::new();
+        };
+        let key = (asset_id, bins.max(1));
+        if let Ok(cache) = self.waveform_peak_cache.read()
+            && let Some(cached) = cache.get(&key)
+        {
+            return cached.clone();
+        }
+        let peaks = crate::audio::pcm_peaks_f32(pcm, key.1);
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(key, peaks.clone());
+        }
+        peaks
     }
 
     /// Drains finished frames from `PlaybackSession` (when active) or advances wall-clock
@@ -1411,10 +1517,13 @@ impl EditorEngine {
             let stats = session.stats();
             self.playback_dropped_frames = stats.dropped_frames;
             if let Some(df) = latest {
-                // Audio master clock drives playhead position when real audio output is active.
-                let tl_frame = if let Some(clock) = &self.audio_clock {
+                // Audio master clock drives playhead position when real audio output has advanced.
+                let tl_frame = if let Some(clock) = &self.audio_clock
+                    && clock.is_active()
+                    && clock.position_seconds() > 0.0
+                {
                     let audio_secs = clock.position_seconds();
-                    let audio_frame = clip_start + (audio_secs * fps).round() as i64;
+                    let audio_frame = (audio_secs * fps).round() as i64;
                     audio_frame.clamp(0, self.project.timeline.total_duration_frames().max(0))
                 } else {
                     (clip_start + (df.pts_frame - src_in))
@@ -1681,6 +1790,151 @@ impl EditorEngine {
         true
     }
 
+    /// Moves a clip horizontally and vertically to `target_track_id` of the same [`TrackKind`].
+    /// Rejects missing clips/tracks, locked source or target tracks, or mismatched track kinds
+    /// atomically without mutating the timeline.
+    pub fn move_clip_to_track(
+        &mut self,
+        clip_id: u64,
+        target_track_id: u64,
+        new_start_frame: i64,
+    ) -> bool {
+        let Some((dest_idx, dest_kind, dest_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id == target_track_id)
+            .map(|(i, t)| (i, t.kind, t.locked))
+        else {
+            self.last_status = format!("Destination track #{target_track_id} does not exist");
+            return false;
+        };
+        if dest_locked {
+            self.last_status = format!("Destination track #{target_track_id} is locked");
+            return false;
+        }
+
+        let Some((src_idx, clip_pos, src_kind, src_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.clips
+                    .iter()
+                    .position(|c| c.id == clip_id)
+                    .map(|pos| (ti, pos, t.kind, t.locked))
+            })
+        else {
+            self.last_status = format!("Clip #{clip_id} not found");
+            return false;
+        };
+        if src_locked {
+            self.last_status = format!("Source track for clip #{clip_id} is locked");
+            return false;
+        }
+        if src_kind != dest_kind {
+            self.last_status = format!(
+                "Cannot move clip #{clip_id} between mismatched track kinds ({src_kind:?} -> {dest_kind:?})"
+            );
+            return false;
+        }
+
+        let prev = self.project.timeline.clone();
+        let mut clip = self.project.timeline.tracks[src_idx].clips.remove(clip_pos);
+        let clamped_start = new_start_frame.max(0);
+        clip.start_frame = clamped_start;
+        clip.track_id = target_track_id;
+        let dest_track = &mut self.project.timeline.tracks[dest_idx];
+        dest_track.clips.push(clip);
+        dest_track.clips.sort_by_key(|c| c.start_frame);
+
+        self.history.push(prev);
+        self.mark_mutated();
+        self.last_status =
+            format!("Moved clip #{clip_id} to track #{target_track_id} at frame {clamped_start}");
+        true
+    }
+
+    /// Atomically creates a new unlocked track matching the clip's [`TrackKind`]
+    /// (placed at `src_idx` when `above` is true, or `src_idx + 1` when false)
+    /// and moves `clip_id` onto it in a single undo step.
+    /// Returns the new track ID, or `None` if the clip is missing or its track is locked.
+    pub fn move_clip_to_new_track(
+        &mut self,
+        clip_id: u64,
+        new_start_frame: i64,
+        above: bool,
+    ) -> Option<u64> {
+        let Some((src_idx, clip_pos, src_kind, src_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.clips
+                    .iter()
+                    .position(|c| c.id == clip_id)
+                    .map(|pos| (ti, pos, t.kind, t.locked))
+            })
+        else {
+            self.last_status = format!("Clip #{clip_id} not found");
+            return None;
+        };
+        if src_locked {
+            self.last_status = format!("Source track for clip #{clip_id} is locked");
+            return None;
+        }
+
+        let prev = self.project.timeline.clone();
+        let ordinal = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .filter(|t| t.kind == src_kind)
+            .count()
+            .saturating_add(1);
+        let track_name = match src_kind {
+            TrackKind::Video => format!("Video {ordinal}"),
+            TrackKind::Audio => format!("Audio {ordinal}"),
+        };
+        let new_track_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+
+        let mut clip = self.project.timeline.tracks[src_idx].clips.remove(clip_pos);
+        let clamped_start = new_start_frame.max(0);
+        clip.start_frame = clamped_start;
+        clip.track_id = new_track_id;
+
+        let new_track = Track {
+            id: new_track_id,
+            name: track_name.clone(),
+            kind: src_kind,
+            muted: false,
+            solo: false,
+            locked: false,
+            clips: vec![clip],
+        };
+        let insert_idx = if above {
+            src_idx
+        } else {
+            (src_idx + 1).min(self.project.timeline.tracks.len())
+        };
+        self.project.timeline.tracks.insert(insert_idx, new_track);
+
+        self.history.push(prev);
+        self.mark_mutated();
+        self.last_status = format!(
+            "Created '{track_name}' (#{new_track_id}) and moved clip #{clip_id} to frame {clamped_start}"
+        );
+        Some(new_track_id)
+    }
+
     /// Toggles track mute state (undoable).
     pub fn toggle_track_mute(&mut self, track_id: u64) -> bool {
         let prev = self.project.timeline.clone();
@@ -1815,6 +2069,9 @@ impl EditorEngine {
                 grade: ColorGrade::default(),
                 transform: ClipTransform::default(),
                 keyframes: Vec::new(),
+                selected_lut: None,
+                transition_spec: None,
+                node_graph: None,
             });
             track.clips.sort_by_key(|c| c.start_frame);
         }
@@ -1842,6 +2099,9 @@ impl EditorEngine {
                 grade: ColorGrade::default(),
                 transform: ClipTransform::default(),
                 keyframes: Vec::new(),
+                selected_lut: None,
+                transition_spec: None,
+                node_graph: None,
             });
             audio_track.clips.sort_by_key(|c| c.start_frame);
         }
@@ -1929,6 +2189,97 @@ impl EditorEngine {
             self.history.push(prev);
             self.mark_mutated();
             self.last_status = format!("Updated transform on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Sets the selected clip's LUT identifier (undoable).
+    pub fn set_selected_clip_lut(&mut self, lut: Option<String>) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.selected_lut = lut.clone();
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated LUT on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Sets the project-level selected LUT identifier (undoable via timeline snapshot).
+    pub fn set_project_lut(&mut self, lut: Option<String>) {
+        if self.project.selected_lut == lut {
+            return;
+        }
+        self.project.selected_lut = lut;
+        self.mark_mutated();
+        self.last_status = "Updated project LUT".to_owned();
+    }
+
+    /// Sets the selected clip's transition specification (undoable).
+    pub fn set_selected_clip_transition(
+        &mut self,
+        spec: Option<crate::model::ClipTransitionSpec>,
+    ) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.transition_spec = spec;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated transition on clip #{target_id}");
+        }
+        updated
+    }
+
+    /// Stores a per-clip Compose node graph on the selected clip (undoable).
+    pub fn set_selected_clip_node_graph(
+        &mut self,
+        graph: Option<crate::model::ClipNodeGraph>,
+    ) -> bool {
+        let Some(target_id) = self.selected_clip_id else {
+            return false;
+        };
+        let prev = self.project.timeline.clone();
+        let mut updated = false;
+        for track in &mut self.project.timeline.tracks {
+            if track.locked {
+                continue;
+            }
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == target_id) {
+                clip.node_graph = graph;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.history.push(prev);
+            self.mark_mutated();
+            self.last_status = format!("Updated node graph on clip #{target_id}");
         }
         updated
     }
@@ -2415,6 +2766,7 @@ impl EditorEngine {
         self.preview_cache = None;
         self.waveform_samples = self.compute_waveform_summary(256);
         self.last_status = format!("Switched to '{next_name}'");
+        self.content_revision = self.content_revision.saturating_add(1);
         self.mark_view_changed();
         true
     }
@@ -2642,6 +2994,8 @@ impl EditorEngine {
             frame: frame.max(0),
             duration_frames: duration_frames.max(1),
             kind: kind.to_owned(),
+            alignment: crate::model::TransitionAlignment::Center,
+            ease: crate::model::TransitionEase::Linear,
         });
         self.history.push(prev);
         self.mark_mutated();
@@ -2679,6 +3033,9 @@ impl EditorEngine {
             grade: ColorGrade::default(),
             transform: ClipTransform::default(),
             keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
         });
         track.clips.sort_by_key(|c| c.start_frame);
         self.history.push(prev);
@@ -2731,18 +3088,24 @@ impl EditorEngine {
 
     /// Replaces the current project from a validated JSON payload and recalculates `next_id`.
     pub fn import_project_json(&mut self, json: &str) -> Result<(), CoreError> {
-        let project: Project = serde_json::from_str(json)?;
+        let mut project: Project = serde_json::from_str(json)?;
+        let _ = crate::model::migrate_project(&mut project);
         validate_project(&project)?;
         self.next_id = next_available_id(&project);
         self.project = project;
         self.revision = self.revision.saturating_add(1);
+        self.content_revision = self.content_revision.saturating_add(1);
         {
             let mut guard = self
                 .cached_project
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.0 = self.revision;
-            guard.1 = Arc::new(self.project.clone());
+            guard.1 = self.content_revision;
+            guard.2 = Arc::new(self.project.clone());
+        }
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            cache.clear();
         }
         self.preview_cache = None;
         self.dirty = false;
@@ -3116,13 +3479,42 @@ impl EditorEngine {
         let mut right_by_original: HashMap<u64, u64> = HashMap::new();
         let mut original_by_right: HashMap<u64, u64> = HashMap::new();
 
+        // If a specific clip is selected and straddles the playhead on an unlocked track,
+        // split ONLY that clip (and its linked A/V partner) instead of cutting every track.
+        let target_ids: Option<std::collections::HashSet<u64>> =
+            self.selected_clip_id.and_then(|sel_id| {
+                let mut sel_clip = None;
+                for track in &self.project.timeline.tracks {
+                    if track.locked {
+                        continue;
+                    }
+                    if let Some(c) = track
+                        .clips
+                        .iter()
+                        .find(|c| c.id == sel_id && ph > c.start_frame && ph < c.end_frame())
+                    {
+                        sel_clip = Some((c.id, c.linked_clip_id));
+                        break;
+                    }
+                }
+                sel_clip.map(|(id, linked)| {
+                    let mut set = std::collections::HashSet::new();
+                    set.insert(id);
+                    if let Some(lid) = linked {
+                        set.insert(lid);
+                    }
+                    set
+                })
+            });
+
         for track in &mut self.project.timeline.tracks {
             if track.locked {
                 continue;
             }
             let mut updated = Vec::with_capacity(track.clips.len() + 1);
             for clip in track.clips.drain(..) {
-                if ph > clip.start_frame && ph < clip.end_frame() {
+                let targeted = target_ids.as_ref().is_none_or(|ids| ids.contains(&clip.id));
+                if targeted && ph > clip.start_frame && ph < clip.end_frame() {
                     let left_dur = ph - clip.start_frame;
                     let right_dur = clip.duration_frames - left_dur;
                     let original_id = clip.id;
@@ -3223,6 +3615,7 @@ impl EditorEngine {
 
 fn demo_project() -> Project {
     Project {
+        schema_version: crate::model::PROJECT_SCHEMA_VERSION,
         name: "CleanRoom_Studio_Demo".to_owned(),
         media_pool: vec![
             MediaAsset {
@@ -3323,6 +3716,9 @@ fn demo_project() -> Project {
                             grade: ColorGrade::default(),
                             transform: ClipTransform::default(),
                             keyframes: Vec::new(),
+                            selected_lut: None,
+                            transition_spec: None,
+                            node_graph: None,
                         },
                         Clip {
                             id: 102,
@@ -3338,6 +3734,9 @@ fn demo_project() -> Project {
                             grade: ColorGrade::default(),
                             transform: ClipTransform::default(),
                             keyframes: Vec::new(),
+                            selected_lut: None,
+                            transition_spec: None,
+                            node_graph: None,
                         },
                     ],
                 },
@@ -3362,6 +3761,9 @@ fn demo_project() -> Project {
                         grade: ColorGrade::default(),
                         transform: ClipTransform::default(),
                         keyframes: Vec::new(),
+                        selected_lut: None,
+                        transition_spec: None,
+                        node_graph: None,
                     }],
                 },
                 Track {
@@ -3385,6 +3787,9 @@ fn demo_project() -> Project {
                         grade: ColorGrade::default(),
                         transform: ClipTransform::default(),
                         keyframes: Vec::new(),
+                        selected_lut: None,
+                        transition_spec: None,
+                        node_graph: None,
                     }],
                 },
             ],
@@ -3397,6 +3802,7 @@ fn demo_project() -> Project {
             transitions: Vec::new(),
         },
         lut_path: None,
+        selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
     }
@@ -3703,5 +4109,455 @@ mod tests {
                 .find(|t| t.id == audio_id)
                 .is_some_and(|t| t.solo)
         );
+    }
+
+    #[test]
+    fn step1_unified_model_commands_are_undoable_and_roundtrip_json()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let clip_id = engine.snapshot().project.timeline.tracks[0].clips[0].id;
+        engine.select_clip(Some(clip_id));
+
+        // LUT command + undo/redo
+        assert!(engine.set_selected_clip_lut(Some("LogC to Rec.709".to_owned())));
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .as_deref(),
+            Some("LogC to Rec.709")
+        );
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .selected_lut
+                .as_deref(),
+            Some("LogC to Rec.709")
+        );
+
+        // Transition command + undo/redo
+        let spec = crate::model::ClipTransitionSpec {
+            kind: "Edge Wipe".to_owned(),
+            duration_frames: 16,
+            alignment: crate::model::TransitionAlignment::Start,
+            ease: crate::model::TransitionEase::EaseOut,
+        };
+        assert!(engine.set_selected_clip_transition(Some(spec.clone())));
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0].transition_spec,
+            Some(spec.clone())
+        );
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .transition_spec
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+
+        // Node graph command + undo/redo
+        let graph = crate::model::ClipNodeGraph {
+            nodes: vec![crate::model::ClipGraphNode {
+                id: 1,
+                name: "CC1".to_owned(),
+                kind: "ColorCorrect".to_owned(),
+                pos_x: 40.0,
+                pos_y: 80.0,
+                bypassed: false,
+                params: crate::model::NodeGraphParams::ColorCorrect {
+                    lift: 0.0,
+                    gamma: 1.1,
+                    gain: 1.25,
+                    saturation: 1.2,
+                },
+                comments: "shot match".to_owned(),
+                frame_script: String::new(),
+                keyframes: vec![("gain".to_owned(), 5, 1.3)],
+            }],
+            links: Vec::new(),
+            selected: Some(1),
+            ..crate::model::ClipNodeGraph::default()
+        };
+        assert!(engine.set_selected_clip_node_graph(Some(graph.clone())));
+        engine.apply_action(Action::Undo);
+        assert!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .node_graph
+                .is_none()
+        );
+        engine.apply_action(Action::Redo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0].node_graph,
+            Some(graph)
+        );
+
+        // Transform + EQ command + undo/redo + full JSON roundtrip
+        let mut tr = engine.snapshot().project.timeline.tracks[0].clips[0]
+            .transform
+            .clone();
+        tr.composite_mode = crate::model::CompositeMode::Screen;
+        tr.crop_softness = 8.0;
+        tr.flip_x = true;
+        tr.audio_pan = -0.5;
+        tr.eq_bands[1].gain_db = 3.5;
+        tr.image_scaling = crate::model::ImageScaling::Fit;
+        assert!(engine.update_selected_transform_at_playhead(tr.clone()));
+        engine.apply_action(Action::Undo);
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks[0].clips[0]
+                .transform
+                .composite_mode,
+            crate::model::CompositeMode::Normal
+        );
+        engine.apply_action(Action::Redo);
+
+        let json = engine.export_project_json()?;
+        let mut restored = EditorEngine::new_empty_named("Restore")?;
+        restored.import_project_json(&json)?;
+        assert_eq!(
+            restored.snapshot().project.schema_version,
+            crate::model::PROJECT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            restored.snapshot().project.timeline.tracks[0].clips[0].transform,
+            tr
+        );
+        assert_eq!(
+            restored.snapshot().project.timeline.tracks[0].clips[0].transition_spec,
+            Some(spec)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn waveform_peaks_for_asset_is_cached_and_invalidated_cleanly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_empty_named("Waveform Cache Test")?;
+        let pcm_a = crate::audio::PcmBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: (0..1024)
+                .map(|i| ((i as f32) * 0.031_25).sin() * 0.75)
+                .collect(),
+        };
+        let pcm_b = crate::audio::PcmBuffer {
+            sample_rate: 48_000,
+            channels: 1,
+            samples: vec![0.25; 512],
+        };
+        let expected_a_16 = crate::audio::pcm_peaks_f32(&pcm_a, 16);
+        let expected_a_8 = crate::audio::pcm_peaks_f32(&pcm_a, 8);
+        let expected_b_8 = crate::audio::pcm_peaks_f32(&pcm_b, 8);
+
+        assert!(engine.waveform_peaks_for_asset(42, 16).is_empty());
+
+        engine.audio_cache.insert(42, pcm_a);
+        engine.audio_cache.insert(99, pcm_b);
+
+        let first = engine.waveform_peaks_for_asset(42, 16);
+        let second = engine.waveform_peaks_for_asset(42, 16);
+        assert_eq!(first, expected_a_16);
+        assert_eq!(second, expected_a_16);
+
+        let other_bins = engine.waveform_peaks_for_asset(42, 8);
+        assert_eq!(other_bins, expected_a_8);
+
+        let asset_b = engine.waveform_peaks_for_asset(99, 8);
+        assert_eq!(asset_b, expected_b_8);
+
+        if let Ok(cache) = engine.waveform_peak_cache.read() {
+            assert!(cache.contains_key(&(42, 16)));
+            assert!(cache.contains_key(&(42, 8)));
+            assert!(cache.contains_key(&(99, 8)));
+        }
+
+        // Invalidating asset 42 drops only its cached peaks.
+        engine.invalidate_waveform_peak_cache_for_asset(42);
+        if let Ok(cache) = engine.waveform_peak_cache.read() {
+            assert!(!cache.contains_key(&(42, 16)));
+            assert!(!cache.contains_key(&(42, 8)));
+            assert!(cache.contains_key(&(99, 8)));
+        }
+
+        // Repeated identical playhead scrub with zero velocity is a no-op.
+        let rev_before = engine.revision();
+        let meters_before = engine.meter_levels;
+        assert_eq!(engine.scrub_playhead(0, 0.0), meters_before);
+        assert_eq!(engine.revision(), rev_before);
+        Ok(())
+    }
+
+    #[test]
+    fn move_clip_to_track_enforces_kind_and_locks_with_undo_redo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let a2_id = engine.add_track("A2", TrackKind::Audio);
+        let base_undo = engine.snapshot().undo_depth;
+        let base_rev = engine.revision();
+
+        // Mismatched track kinds are rejected atomically.
+        assert!(!engine.move_clip_to_track(101, 3, 24));
+        assert!(!engine.move_clip_to_track(301, 2, 24));
+        // Missing clip or target track are rejected atomically.
+        assert!(!engine.move_clip_to_track(999_999, 2, 24));
+        assert!(!engine.move_clip_to_track(101, 999_999, 24));
+        assert_eq!(engine.snapshot().undo_depth, base_undo);
+        assert_eq!(engine.revision(), base_rev);
+
+        // Locked target track is rejected atomically.
+        assert!(engine.toggle_track_lock(2));
+        let lock_undo = engine.snapshot().undo_depth;
+        let lock_rev = engine.revision();
+        assert!(!engine.move_clip_to_track(101, 2, 24));
+        assert_eq!(engine.snapshot().undo_depth, lock_undo);
+        assert_eq!(engine.revision(), lock_rev);
+        assert!(engine.toggle_track_lock(2));
+
+        // Locked source track is rejected atomically.
+        assert!(engine.toggle_track_lock(1));
+        let src_lock_undo = engine.snapshot().undo_depth;
+        let src_lock_rev = engine.revision();
+        assert!(!engine.move_clip_to_track(101, 2, 24));
+        assert_eq!(engine.snapshot().undo_depth, src_lock_undo);
+        assert_eq!(engine.revision(), src_lock_rev);
+        assert!(engine.toggle_track_lock(1));
+
+        // Video move: V1 -> V2 (clip 101 to frame 24, sorted ahead of clip 201 at frame 96).
+        assert!(engine.move_clip_to_track(101, 2, 24));
+        let after_v = engine.snapshot();
+        let v1_clips = &after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 1)
+            .ok_or("missing V1")?
+            .clips;
+        assert!(v1_clips.iter().all(|c| c.id != 101));
+        let v2_clips = &after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 2)
+            .ok_or("missing V2")?
+            .clips;
+        let v2_ids: Vec<(u64, u64, i64)> = v2_clips
+            .iter()
+            .map(|c| (c.id, c.track_id, c.start_frame))
+            .collect();
+        assert_eq!(v2_ids, vec![(101, 2, 24), (201, 2, 96)]);
+
+        // Audio move: A1 -> A2 (clip 301 to frame 48).
+        assert!(engine.move_clip_to_track(301, a2_id, 48));
+        let after_a = engine.snapshot();
+        let a1_clips = &after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 3)
+            .ok_or("missing A1")?
+            .clips;
+        assert!(a1_clips.is_empty());
+        let a2_clips = &after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == a2_id)
+            .ok_or("missing A2")?
+            .clips;
+        assert_eq!(a2_clips.len(), 1);
+        assert_eq!(a2_clips[0].id, 301);
+        assert_eq!(a2_clips[0].track_id, a2_id);
+        assert_eq!(a2_clips[0].start_frame, 48);
+
+        // Undo audio move, then undo video move.
+        engine.apply_action(Action::Undo);
+        let undo_a = engine.snapshot();
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 3)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 0))
+        );
+        engine.apply_action(Action::Undo);
+        let undo_v = engine.snapshot();
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 1)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 0))
+        );
+
+        // Redo both moves.
+        engine.apply_action(Action::Redo);
+        engine.apply_action(Action::Redo);
+        let redone = engine.snapshot();
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 2)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 24))
+        );
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == a2_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 48))
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn move_clip_to_new_track_creates_video_and_audio_tracks_in_single_undo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let initial_tracks = engine.snapshot().project.timeline.tracks.len();
+        let initial_undo = engine.snapshot().undo_depth;
+
+        // Move video clip 101 upward onto a newly created Video track.
+        let new_v_id = engine
+            .move_clip_to_new_track(101, 12, true)
+            .ok_or("expected new video track")?;
+        let after_v = engine.snapshot();
+        assert_eq!(after_v.project.timeline.tracks.len(), initial_tracks + 1);
+        assert_eq!(after_v.undo_depth, initial_undo + 1);
+        let new_v = after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == new_v_id)
+            .ok_or("missing created video track")?;
+        assert_eq!(new_v.kind, TrackKind::Video);
+        assert!(!new_v.locked);
+        assert_eq!(new_v.clips.len(), 1);
+        assert_eq!(new_v.clips[0].id, 101);
+        assert_eq!(new_v.clips[0].track_id, new_v_id);
+        assert_eq!(new_v.clips[0].start_frame, 12);
+
+        // Move audio clip 301 downward onto a newly created Audio track.
+        let new_a_id = engine
+            .move_clip_to_new_track(301, 30, false)
+            .ok_or("expected new audio track")?;
+        let after_a = engine.snapshot();
+        assert_eq!(after_a.project.timeline.tracks.len(), initial_tracks + 2);
+        assert_eq!(after_a.undo_depth, initial_undo + 2);
+        let new_a = after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == new_a_id)
+            .ok_or("missing created audio track")?;
+        assert_eq!(new_a.kind, TrackKind::Audio);
+        assert!(!new_a.locked);
+        assert_eq!(new_a.clips.len(), 1);
+        assert_eq!(new_a.clips[0].id, 301);
+        assert_eq!(new_a.clips[0].track_id, new_a_id);
+        assert_eq!(new_a.clips[0].start_frame, 30);
+
+        // Locked source track rejects atomically with no new track or undo entry.
+        assert!(engine.toggle_track_lock(new_a_id));
+        let tracks_before_reject = engine.snapshot().project.timeline.tracks.len();
+        let undo_before_reject = engine.snapshot().undo_depth;
+        assert!(engine.move_clip_to_new_track(301, 60, false).is_none());
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks.len(),
+            tracks_before_reject
+        );
+        assert_eq!(engine.snapshot().undo_depth, undo_before_reject);
+        assert!(engine.toggle_track_lock(new_a_id));
+
+        // Undo the two lock toggles, then undo both move_clip_to_new_track in single steps.
+        engine.apply_action(Action::Undo);
+        engine.apply_action(Action::Undo);
+        engine.apply_action(Action::Undo);
+        let undo_a = engine.snapshot();
+        assert_eq!(undo_a.project.timeline.tracks.len(), initial_tracks + 1);
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .all(|t| t.id != new_a_id)
+        );
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 3)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 0))
+        );
+
+        engine.apply_action(Action::Undo);
+        let undo_v = engine.snapshot();
+        assert_eq!(undo_v.project.timeline.tracks.len(), initial_tracks);
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .all(|t| t.id != new_v_id)
+        );
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 1)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 0))
+        );
+
+        // Redo both single-step operations.
+        engine.apply_action(Action::Redo);
+        engine.apply_action(Action::Redo);
+        let redone = engine.snapshot();
+        assert_eq!(redone.project.timeline.tracks.len(), initial_tracks + 2);
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == new_v_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 12))
+        );
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == new_a_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 30))
+        );
+
+        Ok(())
     }
 }

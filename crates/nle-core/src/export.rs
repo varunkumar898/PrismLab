@@ -592,6 +592,39 @@ fn overlay(dst: &mut RgbaImage, src: &RgbaImage, opacity: f32) {
     }
 }
 
+fn blend_channel(dst: f32, src: f32, mode: crate::model::CompositeMode) -> f32 {
+    use crate::model::CompositeMode;
+    let d = dst.clamp(0.0, 1.0);
+    let s = src.clamp(0.0, 1.0);
+    match mode {
+        CompositeMode::Normal => s,
+        CompositeMode::Add => (d + s).min(1.0),
+        CompositeMode::Multiply => d * s,
+        CompositeMode::Screen => 1.0 - (1.0 - d) * (1.0 - s),
+        CompositeMode::Overlay => {
+            if d < 0.5 {
+                2.0 * d * s
+            } else {
+                1.0 - 2.0 * (1.0 - d) * (1.0 - s)
+            }
+        }
+        CompositeMode::Darken => d.min(s),
+        CompositeMode::Lighten => d.max(s),
+        CompositeMode::SoftLight => {
+            if s <= 0.5 {
+                d - (1.0 - 2.0 * s) * d * (1.0 - d)
+            } else {
+                let g = if d <= 0.25 {
+                    ((16.0 * d - 12.0) * d + 4.0) * d
+                } else {
+                    d.sqrt()
+                };
+                d + (2.0 * s - 1.0) * (g - d)
+            }
+        }
+    }
+}
+
 fn is_identity_transform(tr: &crate::model::ClipTransform) -> bool {
     tr.pos_x.abs() < 1e-4
         && tr.pos_y.abs() < 1e-4
@@ -602,6 +635,9 @@ fn is_identity_transform(tr: &crate::model::ClipTransform) -> bool {
         && tr.crop_right.abs() < 1e-4
         && tr.crop_top.abs() < 1e-4
         && tr.crop_bottom.abs() < 1e-4
+        && !tr.flip_x
+        && !tr.flip_y
+        && tr.composite_mode == crate::model::CompositeMode::Normal
 }
 
 fn overlay_transformed(
@@ -641,8 +677,14 @@ fn overlay_transformed(
             let dx = x as f32 - cx - tx;
             let rx = dx * cos_a + dy * sin_a;
             let ry = -dx * sin_a + dy * cos_a;
-            let sx = rx / sx_scale + scx;
-            let sy = ry / sy_scale + scy;
+            let mut sx = rx / sx_scale + scx;
+            let mut sy = ry / sy_scale + scy;
+            if tr.flip_x {
+                sx = src.width as f32 - 1.0 - sx;
+            }
+            if tr.flip_y {
+                sy = src.height as f32 - 1.0 - sy;
+            }
             if sx < 0.0 || sy < 0.0 || sx >= src.width as f32 || sy >= src.height as f32 {
                 continue;
             }
@@ -655,11 +697,19 @@ fn overlay_transformed(
             let b = dst.pixel(x, y);
             let alpha = (f32::from(f[3]) / 255.0) * alpha_mul;
             let mut px = [0_u8; 4];
-            for c in 0..4 {
-                px[c] = (f32::from(f[c]) * alpha + f32::from(b[c]) * (1.0 - alpha))
+            for c in 0..3 {
+                let blended = blend_channel(
+                    f32::from(b[c]) / 255.0,
+                    f32::from(f[c]) / 255.0,
+                    tr.composite_mode,
+                );
+                px[c] = (blended * 255.0 * alpha + f32::from(b[c]) * (1.0 - alpha))
                     .round()
                     .clamp(0.0, 255.0) as u8;
             }
+            px[3] = (f32::from(f[3]) * alpha + f32::from(b[3]) * (1.0 - alpha))
+                .round()
+                .clamp(0.0, 255.0) as u8;
             dst.set_pixel(x, y, px);
         }
     }
@@ -689,10 +739,438 @@ fn transition_opacity_factor(
     1.0
 }
 
+/// Clean-room 5×7 bitmap glyph rows for ASCII printable characters used by title/subtitle overlays.
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'B' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ],
+        'C' => [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+        'D' => [
+            0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
+        ],
+        'E' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        'F' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'G' => [
+            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
+        ],
+        'H' => [
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'I' => [
+            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'J' => [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
+        'K' => [
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ],
+        'L' => [
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ],
+        'M' => [
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ],
+        'N' => [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ],
+        'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'P' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ],
+        'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        'S' => [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        'T' => [
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'U' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'V' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'W' => [
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
+        ],
+        'X' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ],
+        'Y' => [
+            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        '6' => [
+            0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+        ],
+        '+' => [
+            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+        ':' => [
+            0b00000, 0b00100, 0b00000, 0b00000, 0b00000, 0b00100, 0b00000,
+        ],
+        '.' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00100,
+        ],
+        '/' => [
+            0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000,
+        ],
+        '!' => [
+            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
+        '?' => [
+            0b01110, 0b10001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
+        ',' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000,
+        ],
+        '\'' => [
+            0b00100, 0b00100, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '_' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111,
+        ],
+        '(' => [
+            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
+        ],
+        ')' => [
+            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
+        ],
+        _ => [0; 7],
+    }
+}
+
+/// Renders a crisp title/subtitle text overlay onto `canvas` (clean-room bitmap font with shadow).
+fn render_title_overlay(canvas: &mut RgbaImage, text: &str, clip_name: &str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || canvas.width == 0 || canvas.height == 0 {
+        return;
+    }
+    let lower = clip_name.to_ascii_lowercase();
+    let is_lower_third = lower.contains("lower third") || lower.contains("subtitle");
+    let max_chars = 36usize;
+    let display: String = trimmed.chars().take(max_chars).collect();
+    let char_count = display.chars().count().max(1) as u32;
+    let max_text_w = (canvas.width as f32 * 0.86).max(6.0);
+    let ideal_scale = (canvas.height / 72).clamp(2, 14);
+    let fit_scale = ((max_text_w / (char_count as f32 * 6.0)).floor() as u32).clamp(1, ideal_scale);
+    let scale = fit_scale;
+    let total_w = char_count * 6 * scale - scale;
+    let total_h = 7 * scale;
+    let start_x = if is_lower_third {
+        (canvas.width / 12).min(canvas.width.saturating_sub(total_w))
+    } else {
+        canvas.width.saturating_sub(total_w) / 2
+    };
+    let start_y = if is_lower_third {
+        (canvas.height * 4 / 5).saturating_sub(total_h / 2)
+    } else {
+        canvas.height.saturating_sub(total_h) / 2
+    };
+
+    if is_lower_third {
+        let pad_x = scale * 2;
+        let pad_y = scale;
+        let x0 = start_x.saturating_sub(pad_x);
+        let y0 = start_y.saturating_sub(pad_y);
+        let x1 = (start_x + total_w + pad_x).min(canvas.width);
+        let y1 = (start_y + total_h + pad_y).min(canvas.height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let b = canvas.pixel(x, y);
+                canvas.set_pixel(
+                    x,
+                    y,
+                    [
+                        (f32::from(b[0]) * 0.25) as u8,
+                        (f32::from(b[1]) * 0.25) as u8,
+                        (f32::from(b[2]) * 0.25) as u8,
+                        255,
+                    ],
+                );
+            }
+        }
+    }
+
+    let shadow_off = (scale / 2).max(1);
+    for (ci, ch) in display.chars().enumerate() {
+        let rows = glyph_5x7(ch);
+        let gx = start_x + (ci as u32) * 6 * scale;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits & (1 << (4 - rx))) == 0 {
+                    continue;
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let sx = gx + rx * scale + dx + shadow_off;
+                        let sy = start_y + (ry as u32) * scale + dy + shadow_off;
+                        if sx < canvas.width && sy < canvas.height {
+                            canvas.set_pixel(sx, sy, [10, 10, 12, 220]);
+                        }
+                    }
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let px = gx + rx * scale + dx;
+                        let py = start_y + (ry as u32) * scale + dy;
+                        if px < canvas.width && py < canvas.height {
+                            canvas.set_pixel(px, py, [245, 246, 248, 255]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Applies per-clip `ClipNodeGraph` effects sequentially so viewer and export share one FX path.
+fn apply_clip_node_graph(
+    mut img: RgbaImage,
+    graph: Option<&crate::model::ClipNodeGraph>,
+) -> RgbaImage {
+    let Some(g) = graph else {
+        return img;
+    };
+    for node in &g.nodes {
+        if node.bypassed || node.kind == "AudioFX" {
+            continue;
+        }
+        let lower = node.name.to_ascii_lowercase();
+        match &node.params {
+            crate::model::NodeGraphParams::Blur { radius } => {
+                if *radius > 0.05 {
+                    if lower.contains("mosaic") {
+                        img = apply_mosaic(&img, radius.round().clamp(2.0, 48.0) as u32);
+                    } else {
+                        img =
+                            crate::graph::blur_image(&img, radius.round().clamp(1.0, 32.0) as u32);
+                    }
+                }
+            }
+            crate::model::NodeGraphParams::ColorCorrect {
+                lift,
+                gamma,
+                gain,
+                saturation,
+            } => {
+                if lower.contains("false color") {
+                    img = apply_false_color(&img);
+                } else if lower.contains("glow")
+                    || lower.contains("haze")
+                    || lower.contains("light")
+                    || lower.contains("flare")
+                {
+                    img = apply_glow(&img, 4, 0.35);
+                } else if lower.contains("despill") {
+                    img = apply_despill(&img);
+                } else {
+                    let grade = crate::model::ColorGrade {
+                        lift: *lift,
+                        gamma: *gamma,
+                        gain: *gain,
+                        offset: 0.0,
+                        contrast: if lower.contains("contrast") || lower.contains("dehaze") {
+                            1.18
+                        } else {
+                            1.0
+                        },
+                        saturation: *saturation,
+                    };
+                    img = apply_grade_rgba(&img, &grade);
+                }
+            }
+            crate::model::NodeGraphParams::Transform {
+                pos_x,
+                pos_y,
+                scale,
+                rotation_deg: _,
+            } => {
+                if (*scale - 1.0).abs() > 0.001 || pos_x.abs() > 0.1 || pos_y.abs() > 0.1 {
+                    img = crate::graph::transform_image(&img, *pos_x, *pos_y, *scale);
+                }
+            }
+            crate::model::NodeGraphParams::Merge { opacity, .. } => {
+                if (*opacity - 1.0).abs() > 0.001 {
+                    let a = opacity.clamp(0.0, 1.0);
+                    for px in img.data.chunks_exact_mut(4) {
+                        px[3] = (f32::from(px[3]) * a).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+            crate::model::NodeGraphParams::Lut { .. } => {}
+            crate::model::NodeGraphParams::Identity => {
+                if lower.contains("blur") || lower.contains("cinefocus") {
+                    img = crate::graph::blur_image(&img, 5);
+                } else if lower.contains("glow")
+                    || lower.contains("haze")
+                    || lower.contains("light")
+                    || lower.contains("flare")
+                {
+                    img = apply_glow(&img, 4, 0.35);
+                } else if lower.contains("false color") {
+                    img = apply_false_color(&img);
+                } else if lower.contains("despill") {
+                    img = apply_despill(&img);
+                } else if lower.contains("sharpen") || lower.contains("unsharp") {
+                    img = apply_sharpen(&img, 0.65);
+                }
+            }
+        }
+    }
+    img
+}
+
+fn apply_mosaic(src: &RgbaImage, block: u32) -> RgbaImage {
+    let b = block.max(2);
+    let mut out = src.clone();
+    let mut by = 0u32;
+    while by < src.height {
+        let mut bx = 0u32;
+        while bx < src.width {
+            let sx = (bx + b / 2).min(src.width.saturating_sub(1));
+            let sy = (by + b / 2).min(src.height.saturating_sub(1));
+            let sample = src.pixel(sx, sy);
+            let y1 = (by + b).min(src.height);
+            let x1 = (bx + b).min(src.width);
+            for y in by..y1 {
+                for x in bx..x1 {
+                    out.set_pixel(x, y, sample);
+                }
+            }
+            bx += b;
+        }
+        by += b;
+    }
+    out
+}
+
+fn apply_glow(src: &RgbaImage, radius: u32, amount: f32) -> RgbaImage {
+    let blurred = crate::graph::blur_image(src, radius);
+    let mut out = src.clone();
+    for (dst_px, b_px) in out
+        .data
+        .chunks_exact_mut(4)
+        .zip(blurred.data.chunks_exact(4))
+    {
+        for c in 0..3 {
+            let base = f32::from(dst_px[c]);
+            let glow = (f32::from(b_px[c]) - 110.0).max(0.0) * amount;
+            dst_px[c] = (base + glow).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
+fn apply_false_color(src: &RgbaImage) -> RgbaImage {
+    use rayon::prelude::*;
+    let mut out = src.clone();
+    out.data.par_chunks_exact_mut(4).for_each(|px| {
+        let luma =
+            0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2]);
+        let rgb = if luma < 25.0 {
+            [110, 40, 200]
+        } else if luma < 75.0 {
+            [35, 95, 220]
+        } else if luma < 120.0 {
+            [40, 195, 110]
+        } else if luma < 165.0 {
+            [235, 220, 60]
+        } else if luma < 220.0 {
+            [235, 125, 40]
+        } else {
+            [235, 45, 45]
+        };
+        px[0] = rgb[0];
+        px[1] = rgb[1];
+        px[2] = rgb[2];
+    });
+    out
+}
+
+fn apply_despill(src: &RgbaImage) -> RgbaImage {
+    use rayon::prelude::*;
+    let mut out = src.clone();
+    out.data.par_chunks_exact_mut(4).for_each(|px| {
+        let avg = ((u16::from(px[0]) + u16::from(px[2])) / 2) as u8;
+        if px[1] > avg {
+            px[1] = avg;
+        }
+    });
+    out
+}
+
+fn apply_sharpen(src: &RgbaImage, strength: f32) -> RgbaImage {
+    let blurred = crate::graph::blur_image(src, 2);
+    let mut out = src.clone();
+    for (dst_px, b_px) in out
+        .data
+        .chunks_exact_mut(4)
+        .zip(blurred.data.chunks_exact(4))
+    {
+        for c in 0..3 {
+            let v = f32::from(dst_px[c]);
+            let b = f32::from(b_px[c]);
+            dst_px[c] = (v + (v - b) * strength).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
 /// Renders one timeline frame at `width x height`:
 /// bottom-to-top video track compositing, speed & transform (pos/scale/rotate/crop/opacity),
-/// cross-dissolve / dip transitions, per-clip grade, source-in offsets, mute handling,
-/// then the global LUT / working-space pipeline.
+/// cross-dissolve / dip transitions, per-clip grade, per-clip FX node graph, title/subtitle
+/// overlay, source-in offsets, mute handling, then the global LUT / working-space pipeline.
 #[must_use]
 pub fn render_timeline_frame(
     source: &mut dyn RenderSource,
@@ -720,13 +1198,26 @@ pub fn render_timeline_frame(
             let source_frame = clip
                 .source_in_frame
                 .saturating_add((rel * speed).round() as i64);
-            let asset_id = clip.asset_id.unwrap_or(0);
-            let frame_image = source
-                .frame_at(asset_id, source_frame, canvas.width, canvas.height)
-                .unwrap_or_else(|| {
-                    generated_pattern(asset_id, source_frame, canvas.width, canvas.height)
-                });
-            let graded = apply_grade_rgba(&frame_image, &clip.grade);
+            let is_title_only = clip.title_text.is_some() && clip.asset_id.is_none();
+            let mut frame_image = if is_title_only {
+                let mut timg = RgbaImage::new(canvas.width, canvas.height, [0, 0, 0, 0]);
+                if let Some(text) = &clip.title_text {
+                    render_title_overlay(&mut timg, text, &clip.name);
+                }
+                timg
+            } else {
+                let asset_id = clip.asset_id.unwrap_or(0);
+                source
+                    .frame_at(asset_id, source_frame, canvas.width, canvas.height)
+                    .unwrap_or_else(|| {
+                        generated_pattern(asset_id, source_frame, canvas.width, canvas.height)
+                    })
+            };
+            if !is_title_only && let Some(text) = &clip.title_text {
+                render_title_overlay(&mut frame_image, text, &clip.name);
+            }
+            let filtered = apply_clip_node_graph(frame_image, clip.node_graph.as_ref());
+            let graded = apply_grade_rgba(&filtered, &clip.grade);
             let trans_alpha = transition_opacity_factor(
                 &project.timeline.transitions,
                 track.id,
@@ -1669,4 +2160,246 @@ fn build_windows_export_audio(
     let start_sample_frame =
         ((start_frame.max(0) as f64 / fps) * f64::from(sample_rate)).round() as usize;
     Some((mixed, start_sample_frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Clip, ClipTransform, ColorGrade, CompositeMode, Timeline, Track};
+
+    struct SolidSource {
+        color: [u8; 4],
+    }
+
+    impl RenderSource for SolidSource {
+        fn frame_at(
+            &mut self,
+            _asset_id: u64,
+            _source_frame: i64,
+            width: u32,
+            height: u32,
+        ) -> Option<RgbaImage> {
+            Some(RgbaImage::new(width, height, self.color))
+        }
+    }
+
+    fn make_test_project(clip: Clip) -> Project {
+        Project {
+            schema_version: crate::model::PROJECT_SCHEMA_VERSION,
+            name: "Step4Parity".to_owned(),
+            media_pool: Vec::new(),
+            timeline: Timeline {
+                name: "Main".to_owned(),
+                fps: 24,
+                playhead_frame: 0,
+                mark_in: None,
+                mark_out: None,
+                tracks: vec![Track {
+                    id: 1,
+                    name: "V1".to_owned(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    clips: vec![clip],
+                }],
+                markers: Vec::new(),
+                transitions: Vec::new(),
+            },
+            lut_path: None,
+            selected_lut: None,
+            extra_timelines: Vec::new(),
+            active_timeline_idx: 0,
+        }
+    }
+
+    #[test]
+    fn render_timeline_frame_is_deterministic_with_title_grade_and_transform() {
+        let clip = Clip {
+            id: 1,
+            asset_id: Some(42),
+            linked_clip_id: None,
+            title_text: Some("Opening Title".to_owned()),
+            name: "Hero".to_owned(),
+            track_id: 1,
+            start_frame: 0,
+            duration_frames: 48,
+            source_in_frame: 0,
+            color_hex: "#4488cc".to_owned(),
+            grade: ColorGrade {
+                lift: 0.05,
+                gamma: 0.02,
+                gain: 1.1,
+                offset: 0.0,
+                contrast: 1.05,
+                saturation: 1.1,
+            },
+            transform: ClipTransform {
+                pos_x: 40.0,
+                pos_y: -20.0,
+                scale_x: 0.8,
+                scale_y: 0.8,
+                rotation_deg: 5.0,
+                crop_left: 0.05,
+                crop_right: 0.05,
+                opacity: 0.85,
+                composite_mode: CompositeMode::Screen,
+                flip_x: true,
+                ..ClipTransform::default()
+            },
+            keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
+        };
+        let project = make_test_project(clip);
+        let pipeline = ColorPipeline::default();
+        let mut src_a = SolidSource {
+            color: [120, 80, 200, 255],
+        };
+        let mut src_b = SolidSource {
+            color: [120, 80, 200, 255],
+        };
+
+        let frame_a = render_timeline_frame(&mut src_a, &project, 12, 64, 36, &pipeline);
+        let frame_b = render_timeline_frame(&mut src_b, &project, 12, 64, 36, &pipeline);
+
+        assert_eq!(frame_a.width, frame_b.width);
+        assert_eq!(frame_a.height, frame_b.height);
+        assert_eq!(frame_a.data, frame_b.data);
+    }
+
+    #[test]
+    fn composite_modes_blend_channels_correctly() {
+        assert!((blend_channel(0.2, 0.7, CompositeMode::Normal) - 0.7).abs() < 1e-6);
+        assert!((blend_channel(0.6, 0.7, CompositeMode::Add) - 1.0).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.4, CompositeMode::Multiply) - 0.2).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.5, CompositeMode::Screen) - 0.75).abs() < 1e-6);
+        assert!((blend_channel(0.25, 0.5, CompositeMode::Overlay) - 0.25).abs() < 1e-6);
+        assert!((blend_channel(0.3, 0.8, CompositeMode::Darken) - 0.3).abs() < 1e-6);
+        assert!((blend_channel(0.3, 0.8, CompositeMode::Lighten) - 0.8).abs() < 1e-6);
+        assert!((blend_channel(0.5, 0.5, CompositeMode::SoftLight) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn title_only_clip_renders_text_instead_of_color_bars() {
+        let clip = Clip {
+            id: 10,
+            asset_id: None,
+            linked_clip_id: None,
+            title_text: Some("HELLO".to_owned()),
+            name: "Text".to_owned(),
+            track_id: 1,
+            start_frame: 0,
+            duration_frames: 60,
+            source_in_frame: 0,
+            color_hex: "#4488cc".to_owned(),
+            grade: ColorGrade::default(),
+            transform: ClipTransform::default(),
+            keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
+        };
+        let project = make_test_project(clip);
+        let pipeline = ColorPipeline::default();
+        let mut src = SolidSource {
+            color: [0, 0, 0, 255],
+        };
+        let frame = render_timeline_frame(&mut src, &project, 5, 160, 90, &pipeline);
+        // Should contain white text pixels AND pure black background (not generated color bars).
+        let white_px = frame
+            .data
+            .chunks_exact(4)
+            .filter(|px| px[0] >= 240 && px[1] >= 240 && px[2] >= 240)
+            .count();
+        let black_px = frame
+            .data
+            .chunks_exact(4)
+            .filter(|px| px[0] == 0 && px[1] == 0 && px[2] == 0)
+            .count();
+        assert!(
+            white_px > 20,
+            "expected rendered white text pixels, got {white_px}"
+        );
+        assert!(
+            black_px > (frame.width * frame.height / 2) as usize,
+            "expected transparent/black background around title text"
+        );
+    }
+
+    #[test]
+    fn clip_node_graph_effects_modify_rendered_frame() {
+        use crate::model::{ClipGraphNode, ClipNodeGraph, NodeGraphParams};
+
+        let base_clip = Clip {
+            id: 20,
+            asset_id: Some(1),
+            linked_clip_id: None,
+            title_text: None,
+            name: "Clip".to_owned(),
+            track_id: 1,
+            start_frame: 0,
+            duration_frames: 60,
+            source_in_frame: 0,
+            color_hex: "#4488cc".to_owned(),
+            grade: ColorGrade::default(),
+            transform: ClipTransform::default(),
+            keyframes: Vec::new(),
+            selected_lut: None,
+            transition_spec: None,
+            node_graph: None,
+        };
+        let mut fx_clip = base_clip.clone();
+        fx_clip.node_graph = Some(ClipNodeGraph {
+            nodes: vec![ClipGraphNode {
+                id: 1,
+                name: "False Color".to_owned(),
+                kind: "VideoFX".to_owned(),
+                pos_x: 0.0,
+                pos_y: 0.0,
+                bypassed: false,
+                params: NodeGraphParams::ColorCorrect {
+                    lift: 0.0,
+                    gamma: 0.0,
+                    gain: 1.0,
+                    saturation: 1.0,
+                },
+                comments: String::new(),
+                frame_script: String::new(),
+                keyframes: Vec::new(),
+            }],
+            links: Vec::new(),
+            selected: Some(1),
+            ..ClipNodeGraph::default()
+        });
+
+        let pipeline = ColorPipeline::default();
+        let mut src_a = SolidSource {
+            color: [100, 100, 100, 255],
+        };
+        let mut src_b = SolidSource {
+            color: [100, 100, 100, 255],
+        };
+        let plain = render_timeline_frame(
+            &mut src_a,
+            &make_test_project(base_clip),
+            5,
+            64,
+            36,
+            &pipeline,
+        );
+        let filtered = render_timeline_frame(
+            &mut src_b,
+            &make_test_project(fx_clip),
+            5,
+            64,
+            36,
+            &pipeline,
+        );
+        assert_ne!(
+            plain.data, filtered.data,
+            "node graph FX should alter rendered pixels"
+        );
+    }
 }

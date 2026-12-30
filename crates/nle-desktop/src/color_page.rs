@@ -12,6 +12,8 @@ pub struct ColorPageState {
     pub active_left_tab: usize, // 0=Gallery, 1=LUTs, 2=Media Pool, 3=Clips
     pub show_bars: bool,
     pub show_effects: bool,
+    pub show_lightbox: bool,
+    pub show_timeline: bool,
     pub fx_search: String,
     pub scope_tab: usize, // 0=RGB Parade, 1=Keyframes
     pub top_ratio: f32,
@@ -35,6 +37,8 @@ impl ColorPageState {
             active_left_tab: 3,
             show_bars: true,
             show_effects: true,
+            show_lightbox: false,
+            show_timeline: false,
             fx_search: String::new(),
             scope_tab: 0,
             top_ratio: 0.50_f32,
@@ -77,9 +81,13 @@ pub fn draw_color_toolbar(ui: &mut egui::Ui, state: &mut ColorPageState, snap: &
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let _ = ui
-                .selectable_label(false, "Lightbox")
-                .on_hover_text("Overview grid of all clip grades");
+            if ui
+                .selectable_label(state.show_lightbox, "Lightbox")
+                .on_hover_text("Overview grid of all clip grades")
+                .clicked()
+            {
+                state.show_lightbox = !state.show_lightbox;
+            }
             if ui
                 .selectable_label(state.show_effects, "Effects")
                 .on_hover_text("Toggle Color Effects library")
@@ -87,12 +95,20 @@ pub fn draw_color_toolbar(ui: &mut egui::Ui, state: &mut ColorPageState, snap: &
             {
                 state.show_effects = !state.show_effects;
             }
-            let _ = ui
-                .selectable_label(true, "Nodes")
-                .on_hover_text("Node graph editor");
-            let _ = ui
-                .selectable_label(false, "Timeline")
-                .on_hover_text("Mini timeline strip");
+            if ui
+                .selectable_label(!state.show_lightbox, "Nodes")
+                .on_hover_text("Node graph editor")
+                .clicked()
+            {
+                state.show_lightbox = false;
+            }
+            if ui
+                .selectable_label(state.show_timeline, "Timeline")
+                .on_hover_text("Toggle mini timeline clip strip")
+                .clicked()
+            {
+                state.show_timeline = !state.show_timeline;
+            }
             ui.separator();
             ui.label(
                 egui::RichText::new(&snap.project.name)
@@ -111,8 +127,20 @@ pub fn draw_color_page(
     state: &mut ColorPageState,
 ) {
     let avail = ui.available_size();
-    let top_h = (avail.y * state.top_ratio).clamp(150.0_f32, (avail.y - 170.0_f32).max(160.0_f32));
-    let bot_h = (avail.y - top_h - 10.0_f32).max(140.0_f32);
+    let strip_h = if state.show_timeline {
+        72.0_f32.min((avail.y * 0.18_f32).max(56.0_f32))
+    } else {
+        0.0_f32
+    };
+    let strip_gap = if state.show_timeline {
+        6.0_f32
+    } else {
+        0.0_f32
+    };
+    let usable_h = (avail.y - strip_h - strip_gap).max(300.0_f32);
+    let top_h =
+        (usable_h * state.top_ratio).clamp(150.0_f32, (usable_h - 170.0_f32).max(160.0_f32));
+    let bot_h = (usable_h - top_h - 10.0_f32).max(140.0_f32);
 
     let fx_w = if state.show_effects {
         (avail.x * state.fx_ratio).clamp(150.0_f32, (avail.x * 0.34_f32).max(170.0_f32))
@@ -126,198 +154,209 @@ pub fn draw_color_page(
     let (pw, ph) = engine.preview_dimensions(960, 540);
     let frame_img = engine.preview_frame(pw, ph);
 
-    // ── UPPER ROW: Viewer | Node Grid | Effects Library ──────────────────────
-    ui.horizontal(|ui| {
-        let (v_rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, top_h), Sense::hover());
-        let vp = ui.painter_at(v_rect);
-        vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
-        vp.rect_stroke(
-            v_rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0_f32, theme::BORDER),
-            StrokeKind::Inside,
-        );
-        let lut_salt = engine.lut_name().map_or(0_u64, |n| n.len() as u64);
-        state.preview.paint_with_source(
-            ui,
-            v_rect,
-            &frame_img,
-            (
-                snap.revision,
-                snap.project.timeline.playhead_frame,
-                lut_salt,
-                "color_preview",
-            ),
-        );
-        vp.text(
-            Pos2::new(v_rect.left() + 8.0_f32, v_rect.top() + 6.0_f32),
-            Align2::LEFT_TOP,
-            "FIT",
-            FontId::monospace(9.5_f32),
-            theme::TEXT_MUTED,
-        );
-        let tc_display = if snap.timeline_timecode.is_empty() {
-            &snap.timecode
-        } else {
-            &snap.timeline_timecode
-        };
-        vp.text(
-            Pos2::new(v_rect.right() - 8.0_f32, v_rect.top() + 6.0_f32),
-            Align2::RIGHT_TOP,
-            tc_display,
-            FontId::monospace(10.0_f32),
-            Color32::WHITE,
-        );
-        vp.text(
-            Pos2::new(v_rect.left() + 8.0_f32, v_rect.bottom() - 8.0_f32),
-            Align2::LEFT_BOTTOM,
-            format!(
-                "Space: {}",
-                if engine.color_pipeline().working_space == WorkingSpace::LinearRec709 {
-                    "Linear Rec.709"
-                } else {
-                    "ACEScg"
-                }
-            ),
-            FontId::monospace(9.0_f32),
-            theme::TEXT_SECONDARY,
-        );
-
-        draw_v_splitter(ui, top_h, |dx| {
-            state.node_ratio =
-                (state.node_ratio - dx / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.38_f32);
-        });
-
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Clip")
-                        .strong()
-                        .size(10.5_f32)
-                        .color(theme::TEXT_SECONDARY),
-                );
-                if ui
-                    .small_button("+ Serial")
-                    .on_hover_text("Append serial corrector node")
-                    .clicked()
-                {
-                    graph.add_node(NodeKind::ColorCorrect);
-                }
-                if ui
-                    .small_button("Bypass")
-                    .on_hover_text("Toggle bypass on selected node")
-                    .clicked()
-                {
-                    graph.toggle_bypass_selected();
-                }
-            });
-            let exec = graph.to_exec_graph();
-            match exec.topological_order() {
-                Ok(order) => {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "DAG valid · {} nodes · topo {:?}",
-                            order.len(),
-                            order
-                        ))
-                        .monospace()
-                        .size(8.5_f32)
-                        .color(theme::TEXT_MUTED),
-                    );
-                }
-                Err(err) => {
-                    ui.label(
-                        egui::RichText::new(format!("Graph error: {err}"))
-                            .size(9.5_f32)
-                            .color(theme::ACCENT_RED),
-                    );
-                }
-            }
-            nodes::draw_node_graph(
+    // ── UPPER ROW: Lightbox Grid OR Viewer | Node Grid | Effects Library ─────
+    if state.show_lightbox {
+        draw_lightbox_grid(ui, engine, snap, Vec2::new(avail.x, top_h));
+    } else {
+        ui.horizontal(|ui| {
+            let (v_rect, _) = ui.allocate_exact_size(Vec2::new(viewer_w, top_h), Sense::hover());
+            let vp = ui.painter_at(v_rect);
+            vp.rect_filled(v_rect, CornerRadius::ZERO, theme::BG_VIEWER);
+            vp.rect_stroke(
+                v_rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.0_f32, theme::BORDER),
+                StrokeKind::Inside,
+            );
+            let lut_salt = engine.lut_name().map_or(0_u64, |n| n.len() as u64);
+            state.preview.paint_with_source(
                 ui,
-                graph,
-                "color_nodes",
-                Vec2::new(node_w, (top_h - 38.0_f32).max(100.0_f32)),
+                v_rect,
+                &frame_img,
+                (
+                    snap.revision,
+                    snap.project.timeline.playhead_frame,
+                    lut_salt,
+                    "color_preview",
+                ),
             );
-        });
+            vp.text(
+                Pos2::new(v_rect.left() + 8.0_f32, v_rect.top() + 6.0_f32),
+                Align2::LEFT_TOP,
+                "FIT",
+                FontId::monospace(9.5_f32),
+                theme::TEXT_MUTED,
+            );
+            let tc_display = if snap.timeline_timecode.is_empty() {
+                &snap.timecode
+            } else {
+                &snap.timeline_timecode
+            };
+            vp.text(
+                Pos2::new(v_rect.right() - 8.0_f32, v_rect.top() + 6.0_f32),
+                Align2::RIGHT_TOP,
+                tc_display,
+                FontId::monospace(10.0_f32),
+                Color32::WHITE,
+            );
+            vp.text(
+                Pos2::new(v_rect.left() + 8.0_f32, v_rect.bottom() - 8.0_f32),
+                Align2::LEFT_BOTTOM,
+                format!(
+                    "Space: {}",
+                    if engine.color_pipeline().working_space == WorkingSpace::LinearRec709 {
+                        "Linear Rec.709"
+                    } else {
+                        "ACEScg"
+                    }
+                ),
+                FontId::monospace(9.0_f32),
+                theme::TEXT_SECONDARY,
+            );
 
-        if state.show_effects {
             draw_v_splitter(ui, top_h, |dx| {
-                state.fx_ratio =
-                    (state.fx_ratio - dx / avail.x.max(1.0_f32)).clamp(0.12_f32, 0.34_f32);
+                state.node_ratio =
+                    (state.node_ratio - dx / avail.x.max(1.0_f32)).clamp(0.14_f32, 0.38_f32);
             });
-            ui.allocate_ui_with_layout(
-                Vec2::new(fx_w, top_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::Frame::NONE
-                        .fill(theme::BG_PANEL)
-                        .stroke(Stroke::new(1.0_f32, theme::BORDER))
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(fx_w - 12.0_f32, top_h - 12.0_f32));
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "FX Library ({})  |  Settings",
-                                    nle_core::RESOLVE_FX_FAMILIES.len()
-                                ))
-                                .strong()
-                                .size(10.5_f32)
-                                .color(theme::TEXT_SECONDARY),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut state.fx_search)
-                                    .hint_text("Filter FX...")
-                                    .desired_width((fx_w - 20.0_f32).max(80.0_f32)),
-                            );
-                            ui.separator();
-                            let q = state.fx_search.trim().to_ascii_lowercase();
-                            egui::ScrollArea::vertical()
-                                .id_salt("color_fx_scroll")
-                                .show(ui, |ui| {
-                                    for fx in nle_core::RESOLVE_FX_FAMILIES {
-                                        if !q.is_empty() && !fx.to_ascii_lowercase().contains(&q) {
-                                            continue;
+
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Clip")
+                            .strong()
+                            .size(10.5_f32)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    if ui
+                        .small_button("+ Serial")
+                        .on_hover_text("Append serial corrector node")
+                        .clicked()
+                    {
+                        graph.add_node(NodeKind::ColorCorrect);
+                    }
+                    if ui
+                        .small_button("Bypass")
+                        .on_hover_text("Toggle bypass on selected node")
+                        .clicked()
+                    {
+                        graph.toggle_bypass_selected();
+                    }
+                });
+                let exec = graph.to_exec_graph();
+                match exec.topological_order() {
+                    Ok(order) => {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "DAG valid · {} nodes · topo {:?}",
+                                order.len(),
+                                order
+                            ))
+                            .monospace()
+                            .size(8.5_f32)
+                            .color(theme::TEXT_MUTED),
+                        );
+                    }
+                    Err(err) => {
+                        ui.label(
+                            egui::RichText::new(format!("Graph error: {err}"))
+                                .size(9.5_f32)
+                                .color(theme::ACCENT_RED),
+                        );
+                    }
+                }
+                nodes::draw_node_graph(
+                    ui,
+                    graph,
+                    "color_nodes",
+                    Vec2::new(node_w, (top_h - 38.0_f32).max(100.0_f32)),
+                );
+            });
+
+            if state.show_effects {
+                draw_v_splitter(ui, top_h, |dx| {
+                    state.fx_ratio =
+                        (state.fx_ratio - dx / avail.x.max(1.0_f32)).clamp(0.12_f32, 0.34_f32);
+                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(fx_w, top_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::Frame::NONE
+                            .fill(theme::BG_PANEL)
+                            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_min_size(Vec2::new(fx_w - 12.0_f32, top_h - 12.0_f32));
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "FX Library ({})  |  Settings",
+                                        nle_core::RESOLVE_FX_FAMILIES.len()
+                                    ))
+                                    .strong()
+                                    .size(10.5_f32)
+                                    .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.fx_search)
+                                        .hint_text("Filter FX...")
+                                        .desired_width((fx_w - 20.0_f32).max(80.0_f32)),
+                                );
+                                ui.separator();
+                                let q = state.fx_search.trim().to_ascii_lowercase();
+                                egui::ScrollArea::vertical()
+                                    .id_salt("color_fx_scroll")
+                                    .show(ui, |ui| {
+                                        for fx in nle_core::RESOLVE_FX_FAMILIES {
+                                            if !q.is_empty()
+                                                && !fx.to_ascii_lowercase().contains(&q)
+                                            {
+                                                continue;
+                                            }
+                                            let kind = if fx.contains("Blur")
+                                                || fx.contains("Sharpen")
+                                                || fx.contains("Texture")
+                                            {
+                                                NodeKind::Blur
+                                            } else if fx.contains("Transform")
+                                                || fx.contains("Warp")
+                                                || fx.contains("Generate")
+                                                || fx.contains("Temporal")
+                                            {
+                                                NodeKind::Transform
+                                            } else {
+                                                NodeKind::ColorCorrect
+                                            };
+                                            if ui
+                                                .selectable_label(
+                                                    false,
+                                                    egui::RichText::new(fx)
+                                                        .size(10.5_f32)
+                                                        .color(theme::TEXT_SECONDARY),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Add {fx} node to the active Color graph"
+                                                ))
+                                                .clicked()
+                                            {
+                                                graph.add_node(kind);
+                                            }
                                         }
-                                        let kind = if fx.contains("Blur")
-                                            || fx.contains("Sharpen")
-                                            || fx.contains("Texture")
-                                        {
-                                            NodeKind::Blur
-                                        } else if fx.contains("Transform")
-                                            || fx.contains("Warp")
-                                            || fx.contains("Generate")
-                                            || fx.contains("Temporal")
-                                        {
-                                            NodeKind::Transform
-                                        } else {
-                                            NodeKind::ColorCorrect
-                                        };
-                                        if ui
-                                            .selectable_label(
-                                                false,
-                                                egui::RichText::new(fx)
-                                                    .size(10.5_f32)
-                                                    .color(theme::TEXT_SECONDARY),
-                                            )
-                                            .on_hover_text(format!(
-                                                "Add {fx} node to the active Color graph"
-                                            ))
-                                            .clicked()
-                                        {
-                                            graph.add_node(kind);
-                                        }
-                                    }
-                                });
-                        });
-                },
-            );
-        }
-    });
+                                    });
+                            });
+                    },
+                );
+            }
+        });
+    }
 
     draw_h_splitter(ui, avail.x, |dy| {
-        state.top_ratio = (state.top_ratio + dy / avail.y.max(1.0_f32)).clamp(0.28_f32, 0.72_f32);
+        state.top_ratio = (state.top_ratio + dy / usable_h.max(1.0_f32)).clamp(0.28_f32, 0.72_f32);
     });
+
+    if state.show_timeline {
+        draw_mini_timeline_strip(ui, engine, snap, Vec2::new(avail.x, strip_h));
+        ui.add_space(strip_gap);
+    }
 
     // ── LOWER ROW: Primaries (Color Bars / Wheels) | Scopes & Keyframes ──────
     let left_w =
@@ -966,4 +1005,414 @@ fn draw_h_splitter(ui: &mut egui::Ui, width: f32, mut on_drag: impl FnMut(f32)) 
     if resp.dragged() {
         on_drag(resp.drag_delta().y);
     }
+}
+
+fn is_grade_modified(grade: &ColorGrade) -> bool {
+    let def = ColorGrade::default();
+    (grade.lift - def.lift).abs() > 1e-4_f32
+        || (grade.gamma - def.gamma).abs() > 1e-4_f32
+        || (grade.gain - def.gain).abs() > 1e-4_f32
+        || (grade.offset - def.offset).abs() > 1e-4_f32
+        || (grade.contrast - def.contrast).abs() > 1e-4_f32
+        || (grade.saturation - def.saturation).abs() > 1e-4_f32
+}
+
+fn parse_clip_color(hex: &str) -> Color32 {
+    let cleaned = hex.trim().trim_start_matches('#');
+    if cleaned.is_ascii() && cleaned.len() == 6 {
+        if let (Some(rs), Some(gs), Some(bs)) =
+            (cleaned.get(0..2), cleaned.get(2..4), cleaned.get(4..6))
+        {
+            if let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(rs, 16),
+                u8::from_str_radix(gs, 16),
+                u8::from_str_radix(bs, 16),
+            ) {
+                return Color32::from_rgb(r, g, b);
+            }
+        }
+    }
+    Color32::from_rgb(76, 86, 106)
+}
+
+fn grade_swatch_color(base: Color32, grade: &ColorGrade, tone: f32) -> Color32 {
+    let r0 = f32::from(base.r()) / 255.0_f32;
+    let g0 = f32::from(base.g()) / 255.0_f32;
+    let b0 = f32::from(base.b()) / 255.0_f32;
+    let scale =
+        (tone * grade.gain + grade.offset + grade.lift * (1.0_f32 - tone) * 0.6_f32).max(0.05_f32);
+    let gamma_exp = (1.0_f32 - grade.gamma * 0.45_f32).clamp(0.4_f32, 2.2_f32);
+    let apply_ch = |c: f32| -> f32 {
+        let v = (c * scale).clamp(0.0_f32, 1.0_f32).powf(gamma_exp);
+        ((v - 0.5_f32) * grade.contrast + 0.5_f32).clamp(0.0_f32, 1.0_f32)
+    };
+    let mut r = apply_ch(r0);
+    let mut g = apply_ch(g0);
+    let mut b = apply_ch(b0);
+    let luma = 0.2126_f32 * r + 0.7152_f32 * g + 0.0722_f32 * b;
+    r = (luma + (r - luma) * grade.saturation).clamp(0.0_f32, 1.0_f32);
+    g = (luma + (g - luma) * grade.saturation).clamp(0.0_f32, 1.0_f32);
+    b = (luma + (b - luma) * grade.saturation).clamp(0.0_f32, 1.0_f32);
+    Color32::from_rgb(
+        (r * 255.0_f32).round() as u8,
+        (g * 255.0_f32).round() as u8,
+        (b * 255.0_f32).round() as u8,
+    )
+}
+
+fn draw_lightbox_grid(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    size: Vec2,
+) {
+    let clips: Vec<_> = snap
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(move |c| (t.name.as_str(), c)))
+        .collect();
+
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::Frame::NONE
+            .fill(theme::BG_PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_size(Vec2::new(
+                    (size.x - 16.0_f32).max(120.0_f32),
+                    (size.y - 16.0_f32).max(100.0_f32),
+                ));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Lightbox").strong().size(11.0_f32));
+                    ui.label(
+                        egui::RichText::new(format!("{} clips", clips.len()))
+                            .monospace()
+                            .size(9.5_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.label(
+                        egui::RichText::new("Click a thumbnail to select its clip")
+                            .size(9.5_f32)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+                ui.separator();
+
+                if clips.is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new("No clips on the timeline yet.")
+                                .size(11.0_f32)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    return;
+                }
+
+                let inner_w = (size.x - 28.0_f32).max(160.0_f32);
+                let card_w = 176.0_f32;
+                let card_h = 104.0_f32;
+                let gap = 8.0_f32;
+                let cols = ((inner_w + gap) / (card_w + gap)).floor().max(1.0_f32) as usize;
+                let actual_card_w =
+                    ((inner_w - gap * (cols.saturating_sub(1) as f32)) / cols as f32).max(120.0_f32);
+
+                let mut selected_now: Option<u64> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("color_lightbox_scroll")
+                    .show(ui, |ui| {
+                        for row in clips.chunks(cols) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for (track_name, clip) in row {
+                                    let is_selected = snap.selected_clip_id == Some(clip.id);
+                                    let modified = is_grade_modified(&clip.grade);
+                                    let base_color = parse_clip_color(&clip.color_hex);
+
+                                    let (card_rect, resp) = ui.allocate_exact_size(
+                                        Vec2::new(actual_card_w, card_h),
+                                        Sense::click(),
+                                    );
+                                    let p = ui.painter_at(card_rect);
+                                    p.rect_filled(card_rect, CornerRadius::same(3), theme::BG_VIEWER);
+                                    let border_color = if is_selected {
+                                        theme::ACCENT_AMBER
+                                    } else if resp.hovered() {
+                                        theme::BORDER_STRONG
+                                    } else {
+                                        theme::BORDER
+                                    };
+                                    p.rect_stroke(
+                                        card_rect,
+                                        CornerRadius::same(3),
+                                        Stroke::new(
+                                            if is_selected { 1.6_f32 } else { 1.0_f32 },
+                                            border_color,
+                                        ),
+                                        StrokeKind::Inside,
+                                    );
+
+                                    // 3-band grade swatch thumbnail (shadows / midtones / highlights)
+                                    let thumb_rect = eframe::egui::Rect::from_min_max(
+                                        Pos2::new(card_rect.left() + 4.0_f32, card_rect.top() + 4.0_f32),
+                                        Pos2::new(
+                                            card_rect.right() - 4.0_f32,
+                                            card_rect.bottom() - 36.0_f32,
+                                        ),
+                                    );
+                                    let band_w = thumb_rect.width() / 3.0_f32;
+                                    for (bi, tone) in [0.35_f32, 0.72_f32, 1.05_f32].iter().enumerate()
+                                    {
+                                        let br = eframe::egui::Rect::from_min_max(
+                                            Pos2::new(
+                                                thumb_rect.left() + band_w * bi as f32,
+                                                thumb_rect.top(),
+                                            ),
+                                            Pos2::new(
+                                                thumb_rect.left() + band_w * (bi + 1) as f32,
+                                                thumb_rect.bottom(),
+                                            ),
+                                        );
+                                        p.rect_filled(
+                                            br,
+                                            CornerRadius::ZERO,
+                                            grade_swatch_color(base_color, &clip.grade, *tone),
+                                        );
+                                    }
+                                    p.rect_stroke(
+                                        thumb_rect,
+                                        CornerRadius::same(1),
+                                        Stroke::new(0.8_f32, Color32::from_black_alpha(120)),
+                                        StrokeKind::Inside,
+                                    );
+
+                                    // Clip id badge
+                                    p.text(
+                                        Pos2::new(thumb_rect.left() + 4.0_f32, thumb_rect.top() + 3.0_f32),
+                                        Align2::LEFT_TOP,
+                                        format!("#{}", clip.id),
+                                        FontId::monospace(8.5_f32),
+                                        Color32::WHITE,
+                                    );
+                                    if modified {
+                                        p.circle_filled(
+                                            Pos2::new(
+                                                thumb_rect.right() - 7.0_f32,
+                                                thumb_rect.top() + 7.0_f32,
+                                            ),
+                                            3.5_f32,
+                                            theme::ACCENT_AMBER,
+                                        );
+                                    }
+
+                                    // Clip metadata footer
+                                    let label_name: String = clip.name.chars().take(20).collect();
+                                    p.text(
+                                        Pos2::new(
+                                            card_rect.left() + 6.0_f32,
+                                            thumb_rect.bottom() + 4.0_f32,
+                                        ),
+                                        Align2::LEFT_TOP,
+                                        label_name,
+                                        FontId::proportional(10.0_f32),
+                                        if is_selected {
+                                            Color32::WHITE
+                                        } else {
+                                            theme::TEXT_PRIMARY
+                                        },
+                                    );
+                                    p.text(
+                                        Pos2::new(
+                                            card_rect.left() + 6.0_f32,
+                                            card_rect.bottom() - 14.0_f32,
+                                        ),
+                                        Align2::LEFT_TOP,
+                                        format!(
+                                            "{track_name} · {}f · C{:.2} S{:.2}",
+                                            clip.duration_frames,
+                                            clip.grade.contrast,
+                                            clip.grade.saturation
+                                        ),
+                                        FontId::monospace(8.0_f32),
+                                        theme::TEXT_MUTED,
+                                    );
+
+                                    if resp.clicked() {
+                                        selected_now = Some(clip.id);
+                                    }
+                                    resp.on_hover_text(format!(
+                                        "{} ({track_name})\nLift {:.2}  Gamma {:.2}  Gain {:.2}  Offset {:.2}",
+                                        clip.name,
+                                        clip.grade.lift,
+                                        clip.grade.gamma,
+                                        clip.grade.gain,
+                                        clip.grade.offset
+                                    ));
+                                }
+                            });
+                            ui.add_space(gap);
+                        }
+                    });
+
+                if let Some(cid) = selected_now {
+                    engine.select_clip(Some(cid));
+                }
+            });
+    });
+}
+
+fn draw_mini_timeline_strip(
+    ui: &mut egui::Ui,
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    size: Vec2,
+) {
+    let tracks = &snap.project.timeline.tracks;
+    let total_clips: usize = tracks.iter().map(|t| t.clips.len()).sum();
+    let max_end = tracks
+        .iter()
+        .flat_map(|t| t.clips.iter())
+        .map(|c| c.start_frame.saturating_add(c.duration_frames.max(1)))
+        .max()
+        .unwrap_or(1)
+        .max(snap.project.timeline.playhead_frame)
+        .max(1);
+
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::Frame::NONE
+            .fill(theme::BG_PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_size(Vec2::new(
+                    (size.x - 12.0_f32).max(120.0_f32),
+                    (size.y - 12.0_f32).max(36.0_f32),
+                ));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Timeline Strip")
+                            .strong()
+                            .size(10.0_f32),
+                    );
+                    let tc_display = if snap.timeline_timecode.is_empty() {
+                        &snap.timecode
+                    } else {
+                        &snap.timeline_timecode
+                    };
+                    ui.label(
+                        egui::RichText::new(tc_display)
+                            .monospace()
+                            .size(9.0_f32)
+                            .color(theme::ACCENT_RED),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{total_clips} clips · {max_end}f"))
+                            .monospace()
+                            .size(9.0_f32)
+                            .color(theme::TEXT_MUTED),
+                    );
+                });
+
+                let strip_w = (size.x - 16.0_f32).max(100.0_f32);
+                let strip_h = (size.y - 34.0_f32).max(20.0_f32);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::hover());
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, CornerRadius::same(2), theme::BG_VIEWER);
+                p.rect_stroke(
+                    rect,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0_f32, theme::BORDER),
+                    StrokeKind::Inside,
+                );
+
+                let track_count = tracks.len().max(1);
+                let lane_h = (rect.height() - 4.0_f32) / track_count as f32;
+                let mut selected_now: Option<u64> = None;
+
+                for (ti, track) in tracks.iter().enumerate() {
+                    let ly = rect.top() + 2.0_f32 + lane_h * ti as f32;
+                    for clip in &track.clips {
+                        let start_frac = (clip.start_frame.max(0) as f32 / max_end as f32)
+                            .clamp(0.0_f32, 1.0_f32);
+                        let end_frac =
+                            (clip.start_frame.saturating_add(clip.duration_frames.max(1)) as f32
+                                / max_end as f32)
+                                .clamp(start_frac, 1.0_f32);
+                        let x0 = rect.left() + 2.0_f32 + start_frac * (rect.width() - 4.0_f32);
+                        let x1 = (rect.left() + 2.0_f32 + end_frac * (rect.width() - 4.0_f32))
+                            .max(x0 + 6.0_f32)
+                            .min(rect.right() - 2.0_f32);
+                        let c_rect = eframe::egui::Rect::from_min_max(
+                            Pos2::new(x0, ly + 1.0_f32),
+                            Pos2::new(x1, (ly + lane_h - 1.5_f32).max(ly + 6.0_f32)),
+                        );
+                        let is_selected = snap.selected_clip_id == Some(clip.id);
+                        let modified = is_grade_modified(&clip.grade);
+                        let fill = grade_swatch_color(
+                            parse_clip_color(&clip.color_hex),
+                            &clip.grade,
+                            0.85_f32,
+                        );
+                        p.rect_filled(c_rect, CornerRadius::same(2), fill);
+                        p.rect_stroke(
+                            c_rect,
+                            CornerRadius::same(2),
+                            Stroke::new(
+                                if is_selected { 1.5_f32 } else { 0.8_f32 },
+                                if is_selected {
+                                    theme::ACCENT_AMBER
+                                } else {
+                                    Color32::from_black_alpha(140)
+                                },
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        if c_rect.width() >= 36.0_f32 {
+                            let label: String = clip.name.chars().take(16).collect();
+                            p.text(
+                                Pos2::new(c_rect.left() + 4.0_f32, c_rect.center().y),
+                                Align2::LEFT_CENTER,
+                                label,
+                                FontId::proportional(8.5_f32),
+                                Color32::WHITE,
+                            );
+                        }
+                        if modified {
+                            p.circle_filled(
+                                Pos2::new(c_rect.right() - 4.5_f32, c_rect.top() + 4.5_f32),
+                                2.2_f32,
+                                theme::ACCENT_AMBER,
+                            );
+                        }
+                        let resp = ui.interact(
+                            c_rect,
+                            ui.id().with(("color_mini_clip", clip.id)),
+                            Sense::click(),
+                        );
+                        if resp.clicked() {
+                            selected_now = Some(clip.id);
+                        }
+                        resp.on_hover_text(format!(
+                            "{} ({} · {}f)",
+                            clip.name, track.name, clip.duration_frames
+                        ));
+                    }
+                }
+
+                // Playhead indicator
+                let ph_frac = (snap.project.timeline.playhead_frame.max(0) as f32 / max_end as f32)
+                    .clamp(0.0_f32, 1.0_f32);
+                let ph_x = rect.left() + 2.0_f32 + ph_frac * (rect.width() - 4.0_f32);
+                p.line_segment(
+                    [Pos2::new(ph_x, rect.top()), Pos2::new(ph_x, rect.bottom())],
+                    Stroke::new(1.5_f32, theme::ACCENT_RED),
+                );
+
+                if let Some(cid) = selected_now {
+                    engine.select_clip(Some(cid));
+                }
+            });
+    });
 }

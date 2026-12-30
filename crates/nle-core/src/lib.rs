@@ -68,9 +68,12 @@ pub use mesh::{
     UserPermission, discover_lan_ipv4, generate_lan_token, mesh_fetch_state, mesh_ping_ms,
 };
 pub use model::{
-    Clip, ClipTransform, ColorGrade, DEFAULT_TIMELINE_START_HOUR, KEYFRAME_PARAMS, Marker,
-    MediaAsset, Page, Project, Timecode, Timeline, Tool, Track, TrackKind, Transition,
-    ValidationError, ViewerFocus, next_available_id, transform_param, validate_project,
+    Clip, ClipGraphLink, ClipGraphNode, ClipNodeGraph, ClipTransform, ClipTransitionSpec,
+    ColorGrade, CompositeMode, DEFAULT_TIMELINE_START_HOUR, EqBand, EqBandKind, ImageScaling,
+    KEYFRAME_PARAMS, Marker, MediaAsset, NodeGraphParams, PROJECT_SCHEMA_VERSION, Page, Project,
+    RetimeProcess, Timecode, Timeline, Tool, Track, TrackKind, Transition, TransitionAlignment,
+    TransitionEase, ValidationError, ViewerFocus, default_eq_bands, migrate_project,
+    next_available_id, transform_param, validate_project,
 };
 pub use playback::{
     AudioClock, AvSync, BoundedQueue, DisplayFrame, PlaybackConfig, PlaybackSession, PlaybackStats,

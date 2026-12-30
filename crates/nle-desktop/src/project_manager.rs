@@ -579,12 +579,13 @@ pub fn draw_project_manager(
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
                     ui.set_min_size(Vec2::new(modal_w - 36.0_f32, body_h));
+                    ui.set_max_size(Vec2::new(modal_w - 36.0_f32, body_h));
                     if state.library_tab == PmLibraryTab::Network {
                         draw_network_panel(ui, state);
                         return;
                     }
                     if state.library_tab == PmLibraryTab::Cloud {
-                        if let Some(open_entry) = draw_cloud_panel(ui, state) {
+                        if let Some(open_entry) = draw_cloud_panel(ui, state, body_h) {
                             state.open = false;
                             action = Some(PmAction::OpenProject(open_entry));
                         }
@@ -1485,7 +1486,7 @@ struct ProviderCardSpec<'a> {
     selected: bool,
 }
 
-fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
+fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>, card_w: f32) -> bool {
     let mut clicked = false;
     let stroke_col = if spec.selected {
         theme::ACCENT_RED
@@ -1499,11 +1500,12 @@ fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
             stroke_col,
         ))
         .corner_radius(CornerRadius::same(4))
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
-            ui.set_min_width(250.0_f32);
+            let inner_w = (card_w - 22.0_f32).max(160.0_f32);
+            ui.set_width(inner_w);
             ui.horizontal(|ui| {
-                let (br, _) = ui.allocate_exact_size(Vec2::splat(28.0_f32), Sense::hover());
+                let (br, _) = ui.allocate_exact_size(Vec2::splat(26.0_f32), Sense::hover());
                 ui.painter().rect_filled(
                     br,
                     CornerRadius::same(6),
@@ -1519,28 +1521,31 @@ fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
                     br.center(),
                     Align2::CENTER_CENTER,
                     spec.badge,
-                    FontId::proportional(10.5_f32),
+                    FontId::proportional(10.0_f32),
                     spec.badge_color,
                 );
 
                 ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new(spec.title)
-                            .strong()
-                            .size(12.0_f32)
-                            .color(Color32::WHITE),
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(spec.title)
+                                .strong()
+                                .size(11.5_f32)
+                                .color(Color32::WHITE),
+                        );
+                        draw_status_pill(ui, spec.status_text, spec.status_color);
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(spec.subtitle)
+                                .size(9.5_f32)
+                                .color(theme::TEXT_MUTED),
+                        )
+                        .truncate(),
                     );
-                    ui.label(
-                        egui::RichText::new(spec.subtitle)
-                            .size(10.0_f32)
-                            .color(theme::TEXT_MUTED),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    draw_status_pill(ui, spec.status_text, spec.status_color);
                 });
             });
-            ui.add_space(8.0_f32);
+            ui.add_space(6.0_f32);
             if ui.button(spec.btn_label).clicked() {
                 clicked = true;
             }
@@ -1548,16 +1553,27 @@ fn draw_provider_card(ui: &mut egui::Ui, spec: &ProviderCardSpec<'_>) -> bool {
     clicked
 }
 
-fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Option<ProjectEntry> {
+fn draw_cloud_panel(
+    ui: &mut egui::Ui,
+    state: &mut ProjectManagerState,
+    max_h: f32,
+) -> Option<ProjectEntry> {
     let mut open_entry = None;
     let green = Color32::from_rgb(76, 206, 120);
     let blue = Color32::from_rgb(90, 165, 250);
     let g_found = detect_google_drive_path().is_some();
     let od_found = detect_onedrive_path().is_some();
+    let max_w = ui.available_width().max(280.0_f32);
+    let content_w = (max_w - 18.0_f32).max(240.0_f32);
+    let card_w = ((content_w - 10.0_f32) * 0.5_f32).max(180.0_f32);
+    let field_w = (content_w - 135.0_f32).clamp(120.0_f32, 380.0_f32);
 
     egui::ScrollArea::vertical()
         .id_salt("pm_cloud_scroll")
+        .max_height((max_h - 12.0_f32).max(140.0_f32))
+        .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_max_width(content_w);
             ui.label(
                 egui::RichText::new("Cloud Accounts & Mesh Storage Drives")
                     .strong()
@@ -1565,90 +1581,95 @@ fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Optio
                     .color(Color32::WHITE),
             );
             ui.add_space(4.0_f32);
-            ui.label(
-                egui::RichText::new("One-click connect for Google Drive, OneDrive, Local Host storage, or a Wi-Fi / LAN external hard disk.")
-                    .size(10.5_f32)
-                    .color(theme::TEXT_MUTED),
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("One-click connect for Google Drive, OneDrive, Local Host storage, or a Wi-Fi / LAN external hard disk.")
+                        .size(10.5_f32)
+                        .color(theme::TEXT_MUTED),
+                )
+                .wrap(),
             );
             ui.add_space(10.0_f32);
 
-            // ── 2×2 PROVIDER CARDS ───────────────────────────────────────────
-            egui::Grid::new("pm_provider_cards")
-                .num_columns(2)
-                .spacing(Vec2::new(12.0_f32, 10.0_f32))
-                .show(ui, |ui| {
-                    if draw_provider_card(
-                        ui,
-                        &ProviderCardSpec {
-                            badge: "GD",
-                            badge_color: Color32::from_rgb(80, 195, 130),
-                            title: "Google Drive",
-                            subtitle: "Gmail / Google Workspace Drive",
-                            status_text: if g_found { "DETECTED" } else { "BROWSER" },
-                            status_color: if g_found { green } else { theme::ACCENT_AMBER },
-                            btn_label: if g_found { "Link Google Drive" } else { "Connect Google Drive" },
-                            selected: state.cloud_provider == CloudProviderKind::GoogleDrive,
-                        },
-                    ) {
-                        state.cloud_provider = CloudProviderKind::GoogleDrive;
-                        state.connect_provider_one_click(DriveKind::GoogleDrive);
-                    }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0_f32;
+                if draw_provider_card(
+                    ui,
+                    &ProviderCardSpec {
+                        badge: "GD",
+                        badge_color: Color32::from_rgb(80, 195, 130),
+                        title: "Google Drive",
+                        subtitle: "Gmail / Google Workspace Drive",
+                        status_text: if g_found { "DETECTED" } else { "BROWSER" },
+                        status_color: if g_found { green } else { theme::ACCENT_AMBER },
+                        btn_label: if g_found { "Link Google Drive" } else { "Connect Google Drive" },
+                        selected: state.cloud_provider == CloudProviderKind::GoogleDrive,
+                    },
+                    card_w,
+                ) {
+                    state.cloud_provider = CloudProviderKind::GoogleDrive;
+                    state.connect_provider_one_click(DriveKind::GoogleDrive);
+                }
 
-                    if draw_provider_card(
-                        ui,
-                        &ProviderCardSpec {
-                            badge: "OD",
-                            badge_color: blue,
-                            title: "OneDrive",
-                            subtitle: "Microsoft 365 / Personal OneDrive",
-                            status_text: if od_found { "DETECTED" } else { "BROWSER" },
-                            status_color: if od_found { green } else { theme::ACCENT_AMBER },
-                            btn_label: if od_found { "Link OneDrive" } else { "Connect OneDrive" },
-                            selected: state.cloud_provider == CloudProviderKind::OneDrive,
-                        },
-                    ) {
-                        state.cloud_provider = CloudProviderKind::OneDrive;
-                        state.connect_provider_one_click(DriveKind::OneDrive);
-                    }
-                    ui.end_row();
+                if draw_provider_card(
+                    ui,
+                    &ProviderCardSpec {
+                        badge: "OD",
+                        badge_color: blue,
+                        title: "OneDrive",
+                        subtitle: "Microsoft 365 / Personal OneDrive",
+                        status_text: if od_found { "DETECTED" } else { "BROWSER" },
+                        status_color: if od_found { green } else { theme::ACCENT_AMBER },
+                        btn_label: if od_found { "Link OneDrive" } else { "Connect OneDrive" },
+                        selected: state.cloud_provider == CloudProviderKind::OneDrive,
+                    },
+                    card_w,
+                ) {
+                    state.cloud_provider = CloudProviderKind::OneDrive;
+                    state.connect_provider_one_click(DriveKind::OneDrive);
+                }
+            });
+            ui.add_space(8.0_f32);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0_f32;
+                if draw_provider_card(
+                    ui,
+                    &ProviderCardSpec {
+                        badge: "LH",
+                        badge_color: Color32::from_rgb(175, 180, 195),
+                        title: "Local Host Storage",
+                        subtitle: "Primary PC project library",
+                        status_text: "ONLINE",
+                        status_color: green,
+                        btn_label: "Scan Local Folder",
+                        selected: false,
+                    },
+                    card_w,
+                ) {
+                    state.cloud_provider = CloudProviderKind::LocalFolder;
+                    state.cloud_folder = nle_core::paths::projects_dir().to_string_lossy().into_owned();
+                    state.scan_cloud_folder();
+                }
 
-                    if draw_provider_card(
-                        ui,
-                        &ProviderCardSpec {
-                            badge: "LH",
-                            badge_color: Color32::from_rgb(175, 180, 195),
-                            title: "Local Host Storage",
-                            subtitle: "Primary PC project library",
-                            status_text: "ONLINE",
-                            status_color: green,
-                            btn_label: "Scan Local Folder",
-                            selected: false,
-                        },
-                    ) {
-                        state.cloud_provider = CloudProviderKind::LocalFolder;
-                        state.cloud_folder = nle_core::paths::projects_dir().to_string_lossy().into_owned();
-                        state.scan_cloud_folder();
-                    }
-
-                    if draw_provider_card(
-                        ui,
-                        &ProviderCardSpec {
-                            badge: "LAN",
-                            badge_color: theme::ACCENT_AMBER,
-                            title: "Wi-Fi / Network HDD",
-                            subtitle: "Router HDD, SMB, or UNC share",
-                            status_text: "CUSTOM",
-                            status_color: theme::TEXT_SECONDARY,
-                            btn_label: "Configure Drive",
-                            selected: state.cloud_provider == CloudProviderKind::LocalFolder,
-                        },
-                    ) {
-                        state.cloud_provider = CloudProviderKind::LocalFolder;
-                        state.cloud_status =
-                            "Enter your Wi-Fi / SMB HDD path below (e.g. \\\\ROUTER\\Share or Z:\\Projects) and click Add Drive to Mesh.".to_owned();
-                    }
-                    ui.end_row();
-                });
+                if draw_provider_card(
+                    ui,
+                    &ProviderCardSpec {
+                        badge: "LAN",
+                        badge_color: theme::ACCENT_AMBER,
+                        title: "Wi-Fi / Network HDD",
+                        subtitle: "Router HDD, SMB, or UNC share",
+                        status_text: "CUSTOM",
+                        status_color: theme::TEXT_SECONDARY,
+                        btn_label: "Configure Drive",
+                        selected: state.cloud_provider == CloudProviderKind::LocalFolder,
+                    },
+                    card_w,
+                ) {
+                    state.cloud_provider = CloudProviderKind::LocalFolder;
+                    state.cloud_status =
+                        "Enter your Wi-Fi / SMB HDD path below (e.g. \\\\ROUTER\\Share or Z:\\Projects) and click Add Drive to Mesh.".to_owned();
+                }
+            });
 
             ui.add_space(10.0_f32);
             egui::Frame::NONE
@@ -1669,20 +1690,20 @@ fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Optio
                             ui.label(egui::RichText::new("Drive Name").color(theme::TEXT_SECONDARY));
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.drive_name_input)
-                                    .desired_width(260.0_f32)
+                                    .desired_width(field_w.min(260.0_f32))
                                     .hint_text("e.g. Studio Wi-Fi HDD"),
                             );
                             ui.end_row();
                             ui.label(egui::RichText::new("Path / Mount").color(theme::TEXT_SECONDARY));
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.cloud_folder)
-                                    .desired_width(380.0_f32)
+                                    .desired_width(field_w)
                                     .hint_text("Local folder, synced Google Drive/OneDrive, or \\\\SERVER\\Share"),
                             );
                             ui.end_row();
                         });
                     ui.add_space(6.0_f32);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button("Scan Folder").clicked() {
                             state.scan_cloud_folder();
                         }
@@ -1693,10 +1714,13 @@ fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Optio
                 });
 
             ui.add_space(6.0_f32);
-            ui.label(
-                egui::RichText::new(&state.cloud_status)
-                    .size(10.5_f32)
-                    .color(theme::ACCENT_AMBER),
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&state.cloud_status)
+                        .size(10.5_f32)
+                        .color(theme::ACCENT_AMBER),
+                )
+                .wrap(),
             );
 
             ui.add_space(10.0_f32);
@@ -1712,30 +1736,34 @@ fn draw_cloud_panel(ui: &mut egui::Ui, state: &mut ProjectManagerState) -> Optio
                 .map(|st| st.drives.clone())
                 .unwrap_or_default();
             let mut remove_drive: Option<String> = None;
-            egui::Grid::new("pm_drives_table")
-                .striped(true)
-                .num_columns(5)
-                .spacing(Vec2::new(12.0_f32, 4.0_f32))
+            egui::ScrollArea::horizontal()
+                .id_salt("pm_drives_table_scroll")
                 .show(ui, |ui| {
-                    ui.strong("Name");
-                    ui.strong("Type");
-                    ui.strong("Status");
-                    ui.strong("Path");
-                    ui.strong("Action");
-                    ui.end_row();
-                    for d in &drives {
-                        ui.label(egui::RichText::new(&d.name).size(10.5_f32));
-                        ui.label(egui::RichText::new(d.kind.label()).size(10.0_f32).color(theme::TEXT_MUTED));
-                        let st_col = if d.online { green } else { theme::ACCENT_AMBER };
-                        ui.label(egui::RichText::new(&d.status).size(10.0_f32).color(st_col));
-                        ui.label(egui::RichText::new(&d.root_path).monospace().size(9.5_f32));
-                        if d.id == "local-host" {
-                            ui.label(egui::RichText::new("Core").size(10.0_f32).color(theme::TEXT_MUTED));
-                        } else if ui.small_button("Remove").clicked() {
-                            remove_drive = Some(d.id.clone());
-                        }
-                        ui.end_row();
-                    }
+                    egui::Grid::new("pm_drives_table")
+                        .striped(true)
+                        .num_columns(5)
+                        .spacing(Vec2::new(12.0_f32, 4.0_f32))
+                        .show(ui, |ui| {
+                            ui.strong("Name");
+                            ui.strong("Type");
+                            ui.strong("Status");
+                            ui.strong("Path");
+                            ui.strong("Action");
+                            ui.end_row();
+                            for d in &drives {
+                                ui.label(egui::RichText::new(&d.name).size(10.5_f32));
+                                ui.label(egui::RichText::new(d.kind.label()).size(10.0_f32).color(theme::TEXT_MUTED));
+                                let st_col = if d.online { green } else { theme::ACCENT_AMBER };
+                                ui.label(egui::RichText::new(&d.status).size(10.0_f32).color(st_col));
+                                ui.label(egui::RichText::new(&d.root_path).monospace().size(9.5_f32));
+                                if d.id == "local-host" {
+                                    ui.label(egui::RichText::new("Core").size(10.0_f32).color(theme::TEXT_MUTED));
+                                } else if ui.small_button("Remove").clicked() {
+                                    remove_drive = Some(d.id.clone());
+                                }
+                                ui.end_row();
+                            }
+                        });
                 });
             if let Some(did) = remove_drive
                 && let Ok(mut st) = state.mesh_state.write()

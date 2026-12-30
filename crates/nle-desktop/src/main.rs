@@ -141,6 +141,7 @@ impl StudioApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let typing_in_field = ctx.wants_keyboard_input();
         let mut events = Vec::new();
         ctx.input(|input| {
             for evt in &input.events {
@@ -152,6 +153,17 @@ impl StudioApp {
                     ..
                 } = evt
                 {
+                    let ctrl = modifiers.ctrl || modifiers.command;
+                    if typing_in_field {
+                        // Do not hijack bare keys or text-editing shortcuts while a TextEdit has focus.
+                        let allow_while_typing = ctrl
+                            && !modifiers.alt
+                            && !modifiers.shift
+                            && matches!(*key, egui::Key::S | egui::Key::N);
+                        if !allow_while_typing {
+                            continue;
+                        }
+                    }
                     if *key == egui::Key::Slash && modifiers.shift {
                         self.show_shortcuts = !self.show_shortcuts;
                         continue;
@@ -160,7 +172,6 @@ impl StudioApp {
                         self.pm_state.open = !self.pm_state.open;
                         continue;
                     }
-                    let ctrl = modifiers.ctrl || modifiers.command;
                     if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::N {
                         self.engine.create_timeline(None);
                         continue;
@@ -182,6 +193,18 @@ impl StudioApp {
                                 nle_core::paths::projects_dir().join(format!("{stem}.plp.json"))
                             });
                         let _ = self.engine.save_project_atomic(&target);
+                        continue;
+                    }
+                    if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::Z {
+                        self.engine.apply_action(Action::Undo);
+                        continue;
+                    }
+                    if ctrl
+                        && !modifiers.alt
+                        && ((*key == egui::Key::Y && !modifiers.shift)
+                            || (*key == egui::Key::Z && modifiers.shift))
+                    {
+                        self.engine.apply_action(Action::Redo);
                         continue;
                     }
                     if ctrl && !modifiers.alt && !modifiers.shift && *key == egui::Key::C {
@@ -479,6 +502,34 @@ impl StudioApp {
         self.show_settings = open;
     }
 
+    fn handle_trackpad_zoom(
+        &mut self,
+        ctx: &egui::Context,
+        active_page: Page,
+        prev_cut_zoom: f32,
+        prev_edit_zoom: f32,
+    ) {
+        if self.pm_state.open || self.show_shortcuts || self.show_settings {
+            return;
+        }
+        let zoom_delta = ctx.input(egui::InputState::zoom_delta);
+        if !zoom_delta.is_finite() || (zoom_delta - 1.0_f32).abs() <= 1e-4_f32 {
+            return;
+        }
+        match active_page {
+            // Skip if the active page already handled zoom this frame.
+            Page::Cut if (self.cut_state.timeline_zoom - prev_cut_zoom).abs() <= 1e-6_f32 => {
+                self.cut_state.timeline_zoom =
+                    (self.cut_state.timeline_zoom * zoom_delta).clamp(0.4_f32, 4.0_f32);
+            }
+            Page::Edit if (self.edit_state.timeline_zoom - prev_edit_zoom).abs() <= 1e-6_f32 => {
+                self.edit_state.timeline_zoom =
+                    (self.edit_state.timeline_zoom * zoom_delta).clamp(1.0_f32, 16.0_f32);
+            }
+            _ => {}
+        }
+    }
+
     fn draw_shortcut_modal(&mut self, ctx: &egui::Context) {
         if !self.show_shortcuts {
             return;
@@ -533,13 +584,25 @@ impl eframe::App for StudioApp {
         }
         let snap_before = self.engine.snapshot();
         if snap_before.playing {
-            self.engine.poll_playback(elapsed);
+            // Zoom-sensitive precision playback: slowing down smoothly when zoomed in
+            // on Cut/Edit makes tracking and frame-accurate cutting effortless.
+            let active_zoom = match snap_before.active_page {
+                Page::Cut => self.cut_state.timeline_zoom,
+                Page::Edit => self.edit_state.timeline_zoom,
+                _ => 1.0_f32,
+            };
+            let zoom_factor = active_zoom.max(1.0_f32).sqrt().clamp(1.0_f32, 4.0_f32);
+            let scaled_elapsed = elapsed.div_f32(zoom_factor);
+            self.engine.poll_playback(scaled_elapsed);
             ctx.request_repaint_after(Duration::from_millis(16));
         }
 
         let snap = self.engine.snapshot();
         self.draw_top_bars(ctx, &snap);
         self.draw_page_bar(ctx, &snap);
+
+        let prev_cut_zoom = self.cut_state.timeline_zoom;
+        let prev_edit_zoom = self.edit_state.timeline_zoom;
 
         egui::CentralPanel::default()
             .frame(
@@ -600,6 +663,8 @@ impl eframe::App for StudioApp {
                     );
                 }
             });
+
+        self.handle_trackpad_zoom(ctx, snap.active_page, prev_cut_zoom, prev_edit_zoom);
 
         self.draw_shortcut_modal(ctx);
         self.draw_settings_modal(ctx, &snap);

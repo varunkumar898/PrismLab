@@ -74,7 +74,23 @@ fn split_undo_redo_and_shuttle_behave_deterministically() -> Result<(), CoreErro
         .map(|t| t.clips.len())
         .sum();
 
-    // Playhead starts at frame 72 inside V1 A001 (0..168) and A1 (0..312).
+    let selected_id = engine.snapshot().selected_clip_id;
+    // Playhead starts at frame 72 inside V1 A001 (0..168, selected by default) and A1 (0..312).
+    // With a clip selected, SplitAtPlayhead cuts ONLY the selected clip (and its linked partner).
+    engine.apply_action(Action::SplitAtPlayhead);
+    let after_selected_split: usize = engine
+        .snapshot()
+        .project
+        .timeline
+        .tracks
+        .iter()
+        .map(|t| t.clips.len())
+        .sum();
+    assert_eq!(after_selected_split, initial_clips + 1);
+
+    engine.apply_action(Action::Undo);
+    // With no clip selected, SplitAtPlayhead splits all unlocked tracks under the playhead.
+    engine.select_clip(None);
     engine.apply_action(Action::SplitAtPlayhead);
     let after_split: usize = engine
         .snapshot()
@@ -120,6 +136,7 @@ fn split_undo_redo_and_shuttle_behave_deterministically() -> Result<(), CoreErro
     // Viewer toggle and color grade undoable mutation.
     engine.apply_action(Action::ToggleViewerFocus);
     assert_eq!(engine.snapshot().viewer_focus, ViewerFocus::Source);
+    engine.select_clip(selected_id);
     engine.update_selected_grade(ColorGrade {
         gain: 1.5,
         ..ColorGrade::default()
