@@ -347,11 +347,13 @@ pub struct EditPageState {
     pub insp_ratio: f32,
     pub upper_ratio: f32,
     pub timeline_zoom: f32,
+    pub timeline_scroll_frames: f32,
     pub params_height: f32,
     pub dim_audio: bool,
     pub monitor_volume: f32,
     pub preview: PreviewTexture,
     pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
+    pub waveform_cache: HashMap<(u64, usize), Vec<f32>>,
     dragging_item: Option<EditDragPayload>,
 }
 
@@ -361,6 +363,7 @@ impl std::fmt::Debug for EditPageState {
             .field("left_tab", &self.left_tab)
             .field("inspector_tab", &self.inspector_tab)
             .field("thumb_cache_len", &self.thumb_cache.len())
+            .field("waveform_cache_len", &self.waveform_cache.len())
             .finish_non_exhaustive()
     }
 }
@@ -385,11 +388,13 @@ impl EditPageState {
             insp_ratio: 0.24_f32,
             upper_ratio: 0.50_f32,
             timeline_zoom: 1.0_f32,
+            timeline_scroll_frames: 0.0_f32,
             params_height: 118.0_f32,
             dim_audio: false,
             monitor_volume: 0.85_f32,
             preview: PreviewTexture::default(),
             thumb_cache: HashMap::new(),
+            waveform_cache: HashMap::new(),
             dragging_item: None,
         }
     }
@@ -1943,9 +1948,29 @@ pub fn draw_edit_page(
                 );
 
                 let base_frames = tl.total_duration_frames().max(24) as f32;
-                let total_frames = (base_frames / state.timeline_zoom.max(1.0_f32)).max(12.0_f32);
                 let lane_left = rect.left() + hdr_w;
                 let lane_w = (rect.width() - hdr_w).max(100.0_f32);
+                let hover_in_tl = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .is_some_and(|pos| rect.contains(pos));
+                if hover_in_tl {
+                    let (zoom_d, pan_x) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta.x));
+                    if (zoom_d - 1.0_f32).abs() > 1e-3_f32 {
+                        state.timeline_zoom =
+                            (state.timeline_zoom * zoom_d).clamp(1.0_f32, 16.0_f32);
+                    }
+                    if pan_x.abs() > 0.01_f32 {
+                        let vis_frames =
+                            (base_frames / state.timeline_zoom.max(1.0_f32)).max(12.0_f32);
+                        let delta_frames = -(pan_x / lane_w) * vis_frames;
+                        state.timeline_scroll_frames += delta_frames;
+                    }
+                }
+                let total_frames = (base_frames / state.timeline_zoom.max(1.0_f32)).max(12.0_f32);
+                let max_scroll = (base_frames - total_frames).max(0.0_f32);
+                state.timeline_scroll_frames =
+                    state.timeline_scroll_frames.clamp(0.0_f32, max_scroll);
+                let scroll_frames = state.timeline_scroll_frames;
                 let ruler_rect = Rect::from_min_size(
                     Pos2::new(lane_left, rect.top()),
                     Vec2::new(lane_w, ruler_h),
@@ -1968,54 +1993,60 @@ pub fn draw_edit_page(
                     && let Some(pos) = ruler_resp.interact_pointer_pos()
                 {
                     let ratio = ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
-                    scrub_frame = Some((ratio * total_frames).round() as i64);
+                    scrub_frame = Some((scroll_frames + ratio * total_frames).round() as i64);
                 }
 
                 // Ruler timecode ticks in SMPTE timeline-start timecode.
                 let fps = i64::from(tl.fps.max(1));
                 let step_secs = (total_frames / fps as f32 / 8.0_f32).ceil().max(1.0_f32) as i64;
                 let major_step = step_secs * fps;
-                let mut tf = 0_i64;
-                while tf <= total_frames as i64 {
-                    let tx = lane_left + (tf as f32 / total_frames) * lane_w;
+                let vis_end = scroll_frames + total_frames;
+                let mut tf = (scroll_frames.max(0.0_f32) as i64 / major_step) * major_step;
+                while (tf as f32) <= vis_end {
+                    let tx = lane_left + ((tf as f32 - scroll_frames) / total_frames) * lane_w;
                     if tx > lane_left + lane_w - 2.0_f32 {
                         break;
                     }
-                    p.line_segment(
-                        [
-                            Pos2::new(tx, ruler_rect.bottom() - 9.0_f32),
-                            Pos2::new(tx, ruler_rect.bottom()),
-                        ],
-                        Stroke::new(1.0_f32, theme::TEXT_MUTED),
-                    );
-                    let mid = tf + (major_step / 2).max(1);
-                    if mid <= total_frames as i64 {
-                        let mx = lane_left + (mid as f32 / total_frames) * lane_w;
+                    if tx >= lane_left {
                         p.line_segment(
                             [
-                                Pos2::new(mx, ruler_rect.bottom() - 5.0_f32),
-                                Pos2::new(mx, ruler_rect.bottom()),
+                                Pos2::new(tx, ruler_rect.bottom() - 9.0_f32),
+                                Pos2::new(tx, ruler_rect.bottom()),
                             ],
-                            Stroke::new(0.8_f32, theme::BORDER_STRONG),
+                            Stroke::new(1.0_f32, theme::TEXT_MUTED),
                         );
+                        if tx + 62.0_f32 <= lane_left + lane_w {
+                            p.text(
+                                Pos2::new(tx + 3.0_f32, ruler_rect.top() + 6.0_f32),
+                                Align2::LEFT_TOP,
+                                timeline_tc(tc, drop_frame, tf),
+                                FontId::monospace(8.5_f32),
+                                theme::TEXT_MUTED,
+                            );
+                        }
                     }
-                    if tx + 62.0_f32 <= lane_left + lane_w {
-                        p.text(
-                            Pos2::new(tx + 3.0_f32, ruler_rect.top() + 6.0_f32),
-                            Align2::LEFT_TOP,
-                            timeline_tc(tc, drop_frame, tf),
-                            FontId::monospace(8.5_f32),
-                            theme::TEXT_MUTED,
-                        );
+                    let mid = tf + (major_step / 2).max(1);
+                    if (mid as f32) <= vis_end {
+                        let mx = lane_left + ((mid as f32 - scroll_frames) / total_frames) * lane_w;
+                        if mx >= lane_left && mx <= lane_left + lane_w {
+                            p.line_segment(
+                                [
+                                    Pos2::new(mx, ruler_rect.bottom() - 5.0_f32),
+                                    Pos2::new(mx, ruler_rect.bottom()),
+                                ],
+                                Stroke::new(0.8_f32, theme::BORDER_STRONG),
+                            );
+                        }
                     }
                     tf += major_step;
                 }
                 // Marker dots along the ruler.
                 for marker in &tl.markers {
-                    if marker.frame < 0 || marker.frame as f32 > total_frames {
+                    if (marker.frame as f32) < scroll_frames || marker.frame as f32 > vis_end {
                         continue;
                     }
-                    let mx = lane_left + (marker.frame as f32 / total_frames) * lane_w;
+                    let mx =
+                        lane_left + ((marker.frame as f32 - scroll_frames) / total_frames) * lane_w;
                     let mcol = theme::parse_hex_color(&marker.color_hex, theme::ACCENT_AMBER);
                     p.circle_filled(Pos2::new(mx, ruler_rect.top() + 6.0_f32), 3.2_f32, mcol);
                 }
@@ -2033,6 +2064,11 @@ pub fn draw_edit_page(
                 let mut video_idx = 0_usize;
                 let mut audio_idx = 0_usize;
                 let active_drag = state.dragging_item.clone();
+                let is_busy_drag = scrub_frame.is_some()
+                    || active_drag.is_some()
+                    || ruler_resp.dragged()
+                    || ui.input(|i| i.pointer.is_decidedly_dragging());
+                let max_new_thumbs_this_frame: usize = if is_busy_drag { 0 } else { 2 };
                 let drag_ptr = if active_drag.is_some() {
                     ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()))
                 } else {
@@ -2207,7 +2243,8 @@ pub fn draw_edit_page(
                     let mut clip_hit_on_track = false;
 
                     for clip in &track.clips {
-                        let x0 = lane_left + (clip.start_frame as f32 / total_frames) * lane_w;
+                        let x0 = lane_left
+                            + ((clip.start_frame as f32 - scroll_frames) / total_frames) * lane_w;
                         let cw =
                             ((clip.duration_frames as f32 / total_frames) * lane_w).max(10.0_f32);
                         let crect = Rect::from_min_size(
@@ -2243,8 +2280,11 @@ pub fn draw_edit_page(
                         let art_bot = (bar_rect.top() - 1.0_f32).max(art_top + 4.0_f32);
                         let art_h = art_bot - art_top;
 
+                        let clip_visible =
+                            crect.right() >= lane_left && crect.left() <= lane_left + lane_w;
                         // Paint real video filmstrip thumbnails above the clip title bar.
-                        if track.kind == TrackKind::Video
+                        if clip_visible
+                            && track.kind == TrackKind::Video
                             && let Some(asset_id) = clip.asset_id
                             && art_h >= 10.0_f32
                         {
@@ -2286,7 +2326,7 @@ pub fn draw_edit_page(
                                 let cache_key = (asset_id, src_frame);
                                 if !state.thumb_cache.contains_key(&cache_key)
                                     && state.thumb_cache.len() < 64
-                                    && new_thumbs_this_frame < 2
+                                    && new_thumbs_this_frame < max_new_thumbs_this_frame
                                 {
                                     if let Some(img) =
                                         engine.clip_thumbnail(asset_id, src_frame, req_w, req_h)
@@ -2322,15 +2362,27 @@ pub fn draw_edit_page(
                                     );
                                 }
                             }
-                        } else if track.kind == TrackKind::Audio && art_h >= 6.0_f32 {
-                            // Per-clip decoded PCM waveform peaks (falls back to summary only if uncached).
+                        } else if clip_visible && track.kind == TrackKind::Audio && art_h >= 6.0_f32
+                        {
+                            // Per-clip decoded PCM waveform peaks (cached in EditPageState by (asset_id, desired_bars)).
                             let desired_bars = ((crect.width() / 2.5_f32) as usize).clamp(8, 256);
-                            let per_clip = clip
-                                .asset_id
-                                .map(|aid| engine.waveform_peaks_for_asset(aid, desired_bars))
-                                .filter(|v| !v.is_empty());
-                            let peaks: &[f32] =
-                                per_clip.as_deref().unwrap_or(&snap.waveform_samples);
+                            let per_clip: Option<&[f32]> = if let Some(aid) = clip.asset_id {
+                                let cache_key = (aid, desired_bars);
+                                if !state.waveform_cache.contains_key(&cache_key) && !is_busy_drag {
+                                    if state.waveform_cache.len() >= 256 {
+                                        state.waveform_cache.clear();
+                                    }
+                                    let computed =
+                                        engine.waveform_peaks_for_asset(aid, desired_bars);
+                                    if !computed.is_empty() {
+                                        state.waveform_cache.insert(cache_key, computed);
+                                    }
+                                }
+                                state.waveform_cache.get(&cache_key).map(Vec::as_slice)
+                            } else {
+                                None
+                            };
+                            let peaks: &[f32] = per_clip.unwrap_or(&snap.waveform_samples);
                             if !peaks.is_empty() {
                                 let mid = (art_top + art_bot) * 0.5_f32;
                                 let half_max = (art_h * 0.46_f32).max(1.5_f32);
@@ -2378,14 +2430,19 @@ pub fn draw_edit_page(
                             slot_x += 12.0_f32;
                         }
                         let dur_font = FontId::monospace(8.5_f32);
-                        let secs = (clip.duration_frames.max(0) / i64::from(tl.fps.max(1))) as u32;
-                        let dur_label = format!("{:02}:{:02}", secs / 60, secs % 60);
-                        let dur_w = p
-                            .layout_no_wrap(dur_label.clone(), dur_font.clone(), Color32::WHITE)
-                            .size()
-                            .x;
-                        let show_dur = cw >= 88.0_f32;
+                        let frames_total = clip.duration_frames.max(0);
+                        let secs = (frames_total / i64::from(tl.fps.max(1))) as u32;
+                        let show_dur = cw >= 64.0_f32;
                         let name_right = if show_dur {
+                            let dur_label = if cw >= 120.0_f32 {
+                                format!("{:02}:{:02} · {}f", secs / 60, secs % 60, frames_total)
+                            } else {
+                                format!("{}f", frames_total)
+                            };
+                            let dur_w = p
+                                .layout_no_wrap(dur_label.clone(), dur_font.clone(), Color32::WHITE)
+                                .size()
+                                .x;
                             let dur_x = bar_rect.right() - 4.0_f32 - dur_w;
                             p.text(
                                 Pos2::new(dur_x, badge_cy),
@@ -2465,7 +2522,8 @@ pub fn draw_edit_page(
                                 if let Some(pos) = cresp.interact_pointer_pos() {
                                     let ratio =
                                         ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
-                                    blade_frame = Some((ratio * total_frames).round() as i64);
+                                    blade_frame =
+                                        Some((scroll_frames + ratio * total_frames).round() as i64);
                                 }
                             } else {
                                 clicked_clip = Some(clip.id);
@@ -2490,7 +2548,7 @@ pub fn draw_edit_page(
                         );
                         if lane_rect.contains(pos) {
                             let ratio = ((pos.x - lane_left) / lane_w).clamp(0.0_f32, 1.0_f32);
-                            let drop_frame = (ratio * total_frames).round() as i64;
+                            let drop_frame = (scroll_frames + ratio * total_frames).round() as i64;
                             p.rect_filled(
                                 lane_rect,
                                 CornerRadius::same(2),
@@ -2520,8 +2578,12 @@ pub fn draw_edit_page(
 
                 // Transition wedges drawn directly on timeline edit points.
                 for tr in &tl.transitions {
-                    let tx = lane_left + (tr.frame as f32 / total_frames) * lane_w;
+                    let tx =
+                        lane_left + ((tr.frame as f32 - scroll_frames) / total_frames) * lane_w;
                     let tw = ((tr.duration_frames as f32 / total_frames) * lane_w).max(6.0_f32);
+                    if tx + tw < lane_left || tx - tw > lane_left + lane_w {
+                        continue;
+                    }
                     let trect = Rect::from_center_size(
                         Pos2::new(tx, row_top + 6.0_f32),
                         Vec2::new(tw, 10.0_f32),
@@ -2530,7 +2592,8 @@ pub fn draw_edit_page(
                 }
 
                 let ph_x = lane_left
-                    + ((tl.playhead_frame as f32 / total_frames) * lane_w).clamp(0.0_f32, lane_w);
+                    + (((tl.playhead_frame as f32 - scroll_frames) / total_frames) * lane_w)
+                        .clamp(0.0_f32, lane_w);
                 p.line_segment(
                     [
                         Pos2::new(ph_x, rect.top() + ruler_h),
@@ -2657,20 +2720,29 @@ pub fn draw_edit_page(
                             ui.set_min_size(Vec2::new(mixer_w - 12.0_f32, lower_h - 12.0_f32));
                             section_label(ui, "Mixer  ·  FX → DY → EQ");
                             ui.separator();
-                            let audio_tracks: Vec<(u64, String, bool, bool)> = snap
+                            let any_solo = snap
                                 .project
                                 .timeline
                                 .tracks
                                 .iter()
-                                .filter(|t| t.kind == TrackKind::Audio)
-                                .map(|t| (t.id, t.name.clone(), t.muted, t.solo))
-                                .collect();
-                            let any_solo = audio_tracks.iter().any(|(_, _, _, solo)| *solo);
+                                .any(|t| t.kind == TrackKind::Audio && t.solo);
+                            let mut mix_toggle_solo: Option<u64> = None;
+                            let mut mix_toggle_mute: Option<u64> = None;
                             egui::ScrollArea::vertical()
                                 .id_salt("edit_mixer_scroll")
                                 .max_height((lower_h - 72.0_f32).max(60.0_f32))
                                 .show(ui, |ui| {
-                                    for (tid, tname, muted, solo) in audio_tracks {
+                                    for track in snap
+                                        .project
+                                        .timeline
+                                        .tracks
+                                        .iter()
+                                        .filter(|t| t.kind == TrackKind::Audio)
+                                    {
+                                        let tid = track.id;
+                                        let tname = track.name.as_str();
+                                        let muted = track.muted;
+                                        let solo = track.solo;
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 5.0_f32;
                                             let (dot_rect, _) = ui.allocate_exact_size(
@@ -2690,7 +2762,7 @@ pub fn draw_edit_page(
                                                 |ui| {
                                                     ui.add(
                                                         egui::Label::new(
-                                                            egui::RichText::new(&tname)
+                                                            egui::RichText::new(tname)
                                                                 .size(FONT_BODY)
                                                                 .color(if muted {
                                                                     theme::TEXT_MUTED
@@ -2702,7 +2774,7 @@ pub fn draw_edit_page(
                                                         )
                                                         .truncate(),
                                                     )
-                                                    .on_hover_text(&tname);
+                                                    .on_hover_text(tname);
                                                 },
                                             );
                                             if mixer_dot_toggle(
@@ -2718,7 +2790,7 @@ pub fn draw_edit_page(
                                             )
                                             .clicked()
                                             {
-                                                engine.toggle_track_solo(tid);
+                                                mix_toggle_solo = Some(tid);
                                             }
                                             if mixer_dot_toggle(
                                                 ui,
@@ -2733,12 +2805,18 @@ pub fn draw_edit_page(
                                             )
                                             .clicked()
                                             {
-                                                engine.toggle_track_mute(tid);
+                                                mix_toggle_mute = Some(tid);
                                             }
                                         });
                                         ui.add_space(2.0_f32);
                                     }
                                 });
+                            if let Some(tid) = mix_toggle_solo {
+                                engine.toggle_track_solo(tid);
+                            }
+                            if let Some(tid) = mix_toggle_mute {
+                                engine.toggle_track_mute(tid);
+                            }
                             ui.separator();
                             let (ml, mr) = (
                                 snap.meter_levels.0.clamp(0.0_f32, 1.0_f32),
@@ -3861,13 +3939,13 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
     }
     let mut go_to: Option<i64> = None;
     let mut remove: Option<(String, i64)> = None;
-    for (param, frame, value) in clip.keyframes.clone() {
+    for (param, frame, value) in &clip.keyframes {
         let label = KEYFRAME_PARAMS
             .iter()
-            .find(|(k, _)| *k == param)
+            .find(|(k, _)| *k == param.as_str())
             .map_or(param.as_str(), |(_, l)| *l);
         ui.horizontal(|ui| {
-            let on_playhead = frame == local;
+            let on_playhead = *frame == local;
             ui.label(
                 egui::RichText::new(format!("{label} @ {frame}f = {value:.2}"))
                     .monospace()
@@ -3884,14 +3962,14 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
                     .on_hover_text("Delete keyframe")
                     .clicked()
                 {
-                    remove = Some((param.clone(), frame));
+                    remove = Some((param.clone(), *frame));
                 }
                 if ui
                     .small_button("Go")
                     .on_hover_text("Move playhead to keyframe")
                     .clicked()
                 {
-                    go_to = Some(frame);
+                    go_to = Some(*frame);
                 }
             });
         });

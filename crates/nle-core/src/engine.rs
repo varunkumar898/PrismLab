@@ -96,8 +96,9 @@ struct ThumbResult {
 #[derive(Debug)]
 pub struct EditorEngine {
     project: Project,
-    cached_project: RwLock<(u64, Arc<Project>)>,
+    cached_project: RwLock<(u64, u64, Arc<Project>)>,
     revision: u64,
+    content_revision: u64,
     dirty: bool,
     current_project_path: Option<PathBuf>,
     active_page: Page,
@@ -122,6 +123,7 @@ pub struct EditorEngine {
     playback_dropped_frames: u64,
     playback_accum_secs: f64,
     audio_cache: std::collections::HashMap<u64, crate::audio::PcmBuffer>,
+    waveform_peak_cache: RwLock<HashMap<(u64, usize), Vec<f32>>>,
     device_audio: Option<crate::audio::DevicePlaybackHandle>,
     audio_clock: Option<Arc<crate::playback::AudioClock>>,
     monitor_volume: f32,
@@ -159,11 +161,12 @@ impl EditorEngine {
             .map_err(|e| CoreError::PoolBuild(e.to_string()))?;
 
         let project = demo_project();
-        let cached_project = RwLock::new((1, Arc::new(project.clone())));
+        let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let mut engine = Self {
             project,
             cached_project,
             revision: 1,
+            content_revision: 1,
             dirty: false,
             current_project_path: None,
             active_page: Page::Edit,
@@ -187,6 +190,7 @@ impl EditorEngine {
             playback_dropped_frames: 0,
             playback_accum_secs: 0.0,
             audio_cache: std::collections::HashMap::new(),
+            waveform_peak_cache: RwLock::new(HashMap::new()),
             device_audio: None,
             audio_clock: None,
             monitor_volume: 1.0_f32,
@@ -296,12 +300,13 @@ impl EditorEngine {
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
         };
-        let cached_project = RwLock::new((1, Arc::new(project.clone())));
+        let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let next_id = next_available_id(&project);
         Ok(Self {
             project,
             cached_project,
             revision: 1,
+            content_revision: 1,
             dirty: false,
             current_project_path: None,
             active_page: Page::Edit,
@@ -325,6 +330,7 @@ impl EditorEngine {
             playback_dropped_frames: 0,
             playback_accum_secs: 0.0,
             audio_cache: std::collections::HashMap::new(),
+            waveform_peak_cache: RwLock::new(HashMap::new()),
             device_audio: None,
             audio_clock: None,
             monitor_volume: 1.0_f32,
@@ -922,14 +928,23 @@ impl EditorEngine {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.0 != self.revision {
-            guard.0 = self.revision;
-            guard.1 = Arc::new(self.project.clone());
+            if guard.1 == self.content_revision
+                && let Some(proj) = Arc::get_mut(&mut guard.2)
+            {
+                proj.timeline.playhead_frame = self.project.timeline.playhead_frame;
+                guard.0 = self.revision;
+            } else {
+                guard.0 = self.revision;
+                guard.1 = self.content_revision;
+                guard.2 = Arc::new(self.project.clone());
+            }
         }
-        Arc::clone(&guard.1)
+        Arc::clone(&guard.2)
     }
 
     fn mark_mutated(&mut self) {
         self.revision = self.revision.saturating_add(1);
+        self.content_revision = self.content_revision.saturating_add(1);
         self.dirty = true;
     }
 
@@ -1056,6 +1071,7 @@ impl EditorEngine {
         if ext == "wav" {
             if let Ok(pcm) = crate::audio::load_wav_file(&path) {
                 self.audio_cache.insert(asset_id, pcm);
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
         } else {
             #[cfg(windows)]
@@ -1071,6 +1087,7 @@ impl EditorEngine {
                         samples: samples.samples,
                     },
                 );
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
             // Cross-platform fallback: decode through the ffmpeg subprocess adapter when the
             // native Media Foundation path is unavailable (non-Windows) or produced nothing.
@@ -1087,7 +1104,14 @@ impl EditorEngine {
                         samples: samples.samples,
                     },
                 );
+                self.invalidate_waveform_peak_cache_for_asset(asset_id);
             }
+        }
+    }
+
+    fn invalidate_waveform_peak_cache_for_asset(&self, asset_id: u64) {
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            cache.retain(|(aid, _), _| *aid != asset_id);
         }
     }
 
@@ -1187,13 +1211,16 @@ impl EditorEngine {
     pub fn scrub_playhead(&mut self, frame: i64, velocity_rate: f32) -> (f32, f32) {
         let prev = self.project.timeline.playhead_frame;
         self.set_playhead(frame);
+        let tl_frame = self.project.timeline.playhead_frame;
+        if tl_frame == prev && velocity_rate.abs() <= 1e-3 {
+            return self.meter_levels;
+        }
         let rate = if velocity_rate.abs() > 1e-3 {
             velocity_rate
         } else {
-            (self.project.timeline.playhead_frame - prev) as f32
+            (tl_frame - prev) as f32
         };
         let fps = f64::from(self.project.timeline.fps.max(1));
-        let tl_frame = self.project.timeline.playhead_frame;
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
 
@@ -1438,13 +1465,27 @@ impl EditorEngine {
         self.dim_audio
     }
 
-    /// Returns normalized per-asset waveform peaks at the requested bin count.
+    /// Returns normalized per-asset waveform peaks at the requested bin count,
+    /// caching results by `(asset_id, bins)` until the asset's audio cache updates.
     #[must_use]
     pub fn waveform_peaks_for_asset(&self, asset_id: u64, bins: usize) -> Vec<f32> {
         let Some(pcm) = self.audio_cache.get(&asset_id) else {
             return Vec::new();
         };
-        crate::audio::pcm_peaks_f32(pcm, bins.max(1))
+        let key = (asset_id, bins.max(1));
+        if let Ok(cache) = self.waveform_peak_cache.read()
+            && let Some(cached) = cache.get(&key)
+        {
+            return cached.clone();
+        }
+        let peaks = crate::audio::pcm_peaks_f32(pcm, key.1);
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(key, peaks.clone());
+        }
+        peaks
     }
 
     /// Drains finished frames from `PlaybackSession` (when active) or advances wall-clock
@@ -2569,6 +2610,7 @@ impl EditorEngine {
         self.preview_cache = None;
         self.waveform_samples = self.compute_waveform_summary(256);
         self.last_status = format!("Switched to '{next_name}'");
+        self.content_revision = self.content_revision.saturating_add(1);
         self.mark_view_changed();
         true
     }
@@ -2896,13 +2938,18 @@ impl EditorEngine {
         self.next_id = next_available_id(&project);
         self.project = project;
         self.revision = self.revision.saturating_add(1);
+        self.content_revision = self.content_revision.saturating_add(1);
         {
             let mut guard = self
                 .cached_project
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.0 = self.revision;
-            guard.1 = Arc::new(self.project.clone());
+            guard.1 = self.content_revision;
+            guard.2 = Arc::new(self.project.clone());
+        }
+        if let Ok(mut cache) = self.waveform_peak_cache.write() {
+            cache.clear();
         }
         self.preview_cache = None;
         self.dirty = false;
@@ -3999,6 +4046,64 @@ mod tests {
             restored.snapshot().project.timeline.tracks[0].clips[0].transition_spec,
             Some(spec)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn waveform_peaks_for_asset_is_cached_and_invalidated_cleanly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_empty_named("Waveform Cache Test")?;
+        let pcm_a = crate::audio::PcmBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: (0..1024)
+                .map(|i| ((i as f32) * 0.031_25).sin() * 0.75)
+                .collect(),
+        };
+        let pcm_b = crate::audio::PcmBuffer {
+            sample_rate: 48_000,
+            channels: 1,
+            samples: vec![0.25; 512],
+        };
+        let expected_a_16 = crate::audio::pcm_peaks_f32(&pcm_a, 16);
+        let expected_a_8 = crate::audio::pcm_peaks_f32(&pcm_a, 8);
+        let expected_b_8 = crate::audio::pcm_peaks_f32(&pcm_b, 8);
+
+        assert!(engine.waveform_peaks_for_asset(42, 16).is_empty());
+
+        engine.audio_cache.insert(42, pcm_a);
+        engine.audio_cache.insert(99, pcm_b);
+
+        let first = engine.waveform_peaks_for_asset(42, 16);
+        let second = engine.waveform_peaks_for_asset(42, 16);
+        assert_eq!(first, expected_a_16);
+        assert_eq!(second, expected_a_16);
+
+        let other_bins = engine.waveform_peaks_for_asset(42, 8);
+        assert_eq!(other_bins, expected_a_8);
+
+        let asset_b = engine.waveform_peaks_for_asset(99, 8);
+        assert_eq!(asset_b, expected_b_8);
+
+        if let Ok(cache) = engine.waveform_peak_cache.read() {
+            assert!(cache.contains_key(&(42, 16)));
+            assert!(cache.contains_key(&(42, 8)));
+            assert!(cache.contains_key(&(99, 8)));
+        }
+
+        // Invalidating asset 42 drops only its cached peaks.
+        engine.invalidate_waveform_peak_cache_for_asset(42);
+        if let Ok(cache) = engine.waveform_peak_cache.read() {
+            assert!(!cache.contains_key(&(42, 16)));
+            assert!(!cache.contains_key(&(42, 8)));
+            assert!(cache.contains_key(&(99, 8)));
+        }
+
+        // Repeated identical playhead scrub with zero velocity is a no-op.
+        let rev_before = engine.revision();
+        let meters_before = engine.meter_levels;
+        assert_eq!(engine.scrub_playhead(0, 0.0), meters_before);
+        assert_eq!(engine.revision(), rev_before);
         Ok(())
     }
 }
