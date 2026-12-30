@@ -1549,6 +1549,7 @@ impl EditorEngine {
                         self.playback_dropped_frames
                     );
                 }
+                self.playback_accum_secs = 0.0;
                 return true;
             }
             // Fall through to loop or end-of-timeline stop.
@@ -1570,7 +1571,9 @@ impl EditorEngine {
                 self.last_status = "Reached end of timeline".to_owned();
                 return true;
             }
-            return false;
+            // While the background decoder warms up or seeks to the first keyframe,
+            // fall through to smooth wall-clock advancement so pressing Play responds
+            // instantaneously instead of stalling for 2-3 seconds.
         }
         self.playback_accum_secs += elapsed.as_secs_f64().min(0.25);
         let frame_dur = 1.0 / fps;
