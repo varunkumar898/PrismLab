@@ -11,6 +11,7 @@ pub struct MenuCtx<'a> {
     pub show_inspector: &'a mut bool,
     pub show_project_manager: &'a mut bool,
     pub show_settings: &'a mut bool,
+    pub show_report: &'a mut bool,
     pub fusion_graph: &'a mut NodeGraph,
     pub color_graph: &'a mut NodeGraph,
 }
@@ -794,6 +795,52 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                     if menu_row(ui, "Keyboard Shortcuts", "?", true) {
                         *mc.show_shortcuts = true;
                         ui.close_menu();
+                    }
+                    if menu_row(ui, "Report Bug / Issue...", "", true) {
+                        *mc.show_report = true;
+                        ui.close_menu();
+                    }
+                });
+
+                // Far-right capsule Report button (opens GitHub issue reporter modal)
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let btn_size = egui::vec2(66.0_f32, 18.0_f32);
+                    let (r, resp) = ui.allocate_exact_size(btn_size, egui::Sense::click());
+                    let p = ui.painter_at(r);
+                    let fill = if *mc.show_report || resp.hovered() {
+                        Color32::from_rgb(56, 32, 34)
+                    } else {
+                        Color32::from_rgb(36, 26, 28)
+                    };
+                    let stroke_col = if *mc.show_report || resp.hovered() {
+                        theme::ACCENT_RED
+                    } else {
+                        Color32::from_rgb(120, 66, 72)
+                    };
+                    p.rect_filled(r, egui::CornerRadius::same(9), fill);
+                    p.rect_stroke(
+                        r,
+                        egui::CornerRadius::same(9),
+                        Stroke::new(1.0_f32, stroke_col),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.circle_filled(
+                        egui::pos2(r.left() + 10.0_f32, r.center().y),
+                        2.8_f32,
+                        theme::ACCENT_RED,
+                    );
+                    p.text(
+                        egui::pos2(r.left() + 18.0_f32, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "Report",
+                        egui::FontId::proportional(10.5_f32),
+                        Color32::WHITE,
+                    );
+                    if resp
+                        .on_hover_text("Report a bug, crash, or feedback to GitHub Issues")
+                        .clicked()
+                    {
+                        *mc.show_report = true;
                     }
                 });
             });
