@@ -1779,6 +1779,75 @@ impl EditorEngine {
         true
     }
 
+    /// Moves a clip horizontally and vertically to `target_track_id` of the same [`TrackKind`].
+    /// Rejects missing clips/tracks, locked source or target tracks, or mismatched track kinds
+    /// atomically without mutating the timeline.
+    pub fn move_clip_to_track(
+        &mut self,
+        clip_id: u64,
+        target_track_id: u64,
+        new_start_frame: i64,
+    ) -> bool {
+        let Some((dest_idx, dest_kind, dest_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id == target_track_id)
+            .map(|(i, t)| (i, t.kind, t.locked))
+        else {
+            self.last_status = format!("Destination track #{target_track_id} does not exist");
+            return false;
+        };
+        if dest_locked {
+            self.last_status = format!("Destination track #{target_track_id} is locked");
+            return false;
+        }
+
+        let Some((src_idx, clip_pos, src_kind, src_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.clips
+                    .iter()
+                    .position(|c| c.id == clip_id)
+                    .map(|pos| (ti, pos, t.kind, t.locked))
+            })
+        else {
+            self.last_status = format!("Clip #{clip_id} not found");
+            return false;
+        };
+        if src_locked {
+            self.last_status = format!("Source track for clip #{clip_id} is locked");
+            return false;
+        }
+        if src_kind != dest_kind {
+            self.last_status = format!(
+                "Cannot move clip #{clip_id} between mismatched track kinds ({src_kind:?} -> {dest_kind:?})"
+            );
+            return false;
+        }
+
+        let prev = self.project.timeline.clone();
+        let mut clip = self.project.timeline.tracks[src_idx].clips.remove(clip_pos);
+        let clamped_start = new_start_frame.max(0);
+        clip.start_frame = clamped_start;
+        clip.track_id = target_track_id;
+        let dest_track = &mut self.project.timeline.tracks[dest_idx];
+        dest_track.clips.push(clip);
+        dest_track.clips.sort_by_key(|c| c.start_frame);
+
+        self.history.push(prev);
+        self.mark_mutated();
+        self.last_status =
+            format!("Moved clip #{clip_id} to track #{target_track_id} at frame {clamped_start}");
+        true
+    }
+
     /// Toggles track mute state (undoable).
     pub fn toggle_track_mute(&mut self, track_id: u64) -> bool {
         let prev = self.project.timeline.clone();
@@ -4104,6 +4173,142 @@ mod tests {
         let meters_before = engine.meter_levels;
         assert_eq!(engine.scrub_playhead(0, 0.0), meters_before);
         assert_eq!(engine.revision(), rev_before);
+        Ok(())
+    }
+
+    #[test]
+    fn move_clip_to_track_enforces_kind_and_locks_with_undo_redo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let a2_id = engine.add_track("A2", TrackKind::Audio);
+        let base_undo = engine.snapshot().undo_depth;
+        let base_rev = engine.revision();
+
+        // Mismatched track kinds are rejected atomically.
+        assert!(!engine.move_clip_to_track(101, 3, 24));
+        assert!(!engine.move_clip_to_track(301, 2, 24));
+        // Missing clip or target track are rejected atomically.
+        assert!(!engine.move_clip_to_track(999_999, 2, 24));
+        assert!(!engine.move_clip_to_track(101, 999_999, 24));
+        assert_eq!(engine.snapshot().undo_depth, base_undo);
+        assert_eq!(engine.revision(), base_rev);
+
+        // Locked target track is rejected atomically.
+        assert!(engine.toggle_track_lock(2));
+        let lock_undo = engine.snapshot().undo_depth;
+        let lock_rev = engine.revision();
+        assert!(!engine.move_clip_to_track(101, 2, 24));
+        assert_eq!(engine.snapshot().undo_depth, lock_undo);
+        assert_eq!(engine.revision(), lock_rev);
+        assert!(engine.toggle_track_lock(2));
+
+        // Locked source track is rejected atomically.
+        assert!(engine.toggle_track_lock(1));
+        let src_lock_undo = engine.snapshot().undo_depth;
+        let src_lock_rev = engine.revision();
+        assert!(!engine.move_clip_to_track(101, 2, 24));
+        assert_eq!(engine.snapshot().undo_depth, src_lock_undo);
+        assert_eq!(engine.revision(), src_lock_rev);
+        assert!(engine.toggle_track_lock(1));
+
+        // Video move: V1 -> V2 (clip 101 to frame 24, sorted ahead of clip 201 at frame 96).
+        assert!(engine.move_clip_to_track(101, 2, 24));
+        let after_v = engine.snapshot();
+        let v1_clips = &after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 1)
+            .ok_or("missing V1")?
+            .clips;
+        assert!(v1_clips.iter().all(|c| c.id != 101));
+        let v2_clips = &after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 2)
+            .ok_or("missing V2")?
+            .clips;
+        let v2_ids: Vec<(u64, u64, i64)> = v2_clips
+            .iter()
+            .map(|c| (c.id, c.track_id, c.start_frame))
+            .collect();
+        assert_eq!(v2_ids, vec![(101, 2, 24), (201, 2, 96)]);
+
+        // Audio move: A1 -> A2 (clip 301 to frame 48).
+        assert!(engine.move_clip_to_track(301, a2_id, 48));
+        let after_a = engine.snapshot();
+        let a1_clips = &after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == 3)
+            .ok_or("missing A1")?
+            .clips;
+        assert!(a1_clips.is_empty());
+        let a2_clips = &after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == a2_id)
+            .ok_or("missing A2")?
+            .clips;
+        assert_eq!(a2_clips.len(), 1);
+        assert_eq!(a2_clips[0].id, 301);
+        assert_eq!(a2_clips[0].track_id, a2_id);
+        assert_eq!(a2_clips[0].start_frame, 48);
+
+        // Undo audio move, then undo video move.
+        engine.apply_action(Action::Undo);
+        let undo_a = engine.snapshot();
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 3)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 0))
+        );
+        engine.apply_action(Action::Undo);
+        let undo_v = engine.snapshot();
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 1)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 0))
+        );
+
+        // Redo both moves.
+        engine.apply_action(Action::Redo);
+        engine.apply_action(Action::Redo);
+        let redone = engine.snapshot();
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 2)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 24))
+        );
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == a2_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 48))
+        );
+
         Ok(())
     }
 }

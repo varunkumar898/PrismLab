@@ -57,6 +57,19 @@ impl CutDragPayload {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CutClipDrag {
+    clip_id: u64,
+    source_track_id: u64,
+    source_kind: TrackKind,
+    orig_start_frame: i64,
+    grab_frame_offset: f32,
+    current_start_frame: i64,
+    target_track_id: u64,
+    clip_name: String,
+    duration_frames: i64,
+}
+
 #[derive(Debug)]
 pub struct CutPageState {
     pub active_left_tab: usize, // 0=Media Pool, 1=Sync Bin, 2=Transitions, 3=Titles, 4=Effects, 5=Keyframes
@@ -75,6 +88,7 @@ pub struct CutPageState {
     pub params_height: f32,
     pub preview: PreviewTexture,
     active_drag: Option<CutDragPayload>,
+    clip_drag: Option<CutClipDrag>,
 }
 
 impl Default for CutPageState {
@@ -102,6 +116,7 @@ impl CutPageState {
             params_height: 118.0_f32,
             preview: PreviewTexture::default(),
             active_drag: None,
+            clip_drag: None,
         }
     }
 }
@@ -1275,12 +1290,86 @@ pub fn draw_cut_page(
         .show(ui, |ui| {
             ui.set_min_size(Vec2::new(avail.x - 16.0_f32, strip_h - 8.0_f32));
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Master Seq")
-                        .strong()
-                        .size(10.0_f32)
-                        .color(theme::TEXT_PRIMARY),
-                );
+                // Compact Timeline switcher dropdown
+                let tl_names = engine.timeline_names();
+                let active_tl_idx = engine.active_timeline_index();
+                let active_tl_label: String = tl.name.chars().take(16).collect();
+                egui::ComboBox::from_id_salt("cut_timeline_switcher")
+                    .selected_text(
+                        egui::RichText::new(active_tl_label)
+                            .strong()
+                            .size(10.0_f32)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .width(96.0_f32)
+                    .show_ui(ui, |ui| {
+                        for (idx, name) in tl_names.iter().enumerate() {
+                            if ui.selectable_label(idx == active_tl_idx, name).clicked()
+                                && idx != active_tl_idx
+                            {
+                                let _ = engine.switch_timeline(idx);
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("+ New").clicked() {
+                            let _ = engine.create_timeline(None);
+                        }
+                    });
+                ui.separator();
+                // Compact +V / +A pill buttons to add video and audio tracks directly on Cut
+                let draw_track_pill =
+                    |ui: &mut egui::Ui, label: &str, accent: Color32, tip: &str| -> bool {
+                        let (r, resp) =
+                            ui.allocate_exact_size(Vec2::new(26.0_f32, 18.0_f32), Sense::click());
+                        let bg = if resp.hovered() {
+                            accent.gamma_multiply(0.28_f32)
+                        } else {
+                            theme::BG_PANEL_RAISED
+                        };
+                        let border = if resp.hovered() {
+                            accent
+                        } else {
+                            accent.gamma_multiply(0.55_f32)
+                        };
+                        let p = ui.painter();
+                        p.rect_filled(r, CornerRadius::same(3), bg);
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::same(3),
+                            Stroke::new(1.0_f32, border),
+                            StrokeKind::Inside,
+                        );
+                        p.text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            label,
+                            FontId::monospace(8.5_f32),
+                            if resp.hovered() {
+                                Color32::WHITE
+                            } else {
+                                accent
+                            },
+                        );
+                        resp.on_hover_text(tip).clicked()
+                    };
+                if draw_track_pill(ui, "+V", theme::CLIP_VIDEO_BLUE, "Add Video track") {
+                    let count = tl
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == TrackKind::Video)
+                        .count()
+                        + 1;
+                    let _ = engine.add_track(&format!("Video {count}"), TrackKind::Video);
+                }
+                if draw_track_pill(ui, "+A", theme::CLIP_AUDIO_GREEN, "Add Audio track") {
+                    let count = tl
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == TrackKind::Audio)
+                        .count()
+                        + 1;
+                    let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
+                }
                 ui.separator();
                 // Compact vector icon buttons (matching studio Cut middle bar — zero text clutter)
                 let draw_edit_icon = |ui: &mut egui::Ui, kind: &str, tip: &str| -> bool {
@@ -1940,9 +2029,16 @@ pub fn draw_cut_page(
     let primary_released = ui.ctx().input(|i| i.pointer.any_released());
     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
         state.active_drag = None;
+        state.clip_drag = None;
+    }
+    if let (Some(cd), Some(pos)) = (state.clip_drag.as_mut(), pointer_pos) {
+        let ptr_frame = win_start as f32 + ((pos.x - d_lane.left()) / lane_w) * win_span;
+        cd.current_start_frame = (ptr_frame - cd.grab_frame_offset).round().max(0.0_f32) as i64;
     }
     let mut drop_clip_target: Option<(u64, u64, i64, TrackKind)> = None;
     let mut drop_track_target: Option<(u64, TrackKind)> = None;
+    let mut started_clip_drag: Option<CutClipDrag> = None;
+    let mut clip_drag_target_row_y: Option<f32> = None;
 
     let d_row_h = ((detail_h - 24.0_f32) / tl.tracks.len().max(1) as f32).max(20.0_f32);
     let mut v_idx = 0_usize;
@@ -1960,6 +2056,39 @@ pub fn draw_cut_page(
                 CornerRadius::ZERO,
                 drag_accent.gamma_multiply(0.08_f32),
             );
+        }
+        if let (Some(cd), Some(pos)) = (state.clip_drag.as_mut(), pointer_pos) {
+            if row_rect.contains(pos) {
+                let compatible = track.kind == cd.source_kind && !track.locked;
+                if compatible {
+                    cd.target_track_id = track.id;
+                    let accent = if track.kind == TrackKind::Audio {
+                        theme::CLIP_AUDIO_GREEN
+                    } else {
+                        theme::CLIP_VIDEO_BLUE
+                    };
+                    p_d.rect_filled(
+                        row_rect,
+                        CornerRadius::ZERO,
+                        accent.gamma_multiply(0.14_f32),
+                    );
+                    p_d.rect_stroke(
+                        row_rect,
+                        CornerRadius::ZERO,
+                        Stroke::new(1.2_f32, accent.gamma_multiply(0.75_f32)),
+                        StrokeKind::Inside,
+                    );
+                } else {
+                    p_d.rect_filled(
+                        row_rect,
+                        CornerRadius::ZERO,
+                        theme::ACCENT_RED.gamma_multiply(0.07_f32),
+                    );
+                }
+            }
+            if track.id == cd.target_track_id {
+                clip_drag_target_row_y = Some(ry);
+            }
         }
         let kind_tag = if track.kind == TrackKind::Audio {
             a_idx += 1;
@@ -2066,6 +2195,10 @@ pub fn draw_cut_page(
                 Vec2::new(cw, d_row_h - 4.0_f32),
             );
             let is_sel = snap.selected_clip_id == Some(clip.id);
+            let is_being_dragged = state
+                .clip_drag
+                .as_ref()
+                .is_some_and(|cd| cd.clip_id == clip.id);
             let is_drop_hover =
                 drag_info.is_some() && pointer_pos.is_some_and(|p| c_rect.contains(p));
             if is_drop_hover {
@@ -2078,7 +2211,12 @@ pub fn draw_cut_page(
             } else {
                 theme::parse_hex_color(&clip.color_hex, Color32::from_rgb(64, 108, 148))
             };
-            p_d.rect_filled(c_rect, CornerRadius::same(3), base);
+            let fill_col = if is_being_dragged {
+                base.gamma_multiply(0.35_f32)
+            } else {
+                base
+            };
+            p_d.rect_filled(c_rect, CornerRadius::same(3), fill_col);
             if let (true, Some((_, _, drag_accent))) = (is_drop_hover, &drag_info) {
                 p_d.rect_filled(
                     c_rect,
@@ -2107,11 +2245,36 @@ pub fn draw_cut_page(
                 ),
                 StrokeKind::Inside,
             );
-            if ui
-                .interact(c_rect, ui.id().with(("cut_clip", clip.id)), Sense::click())
-                .clicked()
-            {
+            let c_resp = ui.interact(
+                c_rect,
+                ui.id().with(("cut_clip", clip.id)),
+                Sense::click_and_drag(),
+            );
+            if c_resp.clicked() {
                 engine.select_clip(Some(clip.id));
+            }
+            if c_resp.drag_started()
+                && !track.locked
+                && state.active_drag.is_none()
+                && state.clip_drag.is_none()
+                && snap.active_tool == Tool::Select
+            {
+                let grab_ptr = c_resp.interact_pointer_pos().or(pointer_pos);
+                let ptr_frame = grab_ptr.map_or(clip.start_frame as f32, |p| {
+                    win_start as f32 + ((p.x - d_lane.left()) / lane_w) * win_span
+                });
+                engine.select_clip(Some(clip.id));
+                started_clip_drag = Some(CutClipDrag {
+                    clip_id: clip.id,
+                    source_track_id: track.id,
+                    source_kind: track.kind,
+                    orig_start_frame: clip.start_frame,
+                    grab_frame_offset: ptr_frame - clip.start_frame as f32,
+                    current_start_frame: clip.start_frame,
+                    target_track_id: track.id,
+                    clip_name: clip.name.clone(),
+                    duration_frames: clip.duration_frames,
+                });
             }
             if track.kind == TrackKind::Audio && !snap.waveform_samples.is_empty() {
                 let bars = snap
@@ -2151,6 +2314,63 @@ pub fn draw_cut_page(
                     *drag_accent,
                 );
             }
+        }
+    }
+
+    if let Some(new_cd) = started_clip_drag {
+        state.clip_drag = Some(new_cd);
+    }
+
+    // Ghost preview of active clip drag across tracks on DETAIL lane
+    if let (Some(cd), Some(target_ry)) = (&state.clip_drag, clip_drag_target_row_y) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let gs = cd.current_start_frame.max(win_start);
+        let ge = cd
+            .current_start_frame
+            .saturating_add(cd.duration_frames)
+            .min(win_end);
+        if ge > gs {
+            let gx0 = d_lane.left() + ((gs - win_start) as f32 / win_span) * lane_w;
+            let gw = (((ge - gs) as f32 / win_span) * lane_w).max(8.0_f32);
+            let g_rect = Rect::from_min_size(
+                Pos2::new(gx0, target_ry + 2.0_f32),
+                Vec2::new(gw, d_row_h - 4.0_f32),
+            );
+            let accent = if cd.source_kind == TrackKind::Audio {
+                theme::CLIP_AUDIO_GREEN
+            } else {
+                theme::CLIP_VIDEO_BLUE
+            };
+            p_d.rect_filled(
+                g_rect,
+                CornerRadius::same(3),
+                accent.gamma_multiply(0.32_f32),
+            );
+            p_d.rect_stroke(
+                g_rect,
+                CornerRadius::same(3),
+                Stroke::new(1.8_f32, accent),
+                StrokeKind::Inside,
+            );
+            if gw > 36.0_f32 {
+                p_d.text(
+                    Pos2::new(g_rect.left() + 6.0_f32, g_rect.top() + 3.0_f32),
+                    Align2::LEFT_TOP,
+                    &cd.clip_name,
+                    FontId::proportional(9.5_f32),
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
+
+    // Commit clip drag release (horizontal and/or vertical same-kind track move)
+    if primary_released && let Some(cd) = state.clip_drag.take() {
+        if cd.target_track_id != cd.source_track_id {
+            let _ =
+                engine.move_clip_to_track(cd.clip_id, cd.target_track_id, cd.current_start_frame);
+        } else if cd.current_start_frame != cd.orig_start_frame {
+            let _ = engine.move_clip(cd.clip_id, cd.current_start_frame, None);
         }
     }
 

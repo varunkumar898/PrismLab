@@ -1792,6 +1792,36 @@ pub fn draw_edit_page(
                         + 1;
                     let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
                 }
+                ui.separator();
+                let active_tl_idx = engine.active_timeline_index();
+                let tl_names = engine.timeline_names();
+                let mut switch_tl_to: Option<usize> = None;
+                let mut create_new_tl = false;
+                egui::ComboBox::from_id_salt("edit_timeline_switcher")
+                    .selected_text(
+                        egui::RichText::new(&tl.name)
+                            .size(FONT_BODY)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .width(120.0_f32)
+                    .show_ui(ui, |ui| {
+                        for (idx, name) in tl_names.iter().enumerate() {
+                            if ui.selectable_label(idx == active_tl_idx, name).clicked()
+                                && idx != active_tl_idx
+                            {
+                                switch_tl_to = Some(idx);
+                            }
+                        }
+                        ui.separator();
+                        if ui.selectable_label(false, "+ New Timeline").clicked() {
+                            create_new_tl = true;
+                        }
+                    });
+                if let Some(idx) = switch_tl_to {
+                    let _ = engine.switch_timeline(idx);
+                } else if create_new_tl {
+                    let _ = engine.create_timeline(None);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0_f32;
                     ui.label(
@@ -2060,6 +2090,8 @@ pub fn draw_edit_page(
                 let mut toggle_lock: Option<u64> = None;
                 let mut toggle_solo: Option<u64> = None;
                 let mut move_op: Option<(u64, i64)> = None;
+                let mut move_track_op: Option<(u64, u64, i64)> = None;
+                let mut clip_drag_highlight: Option<(usize, TrackKind, f32, f32)> = None;
                 let mut new_thumbs_this_frame = 0_usize;
                 let mut video_idx = 0_usize;
                 let mut audio_idx = 0_usize;
@@ -2529,12 +2561,50 @@ pub fn draw_edit_page(
                                 clicked_clip = Some(clip.id);
                             }
                         }
-                        if cresp.dragged() && !track.locked && active_drag.is_none() {
+                        if (cresp.dragged() || cresp.drag_stopped())
+                            && !track.locked
+                            && active_drag.is_none()
+                        {
                             let df = (cresp.drag_delta().x / lane_w) * total_frames;
                             let raw_start = (clip.start_frame + df.round() as i64).max(0);
                             let snapped = engine.snap_frame(raw_start, 4);
-                            if snapped != clip.start_frame {
-                                move_op = Some((clip.id, snapped));
+                            let ptr_pos = cresp
+                                .interact_pointer_pos()
+                                .or_else(|| ui.input(|i| i.pointer.latest_pos()));
+                            let hovered_same_kind = ptr_pos.and_then(|pos| {
+                                let rel_y = pos.y - row_top;
+                                if rel_y < 0.0_f32 {
+                                    return None;
+                                }
+                                let idx = (rel_y / row_h).floor() as usize;
+                                tl.tracks
+                                    .get(idx)
+                                    .filter(|t| !t.locked && t.kind == track.kind)
+                                    .map(|t| (idx, t.id, t.kind))
+                            });
+                            if cresp.drag_stopped() {
+                                if let Some((_, target_tid, _)) = hovered_same_kind
+                                    && target_tid != track.id
+                                {
+                                    move_track_op = Some((clip.id, target_tid, snapped));
+                                } else if snapped != clip.start_frame {
+                                    move_op = Some((clip.id, snapped));
+                                }
+                            } else {
+                                if let Some((target_idx, target_tid, target_kind)) =
+                                    hovered_same_kind
+                                    && target_tid != track.id
+                                {
+                                    let ghost_x = lane_left
+                                        + ((snapped as f32 - scroll_frames) / total_frames)
+                                            * lane_w;
+                                    clip_drag_highlight =
+                                        Some((target_idx, target_kind, ghost_x, cw));
+                                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                                }
+                                if snapped != clip.start_frame {
+                                    move_op = Some((clip.id, snapped));
+                                }
                             }
                         }
                     }
@@ -2574,6 +2644,42 @@ pub fn draw_edit_page(
                             });
                         }
                     }
+                }
+
+                // Highlight destination track row during vertical cross-track clip drag.
+                if let Some((target_idx, target_kind, ghost_x, ghost_w)) = clip_drag_highlight {
+                    let target_ry = row_top + (target_idx as f32) * row_h;
+                    let stripe = track_kind_color(target_kind);
+                    let lane_rect = Rect::from_min_size(
+                        Pos2::new(lane_left, target_ry + 1.0_f32),
+                        Vec2::new(lane_w, (row_h - 2.0_f32).max(4.0_f32)),
+                    );
+                    p.rect_filled(
+                        lane_rect,
+                        CornerRadius::same(2),
+                        stripe.gamma_multiply(0.14_f32),
+                    );
+                    p.rect_stroke(
+                        lane_rect,
+                        CornerRadius::same(2),
+                        Stroke::new(1.5_f32, stripe),
+                        StrokeKind::Inside,
+                    );
+                    let ghost_rect = Rect::from_min_size(
+                        Pos2::new(ghost_x, target_ry + 3.0_f32),
+                        Vec2::new(ghost_w, (row_h - 6.0_f32).max(4.0_f32)),
+                    );
+                    p.rect_filled(
+                        ghost_rect,
+                        CornerRadius::same(2),
+                        stripe.gamma_multiply(0.24_f32),
+                    );
+                    p.rect_stroke(
+                        ghost_rect,
+                        CornerRadius::same(2),
+                        Stroke::new(1.5_f32, stripe),
+                        StrokeKind::Inside,
+                    );
                 }
 
                 // Transition wedges drawn directly on timeline edit points.
@@ -2636,7 +2742,9 @@ pub fn draw_edit_page(
                 if let Some(tid) = toggle_solo {
                     engine.toggle_track_solo(tid);
                 }
-                if let Some((cid, new_start)) = move_op {
+                if let Some((cid, target_tid, new_start)) = move_track_op {
+                    let _ = engine.move_clip_to_track(cid, target_tid, new_start);
+                } else if let Some((cid, new_start)) = move_op {
                     engine.move_clip(cid, new_start, None);
                 }
                 if let Some(drag) = active_drag {
