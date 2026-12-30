@@ -5,6 +5,7 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, Vec2,
 };
+use nle_core::graph::{FX_CORE_FAMILIES, FxDescriptor, FxParamSpec, fx_descriptors_in_family};
 use nle_core::{
     Action, Clip, ClipGraphLink, ClipGraphNode, ClipNodeGraph, ClipTransitionSpec,
     DEFAULT_TIMELINE_START_HOUR, EditorEngine, EditorSnapshot, KEYFRAME_PARAMS, NodeGraphParams,
@@ -354,6 +355,9 @@ pub struct EditPageState {
     pub preview: PreviewTexture,
     pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
     pub waveform_cache: HashMap<(u64, usize), Vec<f32>>,
+    pub fx_param_overrides: HashMap<(&'static str, &'static str), f32>,
+    pub expanded_fx_family: Option<&'static str>,
+    pub expanded_fx_id: Option<&'static str>,
     dragging_item: Option<EditDragPayload>,
 }
 
@@ -364,6 +368,7 @@ impl std::fmt::Debug for EditPageState {
             .field("inspector_tab", &self.inspector_tab)
             .field("thumb_cache_len", &self.thumb_cache.len())
             .field("waveform_cache_len", &self.waveform_cache.len())
+            .field("fx_override_count", &self.fx_param_overrides.len())
             .finish_non_exhaustive()
     }
 }
@@ -395,6 +400,9 @@ impl EditPageState {
             preview: PreviewTexture::default(),
             thumb_cache: HashMap::new(),
             waveform_cache: HashMap::new(),
+            fx_param_overrides: HashMap::new(),
+            expanded_fx_family: None,
+            expanded_fx_id: None,
             dragging_item: None,
         }
     }
@@ -3009,6 +3017,222 @@ pub fn draw_edit_page(
     }
 }
 
+fn format_fx_id(id: &str) -> String {
+    id.split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut word = String::with_capacity(part.len());
+                    for ch in first.to_uppercase() {
+                        word.push(ch);
+                    }
+                    word.push_str(chars.as_str());
+                    word
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn draw_fx_param_row(
+    ui: &mut egui::Ui,
+    fx_id: &'static str,
+    spec: &FxParamSpec,
+    overrides: &mut HashMap<(&'static str, &'static str), f32>,
+) {
+    let key = (fx_id, spec.key);
+    let mut value = overrides.get(&key).copied().unwrap_or(spec.default);
+    let is_modified = (value - spec.default).abs() > 1e-5_f32;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0_f32;
+        ui.label(
+            egui::RichText::new(spec.label)
+                .size(FONT_META - 0.5_f32)
+                .color(if is_modified {
+                    theme::ACCENT_ORANGE
+                } else {
+                    theme::TEXT_SECONDARY
+                }),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if is_modified
+                && ui
+                    .small_button(egui::RichText::new("↺").size(FONT_META - 0.5_f32))
+                    .on_hover_text(format!("Reset {} to {:.2}", spec.label, spec.default))
+                    .clicked()
+            {
+                overrides.remove(&key);
+                value = spec.default;
+            }
+            ui.label(
+                egui::RichText::new(spec.unit)
+                    .size(FONT_META - 1.0_f32)
+                    .color(theme::TEXT_MUTED),
+            );
+        });
+    });
+    let slider = egui::Slider::new(&mut value, spec.min..=spec.max)
+        .clamping(egui::SliderClamping::Always)
+        .fixed_decimals(2);
+    if ui.add(slider).changed() {
+        if (value - spec.default).abs() <= 1e-5_f32 {
+            overrides.remove(&key);
+        } else {
+            overrides.insert(key, value);
+        }
+    }
+}
+
+fn draw_fx_descriptor_card(
+    ui: &mut egui::Ui,
+    state: &mut EditPageState,
+    engine: &mut EditorEngine,
+    snap: &EditorSnapshot,
+    clip: &Clip,
+    has_clip: bool,
+    desc: &'static FxDescriptor,
+) {
+    let display_name = format_fx_id(desc.id);
+    let expanded = state.expanded_fx_id == Some(desc.id);
+    let modified_count = desc
+        .params
+        .iter()
+        .filter(|spec| {
+            state
+                .fx_param_overrides
+                .get(&(desc.id, spec.key))
+                .is_some_and(|v| (*v - spec.default).abs() > 1e-5_f32)
+        })
+        .count();
+    let w = (ui.available_width() - 12.0_f32).max(110.0_f32);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0_f32);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 20.0_f32), Sense::click());
+        let p = ui.painter_at(r);
+        p.rect_filled(
+            r,
+            CornerRadius::same(2),
+            if expanded {
+                theme::BG_TAB_ACTIVE
+            } else {
+                theme::BG_CANVAS
+            },
+        );
+        p.rect_stroke(
+            r,
+            CornerRadius::same(2),
+            Stroke::new(
+                0.7_f32,
+                if expanded || resp.hovered() {
+                    theme::ACCENT_BLUE
+                } else {
+                    theme::BORDER
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        p.text(
+            Pos2::new(r.left() + 8.0_f32, r.center().y),
+            Align2::LEFT_CENTER,
+            &display_name,
+            FontId::proportional(FONT_META - 0.3_f32),
+            if modified_count > 0 {
+                theme::ACCENT_ORANGE
+            } else {
+                theme::TEXT_PRIMARY
+            },
+        );
+        let right_label = if modified_count > 0 {
+            format!(
+                "{modified_count}/{} {}",
+                desc.params.len(),
+                if expanded { "▾" } else { "▸" }
+            )
+        } else {
+            format!("{} {}", desc.params.len(), if expanded { "▾" } else { "▸" })
+        };
+        p.text(
+            Pos2::new(r.right() - 6.0_f32, r.center().y),
+            Align2::RIGHT_CENTER,
+            right_label,
+            FontId::proportional(FONT_META - 1.0_f32),
+            theme::TEXT_MUTED,
+        );
+        if resp
+            .on_hover_text(format!(
+                "{} ({}) — {} parameters",
+                display_name,
+                desc.family,
+                desc.params.len()
+            ))
+            .clicked()
+        {
+            state.expanded_fx_id = if expanded { None } else { Some(desc.id) };
+        }
+    });
+    if expanded {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0_f32);
+            egui::Frame::new()
+                .fill(theme::BG_PANEL_RAISED)
+                .stroke(Stroke::new(0.7_f32, theme::BORDER))
+                .corner_radius(CornerRadius::same(3))
+                .inner_margin(egui::Margin::symmetric(6, 5))
+                .show(ui, |ui| {
+                    ui.set_width((ui.available_width() - 6.0_f32).max(100.0_f32));
+                    ui.horizontal(|ui| {
+                        let stack_enabled = has_clip;
+                        if ui
+                            .add_enabled(
+                                stack_enabled,
+                                egui::Button::new(
+                                    egui::RichText::new("+ Stack").size(FONT_META - 0.5_f32),
+                                ),
+                            )
+                            .on_hover_text(if stack_enabled {
+                                format!("Append {display_name} node to selected clip")
+                            } else {
+                                "Select a clip to stack this effect".to_owned()
+                            })
+                            .clicked()
+                        {
+                            let payload = EditDragPayload {
+                                kind: EditDragKind::VideoFx,
+                                label: display_name.clone(),
+                                tag: "FX",
+                                color: theme::ACCENT_ORANGE,
+                            };
+                            apply_fx_node_to_clip(engine, snap, clip.id, &payload);
+                        }
+                        if ui
+                            .add_enabled(
+                                modified_count > 0,
+                                egui::Button::new(
+                                    egui::RichText::new("Reset All").size(FONT_META - 0.5_f32),
+                                ),
+                            )
+                            .on_hover_text("Reset all parameters for this effect to defaults")
+                            .clicked()
+                        {
+                            for spec in desc.params {
+                                state.fx_param_overrides.remove(&(desc.id, spec.key));
+                            }
+                        }
+                    });
+                    ui.add_space(3.0_f32);
+                    for spec in desc.params {
+                        draw_fx_param_row(ui, desc.id, spec, &mut state.fx_param_overrides);
+                    }
+                });
+        });
+    }
+    ui.add_space(1.5_f32);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_inspector_tab_body(
     ui: &mut egui::Ui,
@@ -3394,21 +3618,31 @@ fn draw_inspector_tab_body(
             section_label(ui, "Video & Audio FX");
             meta_label(
                 ui,
-                "Click a family to preview or stack on the selected clip.",
+                "Expand a family to inspect typed parameters or stack onto the clip.",
             );
             ui.add_space(4.0_f32);
-            for fam in nle_core::RESOLVE_FX_FAMILIES {
+            for fam in FX_CORE_FAMILIES {
+                let descriptors = fx_descriptors_in_family(fam);
+                let fam_expanded = state.expanded_fx_family == Some(fam);
                 let w = (ui.available_width() - 4.0_f32).max(120.0_f32);
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0_f32), Sense::click());
                 let p = ui.painter_at(r);
-                p.rect_filled(r, CornerRadius::same(3), theme::BG_PANEL_RAISED);
+                p.rect_filled(
+                    r,
+                    CornerRadius::same(3),
+                    if fam_expanded {
+                        theme::BG_TAB_ACTIVE
+                    } else {
+                        theme::BG_PANEL_RAISED
+                    },
+                );
                 p.rect_stroke(
                     r,
                     CornerRadius::same(3),
                     Stroke::new(
                         0.8_f32,
-                        if resp.hovered() {
-                            theme::ACCENT_RED
+                        if fam_expanded || resp.hovered() {
+                            theme::ACCENT_ORANGE
                         } else {
                             theme::BORDER
                         },
@@ -3428,7 +3662,71 @@ fn draw_inspector_tab_body(
                     FontId::proportional(FONT_META),
                     theme::TEXT_PRIMARY,
                 );
-                let _ = resp.on_hover_text(format!("Apply {fam} to clip"));
+                p.text(
+                    Pos2::new(r.right() - 8.0_f32, r.center().y),
+                    Align2::RIGHT_CENTER,
+                    format!(
+                        "{} {}",
+                        descriptors.len(),
+                        if fam_expanded { "▾" } else { "▸" }
+                    ),
+                    FontId::proportional(FONT_META - 0.5_f32),
+                    theme::TEXT_MUTED,
+                );
+                if resp
+                    .on_hover_text(format!(
+                        "Toggle {fam} effects ({} available)",
+                        descriptors.len()
+                    ))
+                    .clicked()
+                {
+                    if fam_expanded {
+                        state.expanded_fx_family = None;
+                        state.expanded_fx_id = None;
+                    } else {
+                        state.expanded_fx_family = Some(fam);
+                        state.expanded_fx_id = descriptors.first().map(|d| d.id);
+                    }
+                }
+                if fam_expanded {
+                    ui.add_space(2.0_f32);
+                    for desc in descriptors {
+                        draw_fx_descriptor_card(ui, state, engine, snap, clip, has_clip, desc);
+                    }
+                }
+                ui.add_space(2.0_f32);
+            }
+            ui.add_space(4.0_f32);
+            section_label(ui, "Additional Families");
+            for fam in nle_core::RESOLVE_FX_FAMILIES {
+                if FX_CORE_FAMILIES.contains(&fam) {
+                    continue;
+                }
+                let w = (ui.available_width() - 4.0_f32).max(120.0_f32);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 19.0_f32), Sense::click());
+                let p = ui.painter_at(r);
+                p.rect_filled(r, CornerRadius::same(3), theme::BG_PANEL_RAISED);
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(3),
+                    Stroke::new(
+                        0.7_f32,
+                        if resp.hovered() {
+                            theme::ACCENT_RED
+                        } else {
+                            theme::BORDER
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                p.text(
+                    Pos2::new(r.left() + 8.0_f32, r.center().y),
+                    Align2::LEFT_CENTER,
+                    fam,
+                    FontId::proportional(FONT_META - 0.5_f32),
+                    theme::TEXT_SECONDARY,
+                );
+                let _ = resp.on_hover_text(format!("{fam} (no parameter schema registered yet)"));
                 ui.add_space(2.0_f32);
             }
         }

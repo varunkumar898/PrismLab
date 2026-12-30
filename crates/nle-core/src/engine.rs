@@ -1848,6 +1848,82 @@ impl EditorEngine {
         true
     }
 
+    /// Atomically creates a new unlocked track matching the clip's [`TrackKind`]
+    /// (placed at `src_idx` when `above` is true, or `src_idx + 1` when false)
+    /// and moves `clip_id` onto it in a single undo step.
+    /// Returns the new track ID, or `None` if the clip is missing or its track is locked.
+    pub fn move_clip_to_new_track(
+        &mut self,
+        clip_id: u64,
+        new_start_frame: i64,
+        above: bool,
+    ) -> Option<u64> {
+        let Some((src_idx, clip_pos, src_kind, src_locked)) = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.clips
+                    .iter()
+                    .position(|c| c.id == clip_id)
+                    .map(|pos| (ti, pos, t.kind, t.locked))
+            })
+        else {
+            self.last_status = format!("Clip #{clip_id} not found");
+            return None;
+        };
+        if src_locked {
+            self.last_status = format!("Source track for clip #{clip_id} is locked");
+            return None;
+        }
+
+        let prev = self.project.timeline.clone();
+        let ordinal = self
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .filter(|t| t.kind == src_kind)
+            .count()
+            .saturating_add(1);
+        let track_name = match src_kind {
+            TrackKind::Video => format!("Video {ordinal}"),
+            TrackKind::Audio => format!("Audio {ordinal}"),
+        };
+        let new_track_id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+
+        let mut clip = self.project.timeline.tracks[src_idx].clips.remove(clip_pos);
+        let clamped_start = new_start_frame.max(0);
+        clip.start_frame = clamped_start;
+        clip.track_id = new_track_id;
+
+        let new_track = Track {
+            id: new_track_id,
+            name: track_name.clone(),
+            kind: src_kind,
+            muted: false,
+            solo: false,
+            locked: false,
+            clips: vec![clip],
+        };
+        let insert_idx = if above {
+            src_idx
+        } else {
+            (src_idx + 1).min(self.project.timeline.tracks.len())
+        };
+        self.project.timeline.tracks.insert(insert_idx, new_track);
+
+        self.history.push(prev);
+        self.mark_mutated();
+        self.last_status = format!(
+            "Created '{track_name}' (#{new_track_id}) and moved clip #{clip_id} to frame {clamped_start}"
+        );
+        Some(new_track_id)
+    }
+
     /// Toggles track mute state (undoable).
     pub fn toggle_track_mute(&mut self, track_id: u64) -> bool {
         let prev = self.project.timeline.clone();
@@ -4307,6 +4383,139 @@ mod tests {
                 .iter()
                 .find(|t| t.id == a2_id)
                 .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 48))
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn move_clip_to_new_track_creates_video_and_audio_tracks_in_single_undo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = EditorEngine::new_demo()?;
+        let initial_tracks = engine.snapshot().project.timeline.tracks.len();
+        let initial_undo = engine.snapshot().undo_depth;
+
+        // Move video clip 101 upward onto a newly created Video track.
+        let new_v_id = engine
+            .move_clip_to_new_track(101, 12, true)
+            .ok_or("expected new video track")?;
+        let after_v = engine.snapshot();
+        assert_eq!(after_v.project.timeline.tracks.len(), initial_tracks + 1);
+        assert_eq!(after_v.undo_depth, initial_undo + 1);
+        let new_v = after_v
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == new_v_id)
+            .ok_or("missing created video track")?;
+        assert_eq!(new_v.kind, TrackKind::Video);
+        assert!(!new_v.locked);
+        assert_eq!(new_v.clips.len(), 1);
+        assert_eq!(new_v.clips[0].id, 101);
+        assert_eq!(new_v.clips[0].track_id, new_v_id);
+        assert_eq!(new_v.clips[0].start_frame, 12);
+
+        // Move audio clip 301 downward onto a newly created Audio track.
+        let new_a_id = engine
+            .move_clip_to_new_track(301, 30, false)
+            .ok_or("expected new audio track")?;
+        let after_a = engine.snapshot();
+        assert_eq!(after_a.project.timeline.tracks.len(), initial_tracks + 2);
+        assert_eq!(after_a.undo_depth, initial_undo + 2);
+        let new_a = after_a
+            .project
+            .timeline
+            .tracks
+            .iter()
+            .find(|t| t.id == new_a_id)
+            .ok_or("missing created audio track")?;
+        assert_eq!(new_a.kind, TrackKind::Audio);
+        assert!(!new_a.locked);
+        assert_eq!(new_a.clips.len(), 1);
+        assert_eq!(new_a.clips[0].id, 301);
+        assert_eq!(new_a.clips[0].track_id, new_a_id);
+        assert_eq!(new_a.clips[0].start_frame, 30);
+
+        // Locked source track rejects atomically with no new track or undo entry.
+        assert!(engine.toggle_track_lock(new_a_id));
+        let tracks_before_reject = engine.snapshot().project.timeline.tracks.len();
+        let undo_before_reject = engine.snapshot().undo_depth;
+        assert!(engine.move_clip_to_new_track(301, 60, false).is_none());
+        assert_eq!(
+            engine.snapshot().project.timeline.tracks.len(),
+            tracks_before_reject
+        );
+        assert_eq!(engine.snapshot().undo_depth, undo_before_reject);
+        assert!(engine.toggle_track_lock(new_a_id));
+
+        // Undo the two lock toggles, then undo both move_clip_to_new_track in single steps.
+        engine.apply_action(Action::Undo);
+        engine.apply_action(Action::Undo);
+        engine.apply_action(Action::Undo);
+        let undo_a = engine.snapshot();
+        assert_eq!(undo_a.project.timeline.tracks.len(), initial_tracks + 1);
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .all(|t| t.id != new_a_id)
+        );
+        assert!(
+            undo_a
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 3)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 0))
+        );
+
+        engine.apply_action(Action::Undo);
+        let undo_v = engine.snapshot();
+        assert_eq!(undo_v.project.timeline.tracks.len(), initial_tracks);
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .all(|t| t.id != new_v_id)
+        );
+        assert!(
+            undo_v
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == 1)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 0))
+        );
+
+        // Redo both single-step operations.
+        engine.apply_action(Action::Redo);
+        engine.apply_action(Action::Redo);
+        let redone = engine.snapshot();
+        assert_eq!(redone.project.timeline.tracks.len(), initial_tracks + 2);
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == new_v_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 101 && c.start_frame == 12))
+        );
+        assert!(
+            redone
+                .project
+                .timeline
+                .tracks
+                .iter()
+                .find(|t| t.id == new_a_id)
+                .is_some_and(|t| t.clips.iter().any(|c| c.id == 301 && c.start_frame == 30))
         );
 
         Ok(())

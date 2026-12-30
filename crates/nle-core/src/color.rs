@@ -211,6 +211,207 @@ pub fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
+/// Transfer function for scene-referred log and HDR camera encoding/decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LogTransfer {
+    /// Linear light (no transfer curve).
+    #[default]
+    Linear,
+    /// Broadcast SDR transfer (ITU-R BT.709 / BT.2020 continuous breakpoint).
+    Rec709,
+    /// 10-bit normalized cinema log curve (log-3, 18% grey at 420/1023).
+    Log3,
+    /// EI-800 cinema log curve with linear shadow toe.
+    CineLog,
+    /// Scene-referred log curve with linear toe (base-2 stops over 17.52 range).
+    SceneLog,
+    /// Perceptual quantizer HDR transfer (SMPTE ST 2084, normalized `[0, 1]`).
+    PqHdr,
+    /// Hybrid log-gamma HDR transfer (ITU-R BT.2100 OETF, normalized `[0, 1]`).
+    HlgHdr,
+}
+
+impl LogTransfer {
+    pub const ALL: [Self; 7] = [
+        Self::Linear,
+        Self::Rec709,
+        Self::Log3,
+        Self::CineLog,
+        Self::SceneLog,
+        Self::PqHdr,
+        Self::HlgHdr,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::Rec709 => "Rec.709",
+            Self::Log3 => "Log-3",
+            Self::CineLog => "Cine Log",
+            Self::SceneLog => "Scene Log",
+            Self::PqHdr => "PQ HDR",
+            Self::HlgHdr => "HLG HDR",
+        }
+    }
+}
+
+/// Decodes a normalized log/HDR signal value into linear light using the given transfer curve.
+#[must_use]
+pub fn log_to_linear(v: f32, transfer: LogTransfer) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let v = f64::from(v);
+    let out = match transfer {
+        LogTransfer::Linear => v,
+        LogTransfer::Rec709 => {
+            const ALPHA: f64 = 1.099_296_826_809_44;
+            const BETA: f64 = 0.018_053_968_510_807;
+            const CUT: f64 = 4.5 * BETA;
+            if v < CUT {
+                v / 4.5
+            } else {
+                ((v + (ALPHA - 1.0)) / ALPHA).powf(1.0 / 0.45)
+            }
+        }
+        LogTransfer::Log3 => {
+            const CUT_CODE: f64 = 171.210_294_692_9;
+            const LIN_BREAK: f64 = 0.011_25;
+            let x = v * 1023.0;
+            if x >= CUT_CODE {
+                10.0_f64.powf((x - 420.0) / 261.5) * (0.18 + 0.01) - 0.01
+            } else {
+                (x - 95.0) * LIN_BREAK / (CUT_CODE - 95.0)
+            }
+        }
+        LogTransfer::CineLog => {
+            const CUT: f64 = 0.010_591;
+            const A: f64 = 5.555_556;
+            const B: f64 = 0.052_272;
+            const C: f64 = 0.247_190;
+            const D: f64 = 0.385_537;
+            const E: f64 = 5.367_655;
+            const F: f64 = 0.092_809;
+            let v_cut = E * CUT + F;
+            if v > v_cut {
+                (10.0_f64.powf((v - D) / C) - B) / A
+            } else {
+                (v - F) / E
+            }
+        }
+        LogTransfer::SceneLog => {
+            const Y_BRK: f64 = 0.155_251_141_552_511;
+            const A: f64 = 10.540_237_741_654_5;
+            const B: f64 = 0.072_905_534_195_835_5;
+            if v <= Y_BRK {
+                (v - B) / A
+            } else {
+                2.0_f64.powf(v * 17.52 - 9.72)
+            }
+        }
+        LogTransfer::PqHdr => {
+            const M1: f64 = 2610.0 / 16384.0;
+            const M2: f64 = (2523.0 / 4096.0) * 128.0;
+            const C1: f64 = 3424.0 / 4096.0;
+            const C2: f64 = (2413.0 / 4096.0) * 32.0;
+            const C3: f64 = (2392.0 / 4096.0) * 32.0;
+            let vp = v.clamp(0.0, 1.0).powf(1.0 / M2);
+            let num = (vp - C1).max(0.0);
+            let den = (C2 - C3 * vp).max(f64::EPSILON);
+            (num / den).powf(1.0 / M1)
+        }
+        LogTransfer::HlgHdr => {
+            const A: f64 = 0.178_832_77;
+            const B: f64 = 1.0 - 4.0 * A;
+            let c = 0.5 - A * (4.0 * A).ln();
+            let vc = v.max(0.0);
+            if vc <= 0.5 {
+                (vc * vc) / 3.0
+            } else {
+                (((vc - c) / A).exp() + B) / 12.0
+            }
+        }
+    };
+    if out.is_finite() { out as f32 } else { 0.0 }
+}
+
+/// Encodes a linear-light value into a normalized log/HDR signal using the given transfer curve.
+#[must_use]
+pub fn linear_to_log(l: f32, transfer: LogTransfer) -> f32 {
+    if !l.is_finite() {
+        return 0.0;
+    }
+    let l = f64::from(l);
+    let out = match transfer {
+        LogTransfer::Linear => l,
+        LogTransfer::Rec709 => {
+            const ALPHA: f64 = 1.099_296_826_809_44;
+            const BETA: f64 = 0.018_053_968_510_807;
+            if l < BETA {
+                4.5 * l
+            } else {
+                ALPHA * l.powf(0.45) - (ALPHA - 1.0)
+            }
+        }
+        LogTransfer::Log3 => {
+            const CUT_CODE: f64 = 171.210_294_692_9;
+            const LIN_BREAK: f64 = 0.011_25;
+            if l >= LIN_BREAK {
+                (420.0 + ((l + 0.01) / (0.18 + 0.01)).log10() * 261.5) / 1023.0
+            } else {
+                (l * (CUT_CODE - 95.0) / LIN_BREAK + 95.0) / 1023.0
+            }
+        }
+        LogTransfer::CineLog => {
+            const CUT: f64 = 0.010_591;
+            const A: f64 = 5.555_556;
+            const B: f64 = 0.052_272;
+            const C: f64 = 0.247_190;
+            const D: f64 = 0.385_537;
+            const E: f64 = 5.367_655;
+            const F: f64 = 0.092_809;
+            if l > CUT {
+                C * (A * l + B).log10() + D
+            } else {
+                E * l + F
+            }
+        }
+        LogTransfer::SceneLog => {
+            const X_BRK: f64 = 0.007_812_5;
+            const A: f64 = 10.540_237_741_654_5;
+            const B: f64 = 0.072_905_534_195_835_5;
+            if l <= X_BRK {
+                A * l + B
+            } else {
+                (l.log2() + 9.72) / 17.52
+            }
+        }
+        LogTransfer::PqHdr => {
+            const M1: f64 = 2610.0 / 16384.0;
+            const M2: f64 = (2523.0 / 4096.0) * 128.0;
+            const C1: f64 = 3424.0 / 4096.0;
+            const C2: f64 = (2413.0 / 4096.0) * 32.0;
+            const C3: f64 = (2392.0 / 4096.0) * 32.0;
+            let lm1 = l.clamp(0.0, 1.0).powf(M1);
+            ((C1 + C2 * lm1) / (1.0 + C3 * lm1)).powf(M2)
+        }
+        LogTransfer::HlgHdr => {
+            const A: f64 = 0.178_832_77;
+            const B: f64 = 1.0 - 4.0 * A;
+            let c = 0.5 - A * (4.0 * A).ln();
+            let lc = l.max(0.0);
+            if lc <= 1.0 / 12.0 {
+                (3.0 * lc).sqrt()
+            } else {
+                A * (12.0 * lc - B).ln() + c
+            }
+        }
+    };
+    if out.is_finite() { out as f32 } else { 0.0 }
+}
+
 /// Converts 8-bit sRGB-encoded RGB into linear working-space RGB.
 #[must_use]
 pub fn decode_to_working(rgb8: [u8; 3], space: WorkingSpace) -> [f32; 3] {
@@ -1180,6 +1381,64 @@ LUT_3D_SIZE 2
         };
         let out = pipeline.process_pixel([0, 255, 0, 128]);
         assert_eq!(out, [255, 0, 255, 128]);
+        Ok(())
+    }
+
+    #[test]
+    fn log_transfer_round_trip_and_monotonicity() {
+        let samples = [
+            0.0_f32,
+            0.001,
+            0.005,
+            0.007_812_5,
+            0.010_6,
+            0.012,
+            0.018_1,
+            0.05,
+            0.1,
+            0.18,
+            0.35,
+            0.5,
+            0.75,
+            1.0,
+        ];
+        for transfer in LogTransfer::ALL {
+            let mut prev_log = f32::NEG_INFINITY;
+            let mut prev_lin = f32::NEG_INFINITY;
+            for &x in &samples {
+                let encoded = linear_to_log(x, transfer);
+                let decoded = log_to_linear(encoded, transfer);
+                assert!(
+                    encoded.is_finite() && decoded.is_finite(),
+                    "{transfer:?} non-finite for input {x}"
+                );
+                assert!(
+                    (decoded - x).abs() < 1e-4,
+                    "{transfer:?} round-trip failed for {x}: encoded={encoded}, decoded={decoded}"
+                );
+                assert!(
+                    encoded >= prev_log,
+                    "{transfer:?} encode not monotonic at {x}: {encoded} < {prev_log}"
+                );
+                assert!(
+                    decoded >= prev_lin,
+                    "{transfer:?} decode not monotonic at {x}: {decoded} < {prev_lin}"
+                );
+                prev_log = encoded;
+                prev_lin = decoded;
+            }
+            assert_eq!(log_to_linear(f32::NAN, transfer), 0.0);
+            assert_eq!(linear_to_log(f32::NAN, transfer), 0.0);
+        }
+    }
+
+    #[test]
+    fn log_transfer_serde_round_trip() -> Result<(), serde_json::Error> {
+        for transfer in LogTransfer::ALL {
+            let json = serde_json::to_string(&transfer)?;
+            let back: LogTransfer = serde_json::from_str(&json)?;
+            assert_eq!(back, transfer);
+        }
         Ok(())
     }
 }
