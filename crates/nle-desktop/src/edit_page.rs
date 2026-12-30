@@ -125,6 +125,8 @@ pub struct EditPageState {
     pub upper_ratio: f32,
     pub param_ratio: f32,
     pub timeline_zoom: f32,
+    pub dim_audio: bool,
+    pub monitor_volume: f32,
     pub preview: PreviewTexture,
     pub thumb_cache: HashMap<(u64, i64), TextureHandle>,
 }
@@ -160,10 +162,188 @@ impl EditPageState {
             upper_ratio: 0.50_f32,
             param_ratio: 0.14_f32,
             timeline_zoom: 1.0_f32,
+            dim_audio: false,
+            monitor_volume: 0.85_f32,
             preview: PreviewTexture::default(),
             thumb_cache: HashMap::new(),
         }
     }
+}
+
+fn draw_top_tab_icon(painter: &egui::Painter, idx: usize, center: Pos2, color: Color32) {
+    let s = Stroke::new(1.15_f32, color);
+    let r = 4.6_f32;
+    match idx {
+        0 => {
+            // Media Pool: layered bin folder
+            let body = Rect::from_center_size(
+                Pos2::new(center.x, center.y + 0.8_f32),
+                Vec2::new(r * 2.1_f32, r * 1.4_f32),
+            );
+            painter.rect_stroke(body, CornerRadius::same(1), s, StrokeKind::Inside);
+            painter.line_segment(
+                [
+                    Pos2::new(body.left() + 0.5_f32, body.top() - 2.0_f32),
+                    Pos2::new(body.left() + 4.5_f32, body.top() - 2.0_f32),
+                ],
+                s,
+            );
+        }
+        1 => {
+            // Effects: sparkle diamond
+            icons::draw_badge_fx(painter, center, 10.5_f32, color);
+        }
+        2 => {
+            // Index: stacked list bars
+            for dy in [-3.0_f32, 0.0_f32, 3.0_f32] {
+                painter.circle_filled(Pos2::new(center.x - 4.0_f32, center.y + dy), 0.9_f32, color);
+                painter.line_segment(
+                    [
+                        Pos2::new(center.x - 1.5_f32, center.y + dy),
+                        Pos2::new(center.x + 4.5_f32, center.y + dy),
+                    ],
+                    Stroke::new(1.1_f32, color),
+                );
+            }
+        }
+        3 => {
+            // Sound Library: audio waveform bars
+            for (dx, h) in [(-4.0_f32, 2.2_f32), (-1.4_f32, 4.4_f32), (1.4_f32, 3.2_f32), (4.0_f32, 1.8_f32)] {
+                painter.line_segment(
+                    [
+                        Pos2::new(center.x + dx, center.y - h),
+                        Pos2::new(center.x + dx, center.y + h),
+                    ],
+                    Stroke::new(1.25_f32, color),
+                );
+            }
+        }
+        _ => {
+            // Keyframes: hollow diamond
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    Pos2::new(center.x, center.y - r),
+                    Pos2::new(center.x + r, center.y),
+                    Pos2::new(center.x, center.y + r),
+                    Pos2::new(center.x - r, center.y),
+                ],
+                s,
+            ));
+        }
+    }
+}
+
+fn draw_top_right_icon(painter: &egui::Painter, kind: &str, center: Pos2, color: Color32) {
+    let s = Stroke::new(1.15_f32, color);
+    match kind {
+        "mixer" => {
+            for (dx, ky) in [(-3.6_f32, -1.5_f32), (0.0_f32, 2.0_f32), (3.6_f32, -0.5_f32)] {
+                painter.line_segment(
+                    [Pos2::new(center.x + dx, center.y - 4.5_f32), Pos2::new(center.x + dx, center.y + 4.5_f32)],
+                    Stroke::new(0.95_f32, color),
+                );
+                painter.rect_filled(
+                    Rect::from_center_size(Pos2::new(center.x + dx, center.y + ky), Vec2::new(3.0_f32, 2.0_f32)),
+                    CornerRadius::ZERO,
+                    color,
+                );
+            }
+        }
+        "metadata" => {
+            let tag = Rect::from_center_size(center, Vec2::new(9.5_f32, 7.5_f32));
+            painter.rect_stroke(tag, CornerRadius::same(1), s, StrokeKind::Inside);
+            painter.line_segment(
+                [Pos2::new(tag.left() + 2.0_f32, center.y - 1.2_f32), Pos2::new(tag.right() - 2.0_f32, center.y - 1.2_f32)],
+                Stroke::new(0.9_f32, color),
+            );
+            painter.line_segment(
+                [Pos2::new(tag.left() + 2.0_f32, center.y + 1.5_f32), Pos2::new(tag.right() - 3.5_f32, center.y + 1.5_f32)],
+                Stroke::new(0.9_f32, color),
+            );
+        }
+        "inspector" => {
+            let box_r = Rect::from_center_size(center, Vec2::new(9.5_f32, 8.5_f32));
+            painter.rect_stroke(box_r, CornerRadius::same(1), s, StrokeKind::Inside);
+            painter.line_segment(
+                [Pos2::new(box_r.right() - 3.2_f32, box_r.top() + 0.5_f32), Pos2::new(box_r.right() - 3.2_f32, box_r.bottom() - 0.5_f32)],
+                s,
+            );
+        }
+        _ => {
+            // Quick Export: tray + up arrow
+            let tray = Rect::from_center_size(Pos2::new(center.x, center.y + 1.6_f32), Vec2::new(9.0_f32, 4.6_f32));
+            painter.line_segment([tray.left_top(), tray.left_bottom()], s);
+            painter.line_segment([tray.left_bottom(), tray.right_bottom()], s);
+            painter.line_segment([tray.right_bottom(), tray.right_top()], s);
+            painter.line_segment([Pos2::new(center.x, center.y + 1.5_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
+            painter.line_segment([Pos2::new(center.x - 2.4_f32, center.y - 1.8_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
+            painter.line_segment([Pos2::new(center.x + 2.4_f32, center.y - 1.8_f32), Pos2::new(center.x, center.y - 4.2_f32)], s);
+        }
+    }
+}
+
+fn top_toolbar_chip(
+    ui: &mut egui::Ui,
+    icon_kind: &str,
+    tab_idx: Option<usize>,
+    label: &str,
+    active: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let text_color = if active {
+        Color32::WHITE
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let font = FontId::proportional(FONT_BODY);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), text_color);
+    let w = 18.0_f32 + galley.size().x + 10.0_f32;
+    let h = 21.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    let hovered = resp.hovered();
+    let p = ui.painter_at(rect);
+    if active || hovered {
+        p.rect_filled(
+            rect,
+            CornerRadius::same(2),
+            if active {
+                theme::BG_PANEL_RAISED
+            } else {
+                theme::BG_PANEL
+            },
+        );
+    }
+    let ic_col = if active {
+        Color32::WHITE
+    } else if hovered {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let ic_center = Pos2::new(rect.left() + 10.5_f32, rect.center().y);
+    if let Some(i) = tab_idx {
+        draw_top_tab_icon(&p, i, ic_center, ic_col);
+    } else {
+        draw_top_right_icon(&p, icon_kind, ic_center, ic_col);
+    }
+    p.text(
+        Pos2::new(rect.left() + 20.0_f32, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        ic_col,
+    );
+    if active {
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 2.0_f32, rect.bottom() - 0.5_f32),
+                Pos2::new(rect.right() - 2.0_f32, rect.bottom() - 0.5_f32),
+            ],
+            Stroke::new(1.8_f32, theme::ACCENT_RED),
+        );
+    }
+    resp
 }
 
 pub fn draw_edit_toolbar(
@@ -173,6 +353,7 @@ pub fn draw_edit_toolbar(
     engine: &mut EditorEngine,
 ) {
     ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0_f32;
         for (i, label) in [
             "Media Pool",
             "Effects",
@@ -184,75 +365,66 @@ pub fn draw_edit_toolbar(
         .enumerate()
         {
             let active = state.left_tab == i;
-            let resp = ui
-                .selectable_label(
-                    active,
-                    egui::RichText::new(*label)
-                        .strong()
-                        .size(FONT_BODY)
-                        .color(if active {
-                            Color32::WHITE
-                        } else {
-                            theme::TEXT_SECONDARY
-                        }),
-                )
-                .on_hover_text(format!("Show {label} panel"));
-            if resp.clicked() {
+            if top_toolbar_chip(
+                ui,
+                "",
+                Some(i),
+                label,
+                active,
+                &format!("Show {label} panel"),
+            )
+            .clicked()
+            {
                 state.left_tab = i;
-            }
-            if active {
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(resp.rect.left(), resp.rect.bottom() + 1.0_f32),
-                        Pos2::new(resp.rect.right(), resp.rect.bottom() + 1.0_f32),
-                    ],
-                    Stroke::new(2.0_f32, theme::ACCENT_RED),
-                );
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .selectable_label(
-                    state.show_inspector,
-                    egui::RichText::new("Inspector").size(FONT_BODY),
-                )
-                .on_hover_text("Toggle clip properties Inspector")
-                .clicked()
+            ui.spacing_mut().item_spacing.x = 3.0_f32;
+            if top_toolbar_chip(
+                ui,
+                "inspector",
+                None,
+                "Inspector",
+                state.show_inspector,
+                "Toggle clip properties Inspector",
+            )
+            .clicked()
             {
                 state.show_inspector = !state.show_inspector;
             }
-            if ui
-                .selectable_label(
-                    state.show_metadata,
-                    egui::RichText::new("Metadata").size(FONT_BODY),
-                )
-                .on_hover_text("Toggle metadata panel")
-                .clicked()
+            if top_toolbar_chip(
+                ui,
+                "metadata",
+                None,
+                "Metadata",
+                state.show_metadata,
+                "Toggle metadata panel",
+            )
+            .clicked()
             {
                 state.show_metadata = !state.show_metadata;
             }
-            if ui
-                .selectable_label(
-                    state.show_mixer,
-                    egui::RichText::new("Mixer").size(FONT_BODY),
-                )
-                .on_hover_text("Toggle audio mixer panel")
-                .clicked()
+            if top_toolbar_chip(
+                ui,
+                "mixer",
+                None,
+                "Mixer",
+                state.show_mixer,
+                "Toggle audio mixer panel",
+            )
+            .clicked()
             {
                 state.show_mixer = !state.show_mixer;
             }
-            if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new("Quick Export")
-                            .size(FONT_BODY)
-                            .color(theme::TEXT_PRIMARY),
-                    )
-                    .fill(theme::BG_PANEL_RAISED)
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG)),
-                )
-                .on_hover_text("Open Deliver page for export settings")
-                .clicked()
+            if top_toolbar_chip(
+                ui,
+                "export",
+                None,
+                "Quick Export",
+                false,
+                "Open Deliver page for export settings",
+            )
+            .clicked()
             {
                 engine.apply_action(Action::SwitchPage {
                     page: nle_core::Page::Deliver,
@@ -1193,7 +1365,7 @@ pub fn draw_edit_page(
             (state.upper_ratio + dy / avail.y.max(1.0_f32)).clamp(0.28_f32, 0.68_f32);
     });
 
-    // ── EDIT TOOLBAR ROW ─────────────────────────────────────────────────────
+    // ── EDIT TOOLBAR ROW (vector icons matching dark-studio Cut bar) ────────
     egui::Frame::NONE
         .fill(theme::BG_BAR)
         .stroke(Stroke::new(1.0_f32, theme::BORDER))
@@ -1201,75 +1373,126 @@ pub fn draw_edit_page(
         .show(ui, |ui| {
             ui.set_min_size(Vec2::new(avail.x - 16.0_f32, tool_strip_h - 6.0_f32));
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0_f32;
-                if tool_toggle(
+                ui.spacing_mut().item_spacing.x = 3.0_f32;
+                if edit_icon_button(
                     ui,
-                    "Select [A]",
+                    EditToolIcon::Select,
                     snap.active_tool == Tool::Select,
-                    "Normal selection mode (A)",
+                    "Selection Mode (A)",
                 )
                 .clicked()
                 {
                     engine.apply_action(Action::SelectTool { tool: Tool::Select });
                 }
-                if tool_toggle(
+                if edit_icon_button(
                     ui,
-                    "Blade [B]",
+                    EditToolIcon::Blade,
                     snap.active_tool == Tool::Blade,
-                    "Blade / razor edit mode (B)",
+                    "Blade / Razor Edit Mode (B)",
                 )
                 .clicked()
                 {
                     engine.apply_action(Action::SelectTool { tool: Tool::Blade });
                 }
                 ui.separator();
-                if tool_button(ui, "Split", "Split clips at playhead (Ctrl+B)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::Split,
+                    false,
+                    "Split clips at playhead (Ctrl+B)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::SplitAtPlayhead);
                 }
-                if tool_button(ui, "Lift", "Lift delete selected clip (Delete)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::Lift,
+                    false,
+                    "Lift delete selected clip (Delete)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::DeleteClip { ripple: false });
                 }
-                if tool_button(ui, "Ripple", "Ripple delete selected clip (Backspace)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::Ripple,
+                    false,
+                    "Ripple delete selected clip (Backspace)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::DeleteClip { ripple: true });
                 }
                 ui.separator();
                 let snapping = engine.is_snapping();
-                if tool_toggle(
+                if edit_icon_button(
                     ui,
-                    "Snap",
+                    EditToolIcon::Snap,
                     snapping,
-                    "Snap to edit points, markers, and playhead",
+                    "Snapping — snap to edit points, markers, and playhead (N)",
                 )
                 .clicked()
                 {
                     engine.set_snapping(!snapping);
                 }
                 let linked = engine.is_linked_selection();
-                if tool_toggle(
+                if edit_icon_button(
                     ui,
-                    "Link",
+                    EditToolIcon::Link,
                     linked,
-                    "Keep linked video and audio clips paired",
+                    "Linked Selection — keep paired video and audio clips linked",
                 )
                 .clicked()
                 {
                     engine.set_linked_selection(!linked);
                 }
                 ui.separator();
-                if tool_button(ui, "Marker", "Add marker at playhead (M)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::Marker,
+                    false,
+                    "Add marker at playhead (M)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::AddMarker);
                 }
-                if tool_button(ui, "In", "Mark In point (I)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::MarkIn,
+                    false,
+                    "Mark In point (I)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::MarkIn);
                 }
-                if tool_button(ui, "Out", "Mark Out point (O)").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::MarkOut,
+                    false,
+                    "Mark Out point (O)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::MarkOut);
                 }
-                if tool_button(ui, "Clear", "Clear In/Out marks").clicked() {
+                if edit_icon_button(
+                    ui,
+                    EditToolIcon::ClearMarks,
+                    false,
+                    "Clear In/Out marks (Alt+X)",
+                )
+                .clicked()
+                {
                     engine.apply_action(Action::ClearMarks);
                 }
                 ui.separator();
-                if tool_button(ui, "+V", "Add Video track").clicked() {
+                if edit_icon_button(ui, EditToolIcon::AddVideo, false, "Add Video track")
+                    .clicked()
+                {
                     let count = tl
                         .tracks
                         .iter()
@@ -1278,7 +1501,9 @@ pub fn draw_edit_page(
                         + 1;
                     let _ = engine.add_track(&format!("Video {count}"), TrackKind::Video);
                 }
-                if tool_button(ui, "+A", "Add Audio track").clicked() {
+                if edit_icon_button(ui, EditToolIcon::AddAudio, false, "Add Audio track")
+                    .clicked()
+                {
                     let count = tl
                         .tracks
                         .iter()
@@ -1288,6 +1513,7 @@ pub fn draw_edit_page(
                     let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0_f32;
                     ui.label(
                         egui::RichText::new(&playhead_tc)
                             .monospace()
@@ -1296,10 +1522,81 @@ pub fn draw_edit_page(
                             .color(theme::TEXT_PRIMARY),
                     )
                     .on_hover_text("Playhead timecode (SMPTE)");
+                    ui.separator();
+                    // DIM monitor level bar (matching Edit middle bar right side)
+                    let eff_vol = if state.dim_audio {
+                        state.monitor_volume * 0.25_f32
+                    } else {
+                        state.monitor_volume
+                    };
+                    let (bar_r, _) = ui.allocate_exact_size(Vec2::new(56.0_f32, 6.0_f32), Sense::hover());
+                    let bp = ui.painter_at(bar_r);
+                    bp.rect_filled(bar_r, CornerRadius::same(2), theme::BG_PANEL);
+                    bp.rect_filled(
+                        Rect::from_min_size(
+                            bar_r.min,
+                            Vec2::new(bar_r.width() * eff_vol.clamp(0.0_f32, 1.0_f32), bar_r.height()),
+                        ),
+                        CornerRadius::same(2),
+                        if state.dim_audio {
+                            theme::ACCENT_AMBER
+                        } else {
+                            theme::ACCENT_GREEN
+                        },
+                    );
+                    let dim_btn = ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("DIM")
+                                    .monospace()
+                                    .strong()
+                                    .size(8.5_f32)
+                                    .color(if state.dim_audio {
+                                        Color32::WHITE
+                                    } else {
+                                        theme::TEXT_SECONDARY
+                                    }),
+                            )
+                            .fill(if state.dim_audio {
+                                theme::ACCENT_AMBER
+                            } else {
+                                theme::BG_PANEL_RAISED
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if state.dim_audio {
+                                    theme::ACCENT_AMBER
+                                } else {
+                                    theme::BORDER_STRONG
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(2)),
+                        )
+                        .on_hover_text("Dim audio monitoring output (-12 dB)");
+                    if dim_btn.clicked() {
+                        state.dim_audio = !state.dim_audio;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut state.monitor_volume, 0.0_f32..=1.0_f32)
+                            .show_value(false),
+                    )
+                    .on_hover_text(format!("Monitor volume: {:.0}%", state.monitor_volume * 100.0_f32));
+                    ui.separator();
                     ui.add(
                         egui::Slider::new(&mut state.timeline_zoom, 1.0_f32..=8.0_f32)
-                            .show_value(false)
-                            .text("Zoom"),
+                            .show_value(false),
+                    )
+                    .on_hover_text(format!("Timeline zoom: {:.1}×", state.timeline_zoom));
+                    let (z_rect, _) = ui.allocate_exact_size(Vec2::splat(13.0_f32), Sense::hover());
+                    let zp = ui.painter_at(z_rect);
+                    let zc = Pos2::new(z_rect.center().x - 1.5_f32, z_rect.center().y - 1.5_f32);
+                    zp.circle_stroke(zc, 3.8_f32, Stroke::new(1.1_f32, theme::TEXT_SECONDARY));
+                    zp.line_segment(
+                        [
+                            Pos2::new(zc.x + 2.6_f32, zc.y + 2.6_f32),
+                            Pos2::new(z_rect.right() - 1.5_f32, z_rect.bottom() - 1.5_f32),
+                        ],
+                        Stroke::new(1.2_f32, theme::TEXT_SECONDARY),
                     );
                 });
             });
@@ -2604,56 +2901,183 @@ fn viewer_transport_button(
     resp
 }
 
-fn tool_button(ui: &mut egui::Ui, label: &str, tooltip: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(
-            egui::RichText::new(label)
-                .size(FONT_BODY)
-                .color(theme::TEXT_PRIMARY),
-        )
-        .fill(theme::BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, theme::BORDER_STRONG))
-        .corner_radius(CornerRadius::same(2)),
-    )
-    .on_hover_text(tooltip)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditToolIcon {
+    Select,
+    Blade,
+    Split,
+    Lift,
+    Ripple,
+    Snap,
+    Link,
+    Marker,
+    MarkIn,
+    MarkOut,
+    ClearMarks,
+    AddVideo,
+    AddAudio,
 }
 
-fn tool_toggle(ui: &mut egui::Ui, label: &str, active: bool, tooltip: &str) -> egui::Response {
-    let fill = if active {
+fn draw_edit_tool_icon(painter: &egui::Painter, icon: EditToolIcon, c: Pos2, color: Color32) {
+    let s = Stroke::new(1.25_f32, color);
+    match icon {
+        EditToolIcon::Select => {
+            // Crisp selection cursor arrow
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(c.x - 4.0_f32, c.y - 5.5_f32),
+                    Pos2::new(c.x + 4.2_f32, c.y + 1.0_f32),
+                    Pos2::new(c.x + 0.5_f32, c.y + 1.6_f32),
+                    Pos2::new(c.x + 2.4_f32, c.y + 5.2_f32),
+                    Pos2::new(c.x + 0.6_f32, c.y + 5.9_f32),
+                    Pos2::new(c.x - 1.3_f32, c.y + 2.3_f32),
+                    Pos2::new(c.x - 4.0_f32, c.y + 4.8_f32),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        EditToolIcon::Blade => {
+            // Razor blade rectangle with angled cut slot
+            let body = Rect::from_center_size(c, Vec2::new(12.0_f32, 6.5_f32));
+            painter.rect_stroke(body, CornerRadius::same(1), s, StrokeKind::Inside);
+            painter.line_segment(
+                [Pos2::new(c.x - 3.5_f32, c.y), Pos2::new(c.x + 3.5_f32, c.y)],
+                s,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - 5.5_f32), Pos2::new(c.x, c.y + 5.5_f32)],
+                Stroke::new(1.1_f32, theme::ACCENT_RED),
+            );
+        }
+        EditToolIcon::Split => {
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - 6.0_f32), Pos2::new(c.x, c.y + 6.0_f32)],
+                Stroke::new(1.4_f32, theme::ACCENT_RED),
+            );
+            painter.line_segment([Pos2::new(c.x - 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x - 2.0_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 2.0_f32, c.y)], s);
+        }
+        EditToolIcon::Lift => {
+            // Leave gap: two side clips + upward arrow
+            painter.rect_filled(Rect::from_min_size(Pos2::new(c.x - 6.5_f32, c.y + 0.5_f32), Vec2::new(3.5_f32, 5.0_f32)), CornerRadius::same(1), color.gamma_multiply(0.6_f32));
+            painter.rect_filled(Rect::from_min_size(Pos2::new(c.x + 3.0_f32, c.y + 0.5_f32), Vec2::new(3.5_f32, 5.0_f32)), CornerRadius::same(1), color.gamma_multiply(0.6_f32));
+            painter.line_segment([Pos2::new(c.x, c.y + 4.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
+            painter.line_segment([Pos2::new(c.x - 2.5_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
+            painter.line_segment([Pos2::new(c.x + 2.5_f32, c.y - 2.0_f32), Pos2::new(c.x, c.y - 4.5_f32)], s);
+        }
+        EditToolIcon::Ripple => {
+            // Ripple close: inward arrows pinching gap
+            painter.line_segment([Pos2::new(c.x, c.y - 5.5_f32), Pos2::new(c.x, c.y + 5.5_f32)], Stroke::new(1.1_f32, theme::ACCENT_AMBER));
+            painter.line_segment([Pos2::new(c.x - 6.0_f32, c.y), Pos2::new(c.x - 1.8_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x - 3.6_f32, c.y - 2.2_f32), Pos2::new(c.x - 1.8_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x - 3.6_f32, c.y + 2.2_f32), Pos2::new(c.x - 1.8_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x + 6.0_f32, c.y), Pos2::new(c.x + 1.8_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x + 3.6_f32, c.y - 2.2_f32), Pos2::new(c.x + 1.8_f32, c.y)], s);
+            painter.line_segment([Pos2::new(c.x + 3.6_f32, c.y + 2.2_f32), Pos2::new(c.x + 1.8_f32, c.y)], s);
+        }
+        EditToolIcon::Snap => {
+            // Horseshoe magnet
+            let top = c.y - 4.5_f32;
+            let bot = c.y + 4.0_f32;
+            painter.line_segment([Pos2::new(c.x - 4.0_f32, top), Pos2::new(c.x - 4.0_f32, bot)], Stroke::new(1.8_f32, color));
+            painter.line_segment([Pos2::new(c.x + 4.0_f32, top), Pos2::new(c.x + 4.0_f32, bot)], Stroke::new(1.8_f32, color));
+            painter.line_segment([Pos2::new(c.x - 4.0_f32, bot), Pos2::new(c.x + 4.0_f32, bot)], Stroke::new(1.8_f32, color));
+            painter.line_segment([Pos2::new(c.x - 4.0_f32, top), Pos2::new(c.x - 4.0_f32, top + 2.4_f32)], Stroke::new(2.0_f32, theme::ACCENT_CYAN));
+            painter.line_segment([Pos2::new(c.x + 4.0_f32, top), Pos2::new(c.x + 4.0_f32, top + 2.4_f32)], Stroke::new(2.0_f32, theme::ACCENT_CYAN));
+        }
+        EditToolIcon::Link => {
+            icons::draw_badge_link(painter, c, 12.5_f32, color);
+        }
+        EditToolIcon::Marker => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(c.x - 3.8_f32, c.y - 5.0_f32),
+                    Pos2::new(c.x + 3.8_f32, c.y - 5.0_f32),
+                    Pos2::new(c.x + 3.8_f32, c.y + 1.0_f32),
+                    Pos2::new(c.x, c.y + 5.8_f32),
+                    Pos2::new(c.x - 3.8_f32, c.y + 1.0_f32),
+                ],
+                theme::ACCENT_CYAN,
+                Stroke::NONE,
+            ));
+        }
+        EditToolIcon::MarkIn => {
+            draw_viewer_transport_icon(painter, ViewerTransport::MarkIn, c, 12.0_f32, color);
+        }
+        EditToolIcon::MarkOut => {
+            draw_viewer_transport_icon(painter, ViewerTransport::MarkOut, c, 12.0_f32, color);
+        }
+        EditToolIcon::ClearMarks => {
+            let box_r = Rect::from_center_size(c, Vec2::new(10.5_f32, 8.5_f32));
+            painter.line_segment([box_r.left_top(), box_r.left_bottom()], s);
+            painter.line_segment([box_r.right_top(), box_r.right_bottom()], s);
+            painter.line_segment([Pos2::new(c.x - 2.6_f32, c.y - 2.6_f32), Pos2::new(c.x + 2.6_f32, c.y + 2.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_RED));
+            painter.line_segment([Pos2::new(c.x + 2.6_f32, c.y - 2.6_f32), Pos2::new(c.x - 2.6_f32, c.y + 2.6_f32)], Stroke::new(1.2_f32, theme::ACCENT_RED));
+        }
+        EditToolIcon::AddVideo => {
+            let box_r = Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
+            painter.rect_stroke(box_r, CornerRadius::same(1), Stroke::new(1.15_f32, theme::CLIP_VIDEO_BLUE), StrokeKind::Inside);
+            painter.text(box_r.center(), Align2::CENTER_CENTER, "V", FontId::monospace(6.8_f32), theme::CLIP_VIDEO_BLUE);
+            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32), Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32)], Stroke::new(1.2_f32, color));
+            painter.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32)], Stroke::new(1.2_f32, color));
+        }
+        EditToolIcon::AddAudio => {
+            let box_r = Rect::from_center_size(Pos2::new(c.x - 1.5_f32, c.y), Vec2::new(9.5_f32, 7.5_f32));
+            painter.rect_stroke(box_r, CornerRadius::same(1), Stroke::new(1.15_f32, theme::ACCENT_GREEN), StrokeKind::Inside);
+            painter.text(box_r.center(), Align2::CENTER_CENTER, "A", FontId::monospace(6.8_f32), theme::ACCENT_GREEN);
+            painter.line_segment([Pos2::new(c.x + 5.0_f32, c.y - 5.0_f32), Pos2::new(c.x + 5.0_f32, c.y - 1.0_f32)], Stroke::new(1.2_f32, color));
+            painter.line_segment([Pos2::new(c.x + 3.0_f32, c.y - 3.0_f32), Pos2::new(c.x + 7.0_f32, c.y - 3.0_f32)], Stroke::new(1.2_f32, color));
+        }
+    }
+}
+
+fn edit_icon_button(
+    ui: &mut egui::Ui,
+    icon: EditToolIcon,
+    active: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0_f32, 20.0_f32), Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    let hovered = resp.hovered();
+    let fill = if active || hovered {
         theme::BG_PANEL_RAISED
     } else {
-        theme::BG_PANEL
+        Color32::TRANSPARENT
     };
     let border = if active {
         theme::ACCENT_RED
-    } else {
+    } else if hovered {
         theme::BORDER_STRONG
+    } else {
+        Color32::TRANSPARENT
     };
     let color = if active {
         Color32::WHITE
+    } else if hovered {
+        theme::TEXT_PRIMARY
     } else {
         theme::TEXT_SECONDARY
     };
-    let resp = ui
-        .add(
-            egui::Button::new(
-                egui::RichText::new(label)
-                    .strong()
-                    .size(FONT_BODY)
-                    .color(color),
-            )
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, border))
-            .corner_radius(CornerRadius::same(2)),
-        )
-        .on_hover_text(tooltip);
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, CornerRadius::same(3), fill);
+    if border != Color32::TRANSPARENT {
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(3),
+            Stroke::new(0.9_f32, border),
+            StrokeKind::Inside,
+        );
+    }
+    draw_edit_tool_icon(&p, icon, rect.center(), color);
     if active {
-        ui.painter().line_segment(
+        p.line_segment(
             [
-                Pos2::new(resp.rect.left() + 3.0_f32, resp.rect.bottom() - 1.0_f32),
-                Pos2::new(resp.rect.right() - 3.0_f32, resp.rect.bottom() - 1.0_f32),
+                Pos2::new(rect.left() + 3.0_f32, rect.bottom() - 0.5_f32),
+                Pos2::new(rect.right() - 3.0_f32, rect.bottom() - 0.5_f32),
             ],
-            Stroke::new(1.5_f32, theme::ACCENT_RED),
+            Stroke::new(1.6_f32, theme::ACCENT_RED),
         );
     }
     resp
