@@ -69,6 +69,7 @@ fn main() -> ExitCode {
                 last_playback_tick: Instant::now(),
                 last_autosave: Instant::now(),
                 report_state: ReportState::default(),
+                update_state: UpdateState::spawn_check(),
             }))
         }),
     );
@@ -100,13 +101,91 @@ struct StudioApp {
     last_playback_tick: Instant,
     last_autosave: Instant,
     report_state: ReportState,
+    update_state: UpdateState,
+}
+
+struct UpdateInfo {
+    version: String,
+    notes: String,
+    url: String,
+}
+
+struct UpdateState {
+    open: bool,
+    info: Option<UpdateInfo>,
+    status: String,
+    rx: Option<std::sync::mpsc::Receiver<Option<UpdateInfo>>>,
+}
+
+impl UpdateState {
+    fn spawn_check() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let output = std::process::Command::new("curl")
+                .args([
+                    "-fsSL",
+                    "--max-time",
+                    "4",
+                    "-H",
+                    "Accept: application/vnd.github+json",
+                    "https://api.github.com/repos/varunkumar898/PrismLab/releases/latest",
+                ])
+                .output();
+            let parsed = output.ok().and_then(|out| {
+                if !out.status.success() {
+                    return None;
+                }
+                let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+                let tag = json.get("tag_name")?.as_str()?.trim_start_matches('v');
+                let cur = env!("CARGO_PKG_VERSION");
+                if tag.is_empty() || tag == cur {
+                    return None;
+                }
+                let notes = json
+                    .get("body")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("New improvements and bug fixes.")
+                    .to_owned();
+                let url = json
+                    .get("html_url")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("https://github.com/varunkumar898/PrismLab/releases/latest")
+                    .to_owned();
+                Some(UpdateInfo {
+                    version: tag.to_owned(),
+                    notes,
+                    url,
+                })
+            });
+            let _ = tx.send(parsed);
+        });
+        Self {
+            open: false,
+            info: None,
+            status: String::new(),
+            rx: Some(rx),
+        }
+    }
+
+    fn poll(&mut self) {
+        if let Some(rx) = &self.rx
+            && let Ok(result) = rx.try_recv()
+        {
+            self.rx = None;
+            if let Some(info) = result {
+                self.info = Some(info);
+                self.open = true;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 struct ReportState {
     open: bool,
-    kind: u8, // 0 = Bug, 1 = Crash, 2 = Audio Issue, 3 = Video / FX Issue, 4 = Feedback
+    kind: u8, // 0 = Bug, 1 = Crash, 2 = Feedback
     location: String,
+    title: String,
     description: String,
     status: String,
 }
@@ -561,6 +640,82 @@ impl StudioApp {
         }
     }
 
+    fn draw_update_modal(&mut self, ctx: &egui::Context) {
+        if !self.update_state.open {
+            return;
+        }
+        let Some(info) = self.update_state.info.as_ref() else {
+            self.update_state.open = false;
+            return;
+        };
+        let mut open = self.update_state.open;
+        let screen = ctx.screen_rect().size();
+        let modal_w = (screen.x * 0.35_f32).clamp(300.0_f32, 480.0_f32);
+        let modal_h = (screen.y * 0.35_f32).clamp(210.0_f32, 340.0_f32);
+        let mut open_url: Option<String> = None;
+        let mut dismiss = false;
+        egui::Window::new(format!("Update Available — v{}", info.version))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::Vec2::new(modal_w, modal_h))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Current: v{}  →  New: v{}",
+                        env!("CARGO_PKG_VERSION"),
+                        info.version
+                    ))
+                    .monospace()
+                    .size(10.5_f32)
+                    .color(theme::ACCENT_CYAN),
+                );
+                ui.add_space(6.0_f32);
+                ui.label(egui::RichText::new("What's updated / added:").strong());
+                egui::ScrollArea::vertical()
+                    .max_height((modal_h - 115.0_f32).max(70.0_f32))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(&info.notes)
+                                .size(10.5_f32)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                ui.add_space(8.0_f32);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(
+                            egui::RichText::new("Update Now")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .clicked()
+                    {
+                        open_url = Some(info.url.clone());
+                    }
+                    if ui.button("Not Now").clicked() {
+                        dismiss = true;
+                    }
+                });
+                if !self.update_state.status.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&self.update_state.status)
+                            .size(9.5_f32)
+                            .color(theme::ACCENT_GREEN),
+                    );
+                }
+            });
+        if let Some(url) = open_url {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+            self.update_state.status = "Opened release page in browser.".to_owned();
+        }
+        if dismiss {
+            open = false;
+        }
+        self.update_state.open = open;
+    }
+
     fn draw_report_modal(&mut self, ctx: &egui::Context, snap: &EditorSnapshot) {
         if !self.report_state.open {
             return;
@@ -572,35 +727,46 @@ impl StudioApp {
         let screen = ctx.screen_rect().size();
         let modal_w = (screen.x * 0.45_f32).clamp(360.0_f32, 640.0_f32);
         let modal_h = (screen.y * 0.35_f32).clamp(240.0_f32, 380.0_f32);
-        egui::Window::new("Report Issue")
+        egui::Window::new("Report Issue / Feedback")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .fixed_size(egui::Vec2::new(modal_w, modal_h))
             .show(ctx, |ui| {
-                ui.add_space(4.0_f32);
-                let types = [
-                    (0_u8, "Bug", "bug"),
-                    (1_u8, "Crash", "crash,bug"),
-                    (2_u8, "Audio Issue", "audio,bug"),
-                    (3_u8, "Video / FX Issue", "video,bug"),
-                    (4_u8, "Feedback", "enhancement"),
-                ];
-                let current_type_lbl = types
-                    .iter()
-                    .find(|(idx, _, _)| *idx == self.report_state.kind)
-                    .map_or("Bug", |(_, lbl, _)| *lbl);
+                ui.label(
+                    egui::RichText::new("Submit bugs, crashes, or feedback straight to GitHub Issues.")
+                        .size(11.0_f32)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.add_space(6.0_f32);
+
                 ui.horizontal(|ui| {
                     ui.label("Type:");
-                    egui::ComboBox::from_id_salt("report_type_combo")
-                        .selected_text(current_type_lbl)
-                        .show_ui(ui, |ui| {
-                            for (idx, lbl, _) in types {
-                                ui.selectable_value(&mut self.report_state.kind, idx, lbl);
-                            }
-                        });
-                    ui.add_space(10.0_f32);
+                    for (idx, lbl, col) in [
+                        (0_u8, "Bug", theme::ACCENT_AMBER),
+                        (1_u8, "Crash", theme::ACCENT_RED),
+                        (2_u8, "Feedback", theme::ACCENT_CYAN),
+                    ] {
+                        let sel = self.report_state.kind == idx;
+                        if ui
+                            .selectable_label(
+                                sel,
+                                egui::RichText::new(lbl).color(if sel {
+                                    col
+                                } else {
+                                    theme::TEXT_PRIMARY
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.report_state.kind = idx;
+                        }
+                    }
+                });
+
+                ui.add_space(4.0_f32);
+                ui.horizontal(|ui| {
                     ui.label("Where:");
                     let areas = [
                         "Media",
@@ -628,29 +794,63 @@ impl StudioApp {
                         });
                 });
 
-                ui.add_space(6.0_f32);
-                ui.label("Description:");
+                ui.add_space(4.0_f32);
+                ui.label("Summary:");
                 ui.add(
-                    egui::TextEdit::multiline(&mut self.report_state.description)
-                        .hint_text("Describe the issue...")
-                        .desired_rows(6)
+                    egui::TextEdit::singleline(&mut self.report_state.title)
+                        .hint_text("Short summary of the issue...")
                         .desired_width(f32::INFINITY),
                 );
 
-                let (kind_tag, gh_label) = types
-                    .iter()
-                    .find(|(idx, _, _)| *idx == self.report_state.kind)
-                    .map_or(("Bug", "bug"), |(_, lbl, gh)| (*lbl, *gh));
+                ui.add_space(4.0_f32);
+                ui.label("Description (steps to reproduce, expected vs actual):");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.report_state.description)
+                        .hint_text("Describe what happened and how to reproduce it...")
+                        .desired_rows(5)
+                        .desired_width(f32::INFINITY),
+                );
+
+                let (kind_tag, gh_label) = match self.report_state.kind {
+                    1 => ("Crash", "crash,bug"),
+                    2 => ("Feedback", "enhancement"),
+                    _ => ("Bug", "bug"),
+                };
                 let diag = format!(
-                    "PrismLab v{} | {} ({}) | Page: {}",
+                    "PrismLab v{} | {} ({}) | Page: {} | Timeline: {} fps, {} tracks, {} clips",
                     env!("CARGO_PKG_VERSION"),
                     std::env::consts::OS,
                     std::env::consts::ARCH,
                     snap.active_page.label(),
+                    snap.project.timeline.fps,
+                    snap.project.timeline.tracks.len(),
+                    snap.project
+                        .timeline
+                        .tracks
+                        .iter()
+                        .map(|t| t.clips.len())
+                        .sum::<usize>(),
                 );
-                let issue_title = format!("[{kind_tag}][{}] Issue report", self.report_state.location);
+                ui.add_space(4.0_f32);
+                ui.label(
+                    egui::RichText::new(format!("Diagnostics: {diag}"))
+                        .monospace()
+                        .size(9.5_f32)
+                        .color(theme::TEXT_MUTED),
+                );
+
+                ui.add_space(8.0_f32);
+                let issue_title = format!(
+                    "[{kind_tag}][{}] {}",
+                    self.report_state.location,
+                    if self.report_state.title.trim().is_empty() {
+                        "Issue report"
+                    } else {
+                        self.report_state.title.trim()
+                    }
+                );
                 let issue_body = format!(
-                    "### Type\n{kind_tag}\n\n### Where\n{}\n\n### Description\n{}\n\n### System\n`{diag}`\n",
+                    "### Type\n{kind_tag}\n\n### Where\n{}\n\n### Description\n{}\n\n### System Info\n`{diag}`\n",
                     self.report_state.location,
                     if self.report_state.description.trim().is_empty() {
                         "(no description provided)"
@@ -659,11 +859,10 @@ impl StudioApp {
                     }
                 );
 
-                ui.add_space(8.0_f32);
                 ui.horizontal(|ui| {
                     if ui
                         .button(
-                            egui::RichText::new("Submit to GitHub")
+                            egui::RichText::new("Submit to GitHub Issues")
                                 .strong()
                                 .color(Color32::WHITE),
                         )
@@ -676,11 +875,12 @@ impl StudioApp {
                             url_encode_component(&issue_body),
                         );
                         ctx.open_url(egui::OpenUrl::new_tab(url));
-                        self.report_state.status = "Opened GitHub issue in browser.".to_owned();
+                        self.report_state.status =
+                            "Opened pre-filled GitHub issue in your browser.".to_owned();
                     }
-                    if ui.button("Copy").clicked() {
+                    if ui.button("Copy Report").clicked() {
                         ctx.copy_text(format!("# {issue_title}\n\n{issue_body}"));
-                        self.report_state.status = "Copied.".to_owned();
+                        self.report_state.status = "Copied report to clipboard.".to_owned();
                     }
                 });
                 if !self.report_state.status.is_empty() {
@@ -831,9 +1031,11 @@ impl eframe::App for StudioApp {
 
         self.handle_trackpad_zoom(ctx, snap.active_page, prev_cut_zoom, prev_edit_zoom);
 
+        self.update_state.poll();
         self.draw_shortcut_modal(ctx);
         self.draw_settings_modal(ctx, &snap);
         self.draw_report_modal(ctx, &snap);
+        self.draw_update_modal(ctx);
 
         if let Some(project_manager::PmAction::OpenProject(entry)) =
             project_manager::draw_project_manager(ctx, &mut self.pm_state)
