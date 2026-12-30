@@ -1890,36 +1890,6 @@ pub fn draw_edit_page(
                         + 1;
                     let _ = engine.add_track(&format!("Audio {count}"), TrackKind::Audio);
                 }
-                ui.separator();
-                let active_tl_idx = engine.active_timeline_index();
-                let tl_names = engine.timeline_names();
-                let mut switch_tl_to: Option<usize> = None;
-                let mut create_new_tl = false;
-                egui::ComboBox::from_id_salt("edit_timeline_switcher")
-                    .selected_text(
-                        egui::RichText::new(&tl.name)
-                            .size(FONT_BODY)
-                            .color(theme::TEXT_PRIMARY),
-                    )
-                    .width(120.0_f32)
-                    .show_ui(ui, |ui| {
-                        for (idx, name) in tl_names.iter().enumerate() {
-                            if ui.selectable_label(idx == active_tl_idx, name).clicked()
-                                && idx != active_tl_idx
-                            {
-                                switch_tl_to = Some(idx);
-                            }
-                        }
-                        ui.separator();
-                        if ui.selectable_label(false, "+ New Timeline").clicked() {
-                            create_new_tl = true;
-                        }
-                    });
-                if let Some(idx) = switch_tl_to {
-                    let _ = engine.switch_timeline(idx);
-                } else if create_new_tl {
-                    let _ = engine.create_timeline(None);
-                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0_f32;
                     ui.label(
