@@ -105,9 +105,8 @@ struct StudioApp {
 #[derive(Default)]
 struct ReportState {
     open: bool,
-    kind: u8, // 0 = Bug, 1 = Crash, 2 = Feedback
+    kind: u8, // 0 = Bug, 1 = Crash, 2 = Audio Issue, 3 = Video / FX Issue, 4 = Feedback
     location: String,
-    title: String,
     description: String,
     status: String,
 }
@@ -573,46 +572,35 @@ impl StudioApp {
         let screen = ctx.screen_rect().size();
         let modal_w = (screen.x * 0.45_f32).clamp(360.0_f32, 640.0_f32);
         let modal_h = (screen.y * 0.35_f32).clamp(240.0_f32, 380.0_f32);
-        egui::Window::new("Report Issue / Feedback")
+        egui::Window::new("Report Issue")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .fixed_size(egui::Vec2::new(modal_w, modal_h))
             .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("Submit bugs, crashes, or feedback straight to GitHub Issues.")
-                        .size(11.0_f32)
-                        .color(theme::TEXT_SECONDARY),
-                );
-                ui.add_space(6.0_f32);
-
+                ui.add_space(4.0_f32);
+                let types = [
+                    (0_u8, "Bug", "bug"),
+                    (1_u8, "Crash", "crash,bug"),
+                    (2_u8, "Audio Issue", "audio,bug"),
+                    (3_u8, "Video / FX Issue", "video,bug"),
+                    (4_u8, "Feedback", "enhancement"),
+                ];
+                let current_type_lbl = types
+                    .iter()
+                    .find(|(idx, _, _)| *idx == self.report_state.kind)
+                    .map_or("Bug", |(_, lbl, _)| *lbl);
                 ui.horizontal(|ui| {
                     ui.label("Type:");
-                    for (idx, lbl, col) in [
-                        (0_u8, "Bug", theme::ACCENT_AMBER),
-                        (1_u8, "Crash", theme::ACCENT_RED),
-                        (2_u8, "Feedback", theme::ACCENT_CYAN),
-                    ] {
-                        let sel = self.report_state.kind == idx;
-                        if ui
-                            .selectable_label(
-                                sel,
-                                egui::RichText::new(lbl).color(if sel {
-                                    col
-                                } else {
-                                    theme::TEXT_PRIMARY
-                                }),
-                            )
-                            .clicked()
-                        {
-                            self.report_state.kind = idx;
-                        }
-                    }
-                });
-
-                ui.add_space(4.0_f32);
-                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("report_type_combo")
+                        .selected_text(current_type_lbl)
+                        .show_ui(ui, |ui| {
+                            for (idx, lbl, _) in types {
+                                ui.selectable_value(&mut self.report_state.kind, idx, lbl);
+                            }
+                        });
+                    ui.add_space(10.0_f32);
                     ui.label("Where:");
                     let areas = [
                         "Media",
@@ -640,63 +628,29 @@ impl StudioApp {
                         });
                 });
 
-                ui.add_space(4.0_f32);
-                ui.label("Summary:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.report_state.title)
-                        .hint_text("Short summary of the issue...")
-                        .desired_width(f32::INFINITY),
-                );
-
-                ui.add_space(4.0_f32);
-                ui.label("Description (steps to reproduce, expected vs actual):");
+                ui.add_space(6.0_f32);
+                ui.label("Description:");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.report_state.description)
-                        .hint_text("Describe what happened and how to reproduce it...")
-                        .desired_rows(5)
+                        .hint_text("Describe the issue...")
+                        .desired_rows(6)
                         .desired_width(f32::INFINITY),
                 );
 
-                let (kind_tag, gh_label) = match self.report_state.kind {
-                    1 => ("Crash", "crash,bug"),
-                    2 => ("Feedback", "enhancement"),
-                    _ => ("Bug", "bug"),
-                };
+                let (kind_tag, gh_label) = types
+                    .iter()
+                    .find(|(idx, _, _)| *idx == self.report_state.kind)
+                    .map_or(("Bug", "bug"), |(_, lbl, gh)| (*lbl, *gh));
                 let diag = format!(
-                    "PrismLab v{} | {} ({}) | Page: {} | Timeline: {} fps, {} tracks, {} clips",
+                    "PrismLab v{} | {} ({}) | Page: {}",
                     env!("CARGO_PKG_VERSION"),
                     std::env::consts::OS,
                     std::env::consts::ARCH,
                     snap.active_page.label(),
-                    snap.project.timeline.fps,
-                    snap.project.timeline.tracks.len(),
-                    snap.project
-                        .timeline
-                        .tracks
-                        .iter()
-                        .map(|t| t.clips.len())
-                        .sum::<usize>(),
                 );
-                ui.add_space(4.0_f32);
-                ui.label(
-                    egui::RichText::new(format!("Diagnostics: {diag}"))
-                        .monospace()
-                        .size(9.5_f32)
-                        .color(theme::TEXT_MUTED),
-                );
-
-                ui.add_space(8.0_f32);
-                let issue_title = format!(
-                    "[{kind_tag}][{}] {}",
-                    self.report_state.location,
-                    if self.report_state.title.trim().is_empty() {
-                        "Issue report"
-                    } else {
-                        self.report_state.title.trim()
-                    }
-                );
+                let issue_title = format!("[{kind_tag}][{}] Issue report", self.report_state.location);
                 let issue_body = format!(
-                    "### Type\n{kind_tag}\n\n### Where\n{}\n\n### Description\n{}\n\n### System Info\n`{diag}`\n",
+                    "### Type\n{kind_tag}\n\n### Where\n{}\n\n### Description\n{}\n\n### System\n`{diag}`\n",
                     self.report_state.location,
                     if self.report_state.description.trim().is_empty() {
                         "(no description provided)"
@@ -705,10 +659,11 @@ impl StudioApp {
                     }
                 );
 
+                ui.add_space(8.0_f32);
                 ui.horizontal(|ui| {
                     if ui
                         .button(
-                            egui::RichText::new("Submit to GitHub Issues")
+                            egui::RichText::new("Submit to GitHub")
                                 .strong()
                                 .color(Color32::WHITE),
                         )
@@ -721,12 +676,11 @@ impl StudioApp {
                             url_encode_component(&issue_body),
                         );
                         ctx.open_url(egui::OpenUrl::new_tab(url));
-                        self.report_state.status =
-                            "Opened pre-filled GitHub issue in your browser.".to_owned();
+                        self.report_state.status = "Opened GitHub issue in browser.".to_owned();
                     }
-                    if ui.button("Copy Report").clicked() {
+                    if ui.button("Copy").clicked() {
                         ctx.copy_text(format!("# {issue_title}\n\n{issue_body}"));
-                        self.report_state.status = "Copied report to clipboard.".to_owned();
+                        self.report_state.status = "Copied.".to_owned();
                     }
                 });
                 if !self.report_state.status.is_empty() {
