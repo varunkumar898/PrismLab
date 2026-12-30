@@ -1196,7 +1196,7 @@ pub fn draw_edit_page(
                                     });
                                 ui.add_space(4.0_f32);
                             }
-                            if let Some(clip) = snap
+                            let selected_clip = snap
                                 .selected_clip_id
                                 .and_then(|id| {
                                     tl.tracks
@@ -1204,8 +1204,24 @@ pub fn draw_edit_page(
                                         .flat_map(|t| t.clips.iter())
                                         .find(|c| c.id == id)
                                 })
-                                .cloned()
-                            {
+                                .cloned();
+                            let has_clip = selected_clip.is_some();
+                            let clip = selected_clip.unwrap_or_else(|| Clip {
+                                id: 0,
+                                asset_id: None,
+                                linked_clip_id: None,
+                                title_text: None,
+                                name: "No clip selected (Defaults)".to_owned(),
+                                track_id: 0,
+                                start_frame: 0,
+                                duration_frames: 0,
+                                source_in_frame: 0,
+                                color_hex: "#4A6FA5".to_owned(),
+                                grade: nle_core::ColorGrade::default(),
+                                transform: nle_core::ClipTransform::default(),
+                                keyframes: Vec::new(),
+                            });
+                            if has_clip {
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(&clip.name)
@@ -1262,62 +1278,30 @@ pub fn draw_edit_page(
                                         engine.trim_clip(clip.id, "right", 1);
                                     }
                                 });
-                                ui.separator();
-                                egui::ScrollArea::vertical()
-                                    .id_salt("edit_insp_tab_scroll")
-                                    .show(ui, |ui| {
-                                        draw_inspector_tab_body(
-                                            ui,
-                                            state,
-                                            engine,
-                                            snap,
-                                            &clip,
-                                            tl.playhead_frame,
-                                            tl.fps,
-                                            tc,
-                                            drop_frame,
-                                        );
-                                    });
                             } else {
-                                ui.add_space(32.0_f32);
-                                ui.vertical_centered(|ui| {
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        Vec2::splat(26.0_f32),
-                                        Sense::hover(),
-                                    );
-                                    let ip = ui.painter();
-                                    let frame_rect = Rect::from_center_size(
-                                        icon_rect.center(),
-                                        Vec2::new(22.0_f32, 15.0_f32),
-                                    );
-                                    ip.rect_stroke(
-                                        frame_rect,
-                                        CornerRadius::same(2),
-                                        Stroke::new(1.1_f32, theme::TEXT_MUTED),
-                                        StrokeKind::Inside,
-                                    );
-                                    ip.line_segment(
-                                        [
-                                            Pos2::new(frame_rect.left() + 3.0_f32, frame_rect.center().y),
-                                            Pos2::new(frame_rect.right() - 3.0_f32, frame_rect.center().y),
-                                        ],
-                                        Stroke::new(0.9_f32, theme::TEXT_MUTED),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new("Nothing to inspect")
-                                            .strong()
-                                            .size(FONT_PANEL_TITLE)
-                                            .color(theme::TEXT_SECONDARY),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Select a timeline clip to edit grade, transform, and keyframes.",
-                                        )
+                                ui.label(
+                                    egui::RichText::new("Defaults · select a clip to apply")
                                         .size(FONT_META)
                                         .color(theme::TEXT_MUTED),
+                                );
+                            }
+                            ui.separator();
+                            egui::ScrollArea::vertical()
+                                .id_salt("edit_insp_tab_scroll")
+                                .show(ui, |ui| {
+                                    draw_inspector_tab_body(
+                                        ui,
+                                        state,
+                                        engine,
+                                        snap,
+                                        &clip,
+                                        has_clip,
+                                        tl.playhead_frame,
+                                        tl.fps,
+                                        tc,
+                                        drop_frame,
                                     );
                                 });
-                            }
                         });
                 },
             );
@@ -2367,6 +2351,7 @@ fn draw_inspector_tab_body(
     engine: &mut EditorEngine,
     snap: &EditorSnapshot,
     clip: &Clip,
+    has_clip: bool,
     playhead_frame: i64,
     fps: u32,
     tc: Timecode,
@@ -2521,7 +2506,7 @@ fn draw_inspector_tab_body(
                     .add(egui::Slider::new(&mut tr.speed, 0.1_f32..=4.0_f32).text("Speed ×"))
                     .changed();
             });
-            if tr_changed {
+            if tr_changed && has_clip {
                 engine.update_selected_transform_at_playhead(tr);
             }
             egui::CollapsingHeader::new(
@@ -2543,7 +2528,7 @@ fn draw_inspector_tab_body(
                 changed |= ui
                     .add(egui::Slider::new(&mut g.gain, 0.0_f32..=2.0_f32).text("Gain"))
                     .changed();
-                if changed {
+                if changed && has_clip {
                     engine.update_selected_grade(g);
                 }
             });
@@ -2565,7 +2550,7 @@ fn draw_inspector_tab_body(
                     .changed();
                 ui.add(egui::Slider::new(&mut state.audio_pan, -1.0_f32..=1.0_f32).text("Pan"));
             });
-            if tr_changed {
+            if tr_changed && has_clip {
                 engine.update_selected_transform_at_playhead(tr);
             }
             egui::CollapsingHeader::new(
@@ -2772,9 +2757,11 @@ fn draw_inspector_tab_body(
                     }
                 });
         }
-        // 4 = Image
+        // 4 = Image (matching Source Color Space / Gamma Curve reference frame)
         4 => {
-            section_label(ui, "Retime & Scaling");
+            section_label(ui, "Resolution & Scaling");
+            param_row(ui, "Resolution", "1920 × 1080");
+            param_row(ui, "Pixel Aspect", "1.0 × 1.0");
             let scales = ["Project", "Crop", "Fit", "Fill", "Stretch"];
             let cur_scale = scales[state.image_scaling.min(scales.len() - 1)];
             egui::ComboBox::from_id_salt("edit_img_scale")
@@ -2789,17 +2776,60 @@ fn draw_inspector_tab_body(
                     .text("Sharpness"),
             );
             ui.separator();
-            param_row(ui, "Resize Filter", "Sharper (Default)");
-            param_row(ui, "Color Space", "Rec.709 / Gamma 2.4");
-            param_row(ui, "Alpha Mode", "Premultiplied");
+            section_label(ui, "Source Color & Gamma");
+            param_row(ui, "Color Space", "Rec.709");
+            param_row(ui, "Gamma Space", "Gamma 2.4");
+            param_row(ui, "Alpha Mode", "Pre-Divide / Post-Multiply");
+            // Gamma / transfer curve graph matching reference frame f_091
+            let gw = (ui.available_width() - 4.0_f32).max(120.0_f32);
+            let gh = 78.0_f32;
+            let (gr, _) = ui.allocate_exact_size(Vec2::new(gw, gh), Sense::hover());
+            let gp = ui.painter_at(gr);
+            gp.rect_filled(gr, CornerRadius::same(3), Color32::from_rgb(16, 18, 22));
+            gp.rect_stroke(
+                gr,
+                CornerRadius::same(3),
+                Stroke::new(0.8_f32, theme::BORDER),
+                StrokeKind::Inside,
+            );
+            for frac in [0.25_f32, 0.5_f32, 0.75_f32] {
+                let gx = gr.left() + gr.width() * frac;
+                let gy = gr.top() + gr.height() * frac;
+                let grid_s = Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(90, 96, 110, 75));
+                gp.line_segment([Pos2::new(gx, gr.top()), Pos2::new(gx, gr.bottom())], grid_s);
+                gp.line_segment([Pos2::new(gr.left(), gy), Pos2::new(gr.right(), gy)], grid_s);
+            }
+            let curve_pts: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let t = i as f32 / 20.0_f32;
+                    let y = t.powf(0.82_f32 + state.image_sharpness * 0.35_f32);
+                    Pos2::new(gr.left() + t * gr.width(), gr.bottom() - y * gr.height())
+                })
+                .collect();
+            gp.add(egui::Shape::line(
+                curve_pts,
+                Stroke::new(1.5_f32, theme::TEXT_PRIMARY),
+            ));
         }
-        // 5 = File
+        // 5 = File (matching Settings / Layers / Comments / Metadata reference frame)
         _ => {
-            section_label(ui, "Clip File Info");
+            section_label(ui, "File Settings");
             param_row(ui, "Clip Name", &clip.name);
-            param_row(ui, "Start TC", &timeline_tc(tc, drop_frame, clip.start_frame));
+            param_row(
+                ui,
+                "Start TC",
+                &if has_clip {
+                    timeline_tc(tc, drop_frame, clip.start_frame)
+                } else {
+                    "01:00:00:00".to_owned()
+                },
+            );
             param_row(ui, "Duration", &format!("{} f", clip.duration_frames));
             param_row(ui, "Timeline FPS", &format!("{fps}"));
+            ui.separator();
+            section_label(ui, "Layers & Metadata");
+            param_row(ui, "Main Layer", "Default");
+            param_row(ui, "Effect Mask", "Auto");
             if let Some(asset) = snap
                 .project
                 .media_pool
@@ -2826,7 +2856,9 @@ fn draw_inspector_tab_body(
                         .color(theme::TEXT_SECONDARY),
                 );
             } else {
-                meta_label(ui, "No linked source asset found in Media Pool.");
+                param_row(ui, "Pool Clips", &snap.project.media_pool.len().to_string());
+                param_row(ui, "Project", &snap.project.name);
+                meta_label(ui, "Select a timeline clip to view its linked source path.");
             }
         }
     }
@@ -3100,7 +3132,7 @@ fn draw_kf_slider(
 /// selected clip's keyframe list with Go / Del / Clear All actions.
 fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut EditorEngine) {
     let tl = &snap.project.timeline;
-    let Some(clip) = snap
+    let selected_clip = snap
         .selected_clip_id
         .and_then(|id| {
             tl.tracks
@@ -3108,22 +3140,34 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
                 .flat_map(|t| t.clips.iter())
                 .find(|c| c.id == id)
         })
-        .cloned()
-    else {
-        ui.label(
-            egui::RichText::new("Select a clip to edit keyframes")
-                .size(9.5_f32)
-                .color(theme::TEXT_MUTED),
-        );
-        return;
-    };
+        .cloned();
+    let has_clip = selected_clip.is_some();
+    let clip = selected_clip.unwrap_or_else(|| Clip {
+        id: 0,
+        asset_id: None,
+        linked_clip_id: None,
+        title_text: None,
+        name: "No clip selected".to_owned(),
+        track_id: 0,
+        start_frame: 0,
+        duration_frames: 0,
+        source_in_frame: 0,
+        color_hex: "#4A6FA5".to_owned(),
+        grade: nle_core::ColorGrade::default(),
+        transform: nle_core::ClipTransform::default(),
+        keyframes: Vec::new(),
+    });
     let local = (tl.playhead_frame - clip.start_frame)
         .clamp(0, clip.duration_frames.saturating_sub(1).max(0));
     let eval = clip.eval_transform(local);
     ui.label(
         egui::RichText::new(&clip.name)
             .size(10.0_f32)
-            .color(theme::TEXT_PRIMARY),
+            .color(if has_clip {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_MUTED
+            }),
     );
     ui.label(
         egui::RichText::new(format!(
@@ -3142,18 +3186,23 @@ fn draw_keyframes_panel(ui: &mut egui::Ui, snap: &EditorSnapshot, engine: &mut E
             .color(theme::TEXT_SECONDARY),
     );
     for (key, label) in KEYFRAME_PARAMS {
-        let animated = clip.has_keyframes(key);
-        let at_key = clip.keyframe_at(key, local).is_some();
+        let animated = has_clip && clip.has_keyframes(key);
+        let at_key = has_clip && clip.keyframe_at(key, local).is_some();
         let value = transform_param(&eval, key).unwrap_or(0.0_f32);
         let (glyph, color) = kf_marker(animated, at_key);
         ui.horizontal(|ui| {
-            let tip = if at_key {
+            let tip = if !has_clip {
+                format!("Select a clip to keyframe {label}")
+            } else if at_key {
                 format!("Remove {label} keyframe at {local}f")
             } else {
                 format!("Add {label} keyframe at {local}f")
             };
             if ui
-                .small_button(egui::RichText::new(glyph).color(color))
+                .add_enabled(
+                    has_clip,
+                    egui::Button::new(egui::RichText::new(glyph).color(color)).small(),
+                )
                 .on_hover_text(tip)
                 .clicked()
             {
