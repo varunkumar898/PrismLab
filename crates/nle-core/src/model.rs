@@ -18,6 +18,7 @@ pub enum Page {
     Fairlight,
     #[serde(alias = "export")]
     Deliver,
+    #[serde(alias = "plugins", alias = "pixellab")]
     Plugins,
 }
 
@@ -43,7 +44,7 @@ impl Page {
             Self::Color => "Color",
             Self::Fairlight => "Audio",
             Self::Deliver => "Export",
-            Self::Plugins => "Plugins",
+            Self::Plugins => "Pixel Lab",
         }
     }
 
@@ -200,6 +201,8 @@ pub enum RetimeProcess {
     Nearest,
     FrameBlend,
     OpticalFlow,
+    /// Frame generation using RIFE-tiny model for motion-based interpolation
+    FrameGeneration,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

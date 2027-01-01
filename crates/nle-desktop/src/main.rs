@@ -1,3 +1,4 @@
+mod branch_page;
 mod color_page;
 mod cut_page;
 mod deliver_page;
@@ -8,7 +9,7 @@ mod icons;
 mod media_page;
 mod menus;
 mod nodes;
-mod plugins_page;
+mod pixel_lab;
 mod preview;
 mod project_manager;
 mod theme;
@@ -62,7 +63,9 @@ fn main() -> ExitCode {
                 color_state: color_page::ColorPageState::new(),
                 fairlight_state: fairlight_page::FairlightPageState::new(),
                 deliver_state: deliver_page::DeliverPageState::new(),
-                plugins_state: plugins_page::PluginsPageState::new(),
+                pixel_lab_state: pixel_lab::PixelLabState::new(),
+                branch_state: branch_page::BranchPageState::new(),
+                show_branch_page: false,
                 pm_state: project_manager::ProjectManagerState::load(),
                 fusion_graph: nodes::NodeGraph::fusion_default(),
                 color_graph: nodes::NodeGraph::color_default(),
@@ -94,7 +97,9 @@ struct StudioApp {
     color_state: color_page::ColorPageState,
     fairlight_state: fairlight_page::FairlightPageState,
     deliver_state: deliver_page::DeliverPageState,
-    plugins_state: plugins_page::PluginsPageState,
+    pixel_lab_state: pixel_lab::PixelLabState,
+    branch_state: branch_page::BranchPageState,
+    show_branch_page: bool,
     pm_state: project_manager::ProjectManagerState,
     fusion_graph: nodes::NodeGraph,
     color_graph: nodes::NodeGraph,
@@ -447,7 +452,36 @@ impl StudioApp {
                 }
                 Page::Deliver => deliver_page::draw_deliver_toolbar(ui, snap),
                 Page::Plugins => {
-                    plugins_page::draw_plugins_toolbar(ui, &mut self.plugins_state, snap)
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Pixel Lab")
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Version: {}",
+                                self.pixel_lab_state.active_branch
+                            ))
+                            .monospace()
+                            .size(10.5_f32)
+                            .color(theme::ACCENT_CYAN),
+                        );
+                        ui.separator();
+                        if ui
+                            .selectable_label(!self.show_branch_page, "Editor")
+                            .clicked()
+                        {
+                            self.show_branch_page = false;
+                        }
+                        if ui
+                            .selectable_label(self.show_branch_page, "Branch History")
+                            .clicked()
+                        {
+                            self.show_branch_page = true;
+                        }
+                    });
                 }
             });
     }
@@ -1020,12 +1054,29 @@ impl eframe::App for StudioApp {
                     );
                 }
                 Page::Plugins => {
-                    plugins_page::draw_plugins_page(
-                        ui,
-                        &mut self.engine,
-                        &snap,
-                        &mut self.plugins_state,
-                    );
+                    if self.show_branch_page {
+                        if let Some(action) =
+                            branch_page::draw_branch_page(ui, &mut self.branch_state, &snap)
+                        {
+                            match action {
+                                branch_page::BranchAction::OpenBranch(name)
+                                | branch_page::BranchAction::StartFromHere(name) => {
+                                    self.pixel_lab_state.active_branch = name;
+                                    self.show_branch_page = false;
+                                }
+                                branch_page::BranchAction::CopyChange(summary) => {
+                                    ui.ctx().copy_text(summary);
+                                }
+                            }
+                        }
+                    } else {
+                        pixel_lab::draw_pixel_lab_page(
+                            ui,
+                            &mut self.engine,
+                            &snap,
+                            &mut self.pixel_lab_state,
+                        );
+                    }
                 }
             });
 

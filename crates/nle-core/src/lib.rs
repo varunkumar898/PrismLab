@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod assets;
 pub mod audio;
 pub mod captions;
@@ -22,6 +23,9 @@ pub mod titles;
 
 use std::fmt;
 
+pub use actions::{
+    ACTION_REGISTRY, ActionDescriptor, ActionPermission, find_action, find_action_by_tool,
+};
 pub use assets::{AssetKind, AssetLibrary, AssetRecord, AssetVersion};
 pub use audio::{
     AudioChainStage, AudioOutput, AudioPlaybackHandle, DEFAULT_AUDIO_CHAIN_ORDER,

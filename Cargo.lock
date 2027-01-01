@@ -1719,6 +1719,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nle-agents"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nle-app"
 version = "0.1.0"
 dependencies = [
