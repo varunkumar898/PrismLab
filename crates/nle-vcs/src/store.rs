@@ -5,12 +5,124 @@
 //! - User-confirmed garbage collection and plain-folder remote sync (partial fetch).
 
 use crate::chunker::{ChunkerConfig, chunk_bytes, hash_bytes};
-use crate::crypto::{AeadCipher, EncryptedBlob};
+use crate::crypto::{AeadCipher, CipherKind, EncryptedBlob};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+const CHUNK_MAGIC: &[u8; 4] = b"PLVC";
+const CHUNK_FORMAT_VERSION: u8 = 1;
+
+fn encode_blob_binary(blob: &EncryptedBlob) -> Vec<u8> {
+    let cipher_byte: u8 = match blob.cipher {
+        CipherKind::XChaCha20Poly1305 => 1,
+        CipherKind::Aes256Gcm => 2,
+    };
+    let nonce_len = u8::try_from(blob.nonce.len()).unwrap_or(0);
+    let mut out = Vec::with_capacity(7 + blob.nonce.len() + blob.ciphertext.len());
+    out.extend_from_slice(CHUNK_MAGIC);
+    out.push(CHUNK_FORMAT_VERSION);
+    out.push(cipher_byte);
+    out.push(nonce_len);
+    out.extend_from_slice(&blob.nonce);
+    out.extend_from_slice(&blob.ciphertext);
+    out
+}
+
+fn decode_blob_binary(raw: &[u8]) -> Result<EncryptedBlob, String> {
+    if raw.len() < 7 || &raw[..4] != CHUNK_MAGIC {
+        // Fallback for any legacy JSON-encoded chunk written by format v0.
+        return serde_json::from_slice(raw).map_err(|e| e.to_string());
+    }
+    if raw[4] != CHUNK_FORMAT_VERSION {
+        return Err(format!("unsupported chunk format version {}", raw[4]));
+    }
+    let cipher = match raw[5] {
+        1 => CipherKind::XChaCha20Poly1305,
+        2 => CipherKind::Aes256Gcm,
+        other => return Err(format!("unknown cipher id {other}")),
+    };
+    let nonce_len = usize::from(raw[6]);
+    let nonce_end = 7 + nonce_len;
+    if raw.len() < nonce_end {
+        return Err("truncated encrypted chunk header".to_owned());
+    }
+    Ok(EncryptedBlob {
+        cipher,
+        nonce: raw[7..nonce_end].to_vec(),
+        ciphertext: raw[nonce_end..].to_vec(),
+    })
+}
+
+/// Bounded in-memory LRU cache for decrypted media chunks (never written to disk).
+#[derive(Debug)]
+pub struct ChunkCache {
+    max_bytes: usize,
+    used_bytes: usize,
+    entries: HashMap<String, Arc<Vec<u8>>>,
+    order: VecDeque<String>,
+}
+
+impl ChunkCache {
+    #[must_use]
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes: max_bytes.max(1024),
+            used_bytes: 0,
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    pub fn get(&mut self, hash: &str) -> Option<Arc<Vec<u8>>> {
+        let val = self.entries.get(hash).cloned()?;
+        self.order.retain(|k| k != hash);
+        self.order.push_back(hash.to_owned());
+        Some(val)
+    }
+
+    pub fn insert(&mut self, hash: String, data: Vec<u8>) -> Arc<Vec<u8>> {
+        let len = data.len();
+        let arc = Arc::new(data);
+        if len > self.max_bytes {
+            return arc;
+        }
+        if let Some(old) = self.entries.remove(&hash) {
+            self.used_bytes = self.used_bytes.saturating_sub(old.len());
+            self.order.retain(|k| k != &hash);
+        }
+        while self.used_bytes.saturating_add(len) > self.max_bytes {
+            let Some(evict) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&evict) {
+                self.used_bytes = self.used_bytes.saturating_sub(removed.len());
+            }
+        }
+        self.used_bytes = self.used_bytes.saturating_add(len);
+        self.order.push_back(hash.clone());
+        self.entries.insert(hash, Arc::clone(&arc));
+        arc
+    }
+
+    #[must_use]
+    pub fn used_bytes(&self) -> usize {
+        self.used_bytes
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VcsError {
@@ -68,6 +180,7 @@ pub struct CasStore {
     root: PathBuf,
     chunks_dir: PathBuf,
     cipher: AeadCipher,
+    cache: Mutex<ChunkCache>,
 }
 
 impl fmt::Debug for CasStore {
@@ -87,6 +200,7 @@ impl CasStore {
             root: root.to_path_buf(),
             chunks_dir,
             cipher,
+            cache: Mutex::new(ChunkCache::new(64 * 1024 * 1024)), // 64 MiB decrypted RAM read-ahead cache
         })
     }
 
@@ -119,15 +233,20 @@ impl CasStore {
             return Ok((hash, false));
         }
         let blob = self.cipher.encrypt(plaintext).map_err(VcsError::Crypto)?;
-        let encoded =
-            serde_json::to_vec(&blob).map_err(|e| VcsError::Serialization(e.to_string()))?;
+        let encoded = encode_blob_binary(&blob);
         Self::write_atomic(&path, &encoded)?;
         Ok((hash, true))
     }
 
     /// Reads, decrypts, and verifies the BLAKE3 hash of one chunk.
+    /// Uses the bounded in-memory decrypted cache for fast streaming playback.
     /// Returns `VcsError::CorruptChunk` if a single bit changed.
     pub fn get_chunk(&self, hash: &str) -> Result<Vec<u8>, VcsError> {
+        if let Ok(mut cache) = self.cache.lock()
+            && let Some(hit) = cache.get(hash)
+        {
+            return Ok((*hit).clone());
+        }
         let path = self.chunk_path(hash);
         if !path.is_file() {
             return Err(VcsError::MissingChunk {
@@ -135,11 +254,10 @@ impl CasStore {
             });
         }
         let raw = fs::read(&path).map_err(|e| VcsError::Io(e.to_string()))?;
-        let blob: EncryptedBlob =
-            serde_json::from_slice(&raw).map_err(|e| VcsError::CorruptChunk {
-                hash: hash.to_owned(),
-                reason: e.to_string(),
-            })?;
+        let blob = decode_blob_binary(&raw).map_err(|reason| VcsError::CorruptChunk {
+            hash: hash.to_owned(),
+            reason,
+        })?;
         let plain = self.cipher.decrypt(&blob).map_err(VcsError::Crypto)?;
         let actual = hash_bytes(&plain);
         if actual != hash {
@@ -147,6 +265,9 @@ impl CasStore {
                 hash: hash.to_owned(),
                 reason: "plaintext hash mismatch after decrypt".to_owned(),
             });
+        }
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.insert(hash.to_owned(), plain.clone());
         }
         Ok(plain)
     }

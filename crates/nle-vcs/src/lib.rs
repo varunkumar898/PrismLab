@@ -23,4 +23,4 @@ pub use crypto::{
     AeadCipher, CipherKind, EncryptedBlob, KEY_LEN, KeyEnvelope, KeyMaterial, derive_key_argon2id,
     format_recovery_key, parse_recovery_key,
 };
-pub use store::{CasStore, GcReport, MediaManifest, RemoteSyncReport, VcsError};
+pub use store::{CasStore, ChunkCache, GcReport, MediaManifest, RemoteSyncReport, VcsError};
