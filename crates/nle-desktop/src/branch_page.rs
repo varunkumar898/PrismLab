@@ -614,6 +614,35 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
                 if resp.clicked() {
                     clicked_node = Some(node.id.clone());
                 }
+                let node_title_ctx = node.title.clone();
+                let node_lane_ctx = node.lane_id.clone();
+                let other_lanes: Vec<String> = state
+                    .lanes
+                    .iter()
+                    .filter(|l| l.id != node_lane_ctx)
+                    .map(|l| l.label.clone())
+                    .collect();
+                let mut ctx_status: Option<String> = None;
+                resp.context_menu(|ui| {
+                    if ui.button("Open Version").clicked() {
+                        clicked_node = Some(node.id.clone());
+                        ctx_status = Some(format!("Opened {node_title_ctx}"));
+                        ui.close_menu();
+                    }
+                    ui.menu_button("Merge into...", |ui| {
+                        for target in &other_lanes {
+                            if ui.button(target).clicked() {
+                                ctx_status = Some(format!(
+                                    "Combined \"{node_title_ctx}\" into \"{target}\""
+                                ));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
+                if let Some(msg) = ctx_status {
+                    state.status_message = msg;
+                }
             }
 
             if let Some(id) = clicked_node {

@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
     StrokeKind, Ui, Vec2,
 };
-use nle_core::{Action, EditorEngine, EditorSnapshot, Timecode, Tool};
+use nle_core::{Action, EditorEngine, EditorSnapshot, Timecode};
 
 /// Choice presented when combining changes with overlapping edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,68 +55,6 @@ impl Default for ConnectModalState {
     }
 }
 
-/// Editing tools shown in the left icon-only strip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PixelTool {
-    Cut,
-    Trim,
-    Split,
-    Ripple,
-    Slip,
-    Slide,
-    Speed,
-    Crop,
-    Transform,
-    Composite,
-}
-
-impl PixelTool {
-    pub const ALL: [Self; 10] = [
-        Self::Cut,
-        Self::Trim,
-        Self::Split,
-        Self::Ripple,
-        Self::Slip,
-        Self::Slide,
-        Self::Speed,
-        Self::Crop,
-        Self::Transform,
-        Self::Composite,
-    ];
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Cut => "Cut",
-            Self::Trim => "Trim",
-            Self::Split => "Split",
-            Self::Ripple => "Ripple",
-            Self::Slip => "Slip",
-            Self::Slide => "Slide",
-            Self::Speed => "Speed",
-            Self::Crop => "Crop",
-            Self::Transform => "Transform",
-            Self::Composite => "Composite",
-        }
-    }
-
-    #[must_use]
-    pub fn tooltip(self) -> &'static str {
-        match self {
-            Self::Cut => "Cut tool (B)",
-            Self::Trim => "Trim clip edge",
-            Self::Split => "Split clip at playhead",
-            Self::Ripple => "Ripple edit",
-            Self::Slip => "Slip clip source",
-            Self::Slide => "Slide clip between neighbors",
-            Self::Speed => "Adjust clip speed",
-            Self::Crop => "Crop frame edges",
-            Self::Transform => "Position, scale, and rotate",
-            Self::Composite => "Layer blending and composite",
-        }
-    }
-}
-
 /// Runtime card displayed in the collapsible assistant panel.
 #[derive(Debug, Clone)]
 pub struct AgentCardState {
@@ -140,7 +78,6 @@ pub struct ChatEntry {
 pub struct PixelLabState {
     pub active_branch: String,
     pub saved_branches: Vec<String>,
-    pub active_tool: PixelTool,
     pub frame_view_enabled: bool,
     pub assistant_open: bool,
     pub assistant_width: f32,
@@ -151,7 +88,6 @@ pub struct PixelLabState {
     pub conflict_prompt_open: bool,
     pub last_conflict_choice: Option<ConflictChoice>,
     pub connect_modal: ConnectModalState,
-    pub pending_open_branch_page: bool,
     pub status_message: String,
 }
 
@@ -171,7 +107,6 @@ impl PixelLabState {
                 "Tighten Cuts".to_owned(),
                 "Audio Cleanup".to_owned(),
             ],
-            active_tool: PixelTool::Cut,
             frame_view_enabled: true,
             assistant_open: true,
             assistant_width: 340.0_f32,
@@ -203,7 +138,6 @@ impl PixelLabState {
             conflict_prompt_open: false,
             last_conflict_choice: None,
             connect_modal: ConnectModalState::default(),
-            pending_open_branch_page: false,
             status_message: "Ready".to_owned(),
         }
     }
@@ -244,11 +178,11 @@ impl PixelLabState {
                 sender: "Assistant".to_owned(),
                 text: format!(
                     "Video generation models (this PC: {arch}, {cores} cores):\n\
-                     - Wan 2.1 (1.3B) — 12 GB RAM / 6 GB VRAM (huggingface.co/Wan-AI/Wan2.1-T2V-1.3B)\n\
-                     - LTX-Video (2B) — 16 GB RAM / 8 GB VRAM (huggingface.co/Lightricks/LTX-Video)\n\
-                     - Wan 2.1 (14B) — 48 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
-                     - HunyuanVideo (13B) — 64 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
-                     - Mochi 1 Preview (10B) — 64 GB RAM / 40 GB VRAM (Server PC)"
+                     - Wan 2.1 (1.3B) â€” 12 GB RAM / 6 GB VRAM (huggingface.co/Wan-AI/Wan2.1-T2V-1.3B)\n\
+                     - LTX-Video (2B) â€” 16 GB RAM / 8 GB VRAM (huggingface.co/Lightricks/LTX-Video)\n\
+                     - Wan 2.1 (14B) â€” 48 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
+                     - HunyuanVideo (13B) â€” 64 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
+                     - Mochi 1 Preview (10B) â€” 64 GB RAM / 40 GB VRAM (Server PC)"
                 ),
             });
             self.status_message = "Listed video models (/model)".to_owned();
@@ -294,36 +228,23 @@ pub fn draw_pixel_lab_page(
     snap: &EditorSnapshot,
     state: &mut PixelLabState,
 ) {
-    // 1. Compact branching strip (~1 track header tall) above the workspace
+    // 1. Minimal version indicator strip (no cluttered buttons â€” use /connect, /model, /branch in chat)
     draw_branching_strip(ui, state);
 
     ui.add_space(2.0_f32);
 
-    // 2. Main 3-column workspace
+    // 2. Clean 2-column workspace: focused video viewer + right AI agent chat panel
     let total_w = ui.available_width().max(520.0_f32);
     let total_h = ui.available_height().max(280.0_f32);
-    let tool_strip_w = 38.0_f32;
     let assistant_w = if state.assistant_open {
-        state.assistant_width.clamp(220.0_f32, 360.0_f32)
+        state.assistant_width.clamp(280.0_f32, 420.0_f32)
     } else {
-        26.0_f32
+        28.0_f32
     };
-    let center_w = (total_w - tool_strip_w - assistant_w - 10.0_f32).max(240.0_f32);
+    let center_w = (total_w - assistant_w - 8.0_f32).max(260.0_f32);
 
     ui.horizontal_top(|ui| {
-        // Left icon-only tools strip with tooltips
-        egui::Frame::NONE
-            .fill(BG_BAR)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .inner_margin(egui::Margin::symmetric(3, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(tool_strip_w);
-                ui.set_max_width(tool_strip_w);
-                ui.set_min_height(total_h);
-                draw_tool_strip(ui, engine, state);
-            });
-
-        // Center viewer frame + transport + Frame view strip
+        // Center viewer frame + separate vector transport icons + Frame view strip
         egui::Frame::NONE
             .fill(BG_CANVAS)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -335,7 +256,7 @@ pub fn draw_pixel_lab_page(
                 draw_center_viewer(ui, engine, snap, state, total_h - 12.0_f32);
             });
 
-        // Right collapsible assistant panel
+        // Right collapsible AI agent chat panel (closeable via corner Ã—)
         egui::Frame::NONE
             .fill(BG_PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -361,9 +282,8 @@ fn draw_branching_strip(ui: &mut Ui, state: &mut PixelLabState) {
         .stroke(Stroke::new(1.0_f32, BORDER))
         .inner_margin(egui::Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.set_min_height(26.0_f32);
+            ui.set_min_height(24.0_f32);
             ui.horizontal(|ui| {
-                // Active version badge
                 let badge_col = if is_main { ACCENT_CYAN } else { ACCENT_AMBER };
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.0_f32), Sense::hover());
                 ui.painter()
@@ -376,62 +296,6 @@ fn draw_branching_strip(ui: &mut Ui, state: &mut PixelLabState) {
                         .color(TEXT_PRIMARY),
                 );
 
-                ui.separator();
-
-                if ui
-                    .small_button("Save Version")
-                    .on_hover_text("Save current state as a version")
-                    .clicked()
-                {
-                    if is_main {
-                        state.status_message = "Saved version on Main".to_owned();
-                    } else {
-                        state.status_message = format!("Saved version on {}", state.active_branch);
-                    }
-                }
-                if ui
-                    .small_button("Make Copy")
-                    .on_hover_text("Create an editable copy")
-                    .clicked()
-                {
-                    let base = state.active_branch.clone();
-                    state.make_copy(&base);
-                }
-                if ui
-                    .small_button("Combine")
-                    .on_hover_text("Combine changes back")
-                    .clicked()
-                {
-                    if is_main {
-                        state.status_message = "Switch to a copy before combining".to_owned();
-                    } else {
-                        state.conflict_prompt_open = true;
-                    }
-                }
-                if ui
-                    .small_button("Go Back")
-                    .on_hover_text("Return to Main")
-                    .clicked()
-                {
-                    state.active_branch = "Main".to_owned();
-                    state.status_message = "Returned to Main".to_owned();
-                }
-                if ui
-                    .small_button("Versions")
-                    .on_hover_text("Open read-only Versions map")
-                    .clicked()
-                {
-                    state.pending_open_branch_page = true;
-                    state.status_message = "Opening Versions view".to_owned();
-                }
-                if ui
-                    .small_button("Connect")
-                    .on_hover_text("Configure provider connection")
-                    .clicked()
-                {
-                    state.connect_modal.open = true;
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(&state.status_message)
@@ -441,239 +305,6 @@ fn draw_branching_strip(ui: &mut Ui, state: &mut PixelLabState) {
                 });
             });
         });
-}
-
-fn draw_tool_strip(ui: &mut Ui, engine: &mut EditorEngine, state: &mut PixelLabState) {
-    ui.vertical_centered(|ui| {
-        for tool in PixelTool::ALL {
-            let selected = state.active_tool == tool;
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0_f32), Sense::click());
-            let fill = if selected {
-                BG_TAB_ACTIVE
-            } else if resp.hovered() {
-                BG_PANEL_RAISED
-            } else {
-                Color32::TRANSPARENT
-            };
-            let stroke_col = if selected {
-                ACCENT_ORANGE
-            } else {
-                Color32::TRANSPARENT
-            };
-            let icon_col = if selected {
-                TEXT_PRIMARY
-            } else {
-                TEXT_SECONDARY
-            };
-            ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
-            ui.painter().rect_stroke(
-                rect,
-                CornerRadius::same(3),
-                Stroke::new(1.0_f32, stroke_col),
-                StrokeKind::Inside,
-            );
-            draw_pixel_tool_icon(ui.painter(), tool, rect.center(), icon_col);
-
-            if resp.on_hover_text(tool.tooltip()).clicked() {
-                state.active_tool = tool;
-                state.status_message = format!("Tool: {}", tool.label());
-                match tool {
-                    PixelTool::Cut => {
-                        engine.apply_action(Action::SelectTool { tool: Tool::Blade });
-                    }
-                    PixelTool::Split => {
-                        if state.active_branch == "Main" {
-                            state.main_protection = MainProtectionPrompt {
-                                open: true,
-                                requested_action: "Split at playhead".to_owned(),
-                                target_name: "Main".to_owned(),
-                            };
-                        } else {
-                            engine.apply_action(Action::SplitAtPlayhead);
-                        }
-                    }
-                    _ => {
-                        engine.apply_action(Action::SelectTool { tool: Tool::Select });
-                    }
-                }
-            }
-            ui.add_space(3.0_f32);
-        }
-    });
-}
-
-fn draw_pixel_tool_icon(painter: &egui::Painter, tool: PixelTool, center: Pos2, color: Color32) {
-    let s = Stroke::new(1.3_f32, color);
-    let r = 6.5_f32;
-    match tool {
-        PixelTool::Cut => {
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y - r * 0.7_f32),
-                    Pos2::new(center.x + r, center.y + r * 0.7_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y + r * 0.7_f32),
-                    Pos2::new(center.x + r, center.y - r * 0.7_f32),
-                ],
-                s,
-            );
-        }
-        PixelTool::Trim => {
-            let b = Rect::from_center_size(center, Vec2::new(r * 1.4_f32, r * 1.2_f32));
-            painter.line_segment([b.left_top(), b.left_bottom()], s);
-            painter.line_segment([b.right_top(), b.right_bottom()], s);
-            painter.line_segment(
-                [
-                    Pos2::new(b.left() + 3.0_f32, center.y),
-                    Pos2::new(b.right() - 3.0_f32, center.y),
-                ],
-                s,
-            );
-        }
-        PixelTool::Split => {
-            let b = Rect::from_center_size(center, Vec2::new(r * 1.9_f32, r * 1.1_f32));
-            painter.rect_stroke(b, CornerRadius::same(1), s, StrokeKind::Inside);
-            painter.line_segment(
-                [
-                    Pos2::new(center.x, b.top() - 2.0_f32),
-                    Pos2::new(center.x, b.bottom() + 2.0_f32),
-                ],
-                s,
-            );
-        }
-        PixelTool::Ripple => {
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y - 3.0_f32),
-                    Pos2::new(center.x + r * 0.3_f32, center.y - 3.0_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r * 0.3_f32, center.y + 3.0_f32),
-                    Pos2::new(center.x + r, center.y + 3.0_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x + r * 0.4_f32, center.y - 6.0_f32),
-                    Pos2::new(center.x + r, center.y - 3.0_f32),
-                ],
-                s,
-            );
-        }
-        PixelTool::Slip => {
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y),
-                    Pos2::new(center.x + r, center.y),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y),
-                    Pos2::new(center.x - r + 3.0_f32, center.y - 3.0_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x + r, center.y),
-                    Pos2::new(center.x + r - 3.0_f32, center.y + 3.0_f32),
-                ],
-                s,
-            );
-        }
-        PixelTool::Slide => {
-            let mid = Rect::from_center_size(center, Vec2::new(r * 1.1_f32, r * 1.1_f32));
-            painter.rect_stroke(mid, CornerRadius::same(1), s, StrokeKind::Inside);
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y),
-                    Pos2::new(mid.left() - 1.5_f32, center.y),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(mid.right() + 1.5_f32, center.y),
-                    Pos2::new(center.x + r, center.y),
-                ],
-                s,
-            );
-        }
-        PixelTool::Speed => {
-            painter.circle_stroke(center, r * 0.9_f32, s);
-            painter.line_segment(
-                [
-                    center,
-                    Pos2::new(center.x + r * 0.55_f32, center.y - r * 0.35_f32),
-                ],
-                s,
-            );
-        }
-        PixelTool::Crop => {
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r * 0.6_f32, center.y - r),
-                    Pos2::new(center.x - r * 0.6_f32, center.y + r * 0.6_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r * 0.6_f32, center.y + r * 0.6_f32),
-                    Pos2::new(center.x + r, center.y + r * 0.6_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - r, center.y - r * 0.6_f32),
-                    Pos2::new(center.x + r * 0.6_f32, center.y - r * 0.6_f32),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x + r * 0.6_f32, center.y - r * 0.6_f32),
-                    Pos2::new(center.x + r * 0.6_f32, center.y + r),
-                ],
-                s,
-            );
-        }
-        PixelTool::Transform => {
-            let b = Rect::from_center_size(center, Vec2::splat(r * 1.35_f32));
-            painter.rect_stroke(b, CornerRadius::ZERO, s, StrokeKind::Inside);
-            for pt in [
-                b.left_top(),
-                b.right_top(),
-                b.left_bottom(),
-                b.right_bottom(),
-            ] {
-                painter.circle_filled(pt, 1.8_f32, color);
-            }
-        }
-        PixelTool::Composite => {
-            let back = Rect::from_center_size(
-                Pos2::new(center.x - 2.0_f32, center.y - 2.0_f32),
-                Vec2::splat(r * 1.2_f32),
-            );
-            let front = Rect::from_center_size(
-                Pos2::new(center.x + 2.0_f32, center.y + 2.0_f32),
-                Vec2::splat(r * 1.2_f32),
-            );
-            painter.rect_stroke(back, CornerRadius::same(1), s, StrokeKind::Inside);
-            painter.rect_stroke(front, CornerRadius::same(1), s, StrokeKind::Inside);
-        }
-    }
 }
 
 fn draw_center_viewer(
@@ -747,7 +378,41 @@ fn draw_center_viewer(
 
     ui.add_space(4.0_f32);
 
-    // Transport strip + Frame View toggle
+    // Transport strip with separate vector icons (Start, -1f, Play/Pause, Stop, +1f, End, Loop)
+    let icon_btn =
+        |ui: &mut Ui, tip: &str, active: bool, draw: &dyn Fn(&egui::Painter, Rect, Color32)| {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(26.0_f32, 22.0_f32), Sense::click());
+            let fill = if active {
+                BG_TAB_ACTIVE
+            } else if resp.hovered() {
+                BG_PANEL_RAISED
+            } else {
+                Color32::TRANSPARENT
+            };
+            let stroke_col = if active {
+                ACCENT_CYAN
+            } else if resp.hovered() {
+                BORDER_STRONG
+            } else {
+                Color32::TRANSPARENT
+            };
+            let fg = if active || resp.hovered() {
+                TEXT_PRIMARY
+            } else {
+                TEXT_SECONDARY
+            };
+            let p = ui.painter_at(r);
+            p.rect_filled(r, CornerRadius::same(3), fill);
+            p.rect_stroke(
+                r,
+                CornerRadius::same(3),
+                Stroke::new(1.0_f32, stroke_col),
+                StrokeKind::Inside,
+            );
+            draw(&p, r, fg);
+            resp.on_hover_text(tip).clicked()
+        };
+
     egui::Frame::NONE
         .fill(BG_BAR)
         .stroke(Stroke::new(1.0_f32, BORDER))
@@ -755,23 +420,94 @@ fn draw_center_viewer(
         .show(ui, |ui| {
             ui.set_min_height(transport_h - 8.0_f32);
             ui.horizontal(|ui| {
-                if ui
-                    .small_button("<|")
-                    .on_hover_text("Previous frame")
-                    .clicked()
-                {
+                ui.spacing_mut().item_spacing.x = 3.0_f32;
+                if icon_btn(ui, "Jump to start", false, &|p, r, c| {
+                    crate::icons::draw_transport_icon(
+                        p,
+                        crate::icons::TransportIcon::JumpStart,
+                        r.center(),
+                        14.0_f32,
+                        c,
+                    );
+                }) {
+                    engine.set_playhead(0);
+                }
+                if icon_btn(ui, "Step back 1 frame (Left)", false, &|p, r, c| {
+                    p.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "<|",
+                        FontId::monospace(10.0_f32),
+                        c,
+                    );
+                }) {
                     engine.apply_action(Action::StepFrame { delta: -1 });
                 }
-                let play_label = if snap.playing { "Pause" } else { "Play" };
-                if ui
-                    .small_button(play_label)
-                    .on_hover_text("Play or pause (Space)")
-                    .clicked()
-                {
+                let is_playing = snap.playing;
+                if icon_btn(
+                    ui,
+                    if is_playing {
+                        "Pause (Space)"
+                    } else {
+                        "Play (Space)"
+                    },
+                    is_playing,
+                    &|p, r, c| {
+                        crate::icons::draw_transport_icon(
+                            p,
+                            if is_playing {
+                                crate::icons::TransportIcon::Pause
+                            } else {
+                                crate::icons::TransportIcon::Play
+                            },
+                            r.center(),
+                            14.0_f32,
+                            c,
+                        );
+                    },
+                ) {
                     engine.apply_action(Action::TogglePlayPause);
                 }
-                if ui.small_button("|>").on_hover_text("Next frame").clicked() {
+                if icon_btn(ui, "Stop playback", false, &|p, r, c| {
+                    crate::icons::draw_transport_icon(
+                        p,
+                        crate::icons::TransportIcon::Stop,
+                        r.center(),
+                        13.0_f32,
+                        c,
+                    );
+                }) {
+                    engine.apply_action(Action::ShuttleStop);
+                    engine.set_playhead(0);
+                }
+                if icon_btn(ui, "Step forward 1 frame (Right)", false, &|p, r, c| {
+                    p.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "|>",
+                        FontId::monospace(10.0_f32),
+                        c,
+                    );
+                }) {
                     engine.apply_action(Action::StepFrame { delta: 1 });
+                }
+                if icon_btn(ui, "Jump to end", false, &|p, r, c| {
+                    crate::icons::draw_transport_icon(
+                        p,
+                        crate::icons::TransportIcon::JumpEnd,
+                        r.center(),
+                        14.0_f32,
+                        c,
+                    );
+                }) {
+                    let end = snap.project.timeline.total_duration_frames().max(0);
+                    engine.set_playhead(end);
+                }
+                let loop_on = engine.is_looping();
+                if icon_btn(ui, "Toggle loop playback", loop_on, &|p, r, c| {
+                    p.circle_stroke(r.center(), 5.0_f32, Stroke::new(1.3_f32, c));
+                }) {
+                    engine.set_loop(!loop_on);
                 }
                 ui.separator();
                 ui.label(
@@ -892,8 +628,8 @@ fn draw_assistant_panel(ui: &mut Ui, state: &mut PixelLabState, height: f32) {
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .small_button(">")
-                .on_hover_text("Collapse assistant panel")
+                .small_button("Ã—")
+                .on_hover_text("Close assistant panel")
                 .clicked()
             {
                 state.assistant_open = false;
