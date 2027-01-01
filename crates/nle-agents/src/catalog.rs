@@ -654,3 +654,129 @@ pub fn route_model(
 
     Err(RouteError::AllModelsExhausted { skipped_models })
 }
+
+/// Detected host hardware capabilities used to check local video model fit (LM Studio-style).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HardwareProfile {
+    pub os: String,
+    pub arch: String,
+    pub cpu_cores: usize,
+    pub ram_gb: u32,
+    pub vram_gb: u32,
+}
+
+impl HardwareProfile {
+    /// Builds a profile for the current machine using standard OS/CPU info and user-supplied RAM/VRAM.
+    #[must_use]
+    pub fn detect(ram_gb: u32, vram_gb: u32) -> Self {
+        let cpu_cores = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1);
+        Self {
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            cpu_cores,
+            ram_gb,
+            vram_gb,
+        }
+    }
+}
+
+/// Fit assessment indicating whether a local/Hugging Face video generation model can run here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFit {
+    CanRun,
+    TightFit,
+    NeedsStudioHardware,
+}
+
+impl ModelFit {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CanRun => "Can Run",
+            Self::TightFit => "Tight Fit",
+            Self::NeedsStudioHardware => "Studio / Server PC",
+        }
+    }
+}
+
+/// Video-generation-only model descriptor supporting local LM Studio servers and Hugging Face direct links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoModelEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub params_label: &'static str,
+    pub min_ram_gb: u32,
+    pub min_vram_gb: u32,
+    pub hf_url: &'static str,
+    pub local_compatible: bool,
+    pub supports_multimodal: bool,
+}
+
+/// Built-in offline catalog of video generation models only (open-weights Hugging Face + local runners).
+pub const VIDEO_MODEL_CATALOG: &[VideoModelEntry] = &[
+    VideoModelEntry {
+        id: "hf/lightricks/ltx-video",
+        name: "LTX-Video 2B",
+        params_label: "2B",
+        min_ram_gb: 16,
+        min_vram_gb: 8,
+        hf_url: "https://huggingface.co/Lightricks/LTX-Video",
+        local_compatible: true,
+        supports_multimodal: true,
+    },
+    VideoModelEntry {
+        id: "hf/wan-ai/wan2.1-t2v-1.3b",
+        name: "Wan 2.1 (1.3B)",
+        params_label: "1.3B",
+        min_ram_gb: 12,
+        min_vram_gb: 6,
+        hf_url: "https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B",
+        local_compatible: true,
+        supports_multimodal: false,
+    },
+    VideoModelEntry {
+        id: "hf/wan-ai/wan2.1-t2v-14b",
+        name: "Wan 2.1 (14B)",
+        params_label: "14B",
+        min_ram_gb: 48,
+        min_vram_gb: 24,
+        hf_url: "https://huggingface.co/Wan-AI/Wan2.1-T2V-14B",
+        local_compatible: true,
+        supports_multimodal: true,
+    },
+    VideoModelEntry {
+        id: "hf/tencent/hunyuan-video",
+        name: "HunyuanVideo",
+        params_label: "13B",
+        min_ram_gb: 64,
+        min_vram_gb: 24,
+        hf_url: "https://huggingface.co/tencent/HunyuanVideo",
+        local_compatible: true,
+        supports_multimodal: true,
+    },
+    VideoModelEntry {
+        id: "hf/mochi-1-preview",
+        name: "Mochi 1 Preview",
+        params_label: "10B",
+        min_ram_gb: 64,
+        min_vram_gb: 40,
+        hf_url: "https://huggingface.co/genmo/mochi-1-preview",
+        local_compatible: false,
+        supports_multimodal: false,
+    },
+];
+
+/// Evaluates whether a video generation model fits on `hw` (LM Studio-style capability check).
+#[must_use]
+pub const fn check_video_model_fit(model: &VideoModelEntry, hw: &HardwareProfile) -> ModelFit {
+    if hw.vram_gb >= model.min_vram_gb && hw.ram_gb >= model.min_ram_gb {
+        ModelFit::CanRun
+    } else if hw.ram_gb >= model.min_ram_gb && hw.vram_gb.saturating_add(4) >= model.min_vram_gb {
+        ModelFit::TightFit
+    } else {
+        ModelFit::NeedsStudioHardware
+    }
+}
