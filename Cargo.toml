@@ -4,10 +4,12 @@ members = [
     "crates/nle-core",
     "crates/nle-desktop",
     "crates/nle-app",
+    "crates/nle-vcs",
 ]
 default-members = [
     "crates/nle-core",
     "crates/nle-desktop",
+    "crates/nle-vcs",
 ]
 
 [workspace.package]
