@@ -174,11 +174,11 @@ impl PixelLabState {
             active_tool: PixelTool::Cut,
             frame_view_enabled: true,
             assistant_open: true,
-            assistant_width: 280.0_f32,
+            assistant_width: 340.0_f32,
             chat_input: String::new(),
             chat_history: vec![ChatEntry {
                 sender: "Assistant".to_owned(),
-                text: "Select a task below or describe an edit. Work runs on a separate copy."
+                text: "Type /connect to add a provider, /model to list video models, or /help."
                     .to_owned(),
             }],
             agents: vec![
@@ -225,6 +225,50 @@ impl PixelLabState {
             sender: "You".to_owned(),
             text: trimmed.to_owned(),
         });
+        if trimmed.eq_ignore_ascii_case("/connect") {
+            self.connect_modal.open = true;
+            self.chat_history.push(ChatEntry {
+                sender: "Assistant".to_owned(),
+                text: "Opened provider connection (OpenRouter, local LM Studio/Ollama, Custom)."
+                    .to_owned(),
+            });
+            self.status_message = "Opened /connect".to_owned();
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("/model") {
+            let cores = std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(1);
+            let arch = std::env::consts::ARCH;
+            self.chat_history.push(ChatEntry {
+                sender: "Assistant".to_owned(),
+                text: format!(
+                    "Video generation models (this PC: {arch}, {cores} cores):\n\
+                     - Wan 2.1 (1.3B) — 12 GB RAM / 6 GB VRAM (huggingface.co/Wan-AI/Wan2.1-T2V-1.3B)\n\
+                     - LTX-Video (2B) — 16 GB RAM / 8 GB VRAM (huggingface.co/Lightricks/LTX-Video)\n\
+                     - Wan 2.1 (14B) — 48 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
+                     - HunyuanVideo (13B) — 64 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
+                     - Mochi 1 Preview (10B) — 64 GB RAM / 40 GB VRAM (Server PC)"
+                ),
+            });
+            self.status_message = "Listed video models (/model)".to_owned();
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("/branch") {
+            self.chat_history.push(ChatEntry {
+                sender: "Assistant".to_owned(),
+                text: format!("Active version: {}", self.active_branch),
+            });
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("/help") {
+            self.chat_history.push(ChatEntry {
+                sender: "Assistant".to_owned(),
+                text: "Commands: /connect (provider/API key), /model (video models & fit), /branch (current version), /help."
+                    .to_owned(),
+            });
+            return;
+        }
         let branch_name = format!("Draft {}", self.saved_branches.len());
         self.saved_branches.push(branch_name.clone());
         self.agents.push(AgentCardState {
@@ -974,7 +1018,7 @@ fn draw_assistant_panel(ui: &mut Ui, state: &mut PixelLabState, height: f32) {
         egui::TextEdit::multiline(&mut state.chat_input)
             .desired_rows(2)
             .desired_width(f32::INFINITY)
-            .hint_text("Describe an edit..."),
+            .hint_text("Type /connect, /model, or describe an edit..."),
     );
     ui.horizontal(|ui| {
         if ui
