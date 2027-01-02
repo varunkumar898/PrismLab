@@ -190,6 +190,81 @@ fn garbage_collection_respects_reachability_and_remote_partial_fetch() -> TestRe
 }
 
 #[test]
+fn host_and_collaborator_non_intersecting_edits_auto_merge_without_conflicts() -> TestResult {
+    // Common ancestor snapshot.
+    let mut base = BTreeMap::new();
+    base.insert("track:0000:1".to_owned(), r#"{"name":"V1"}"#.to_owned());
+    base.insert("track:0001:2".to_owned(), r#"{"name":"A1"}"#.to_owned());
+    base.insert(
+        "clip:10".to_owned(),
+        r#"{"start":0,"duration":48}"#.to_owned(),
+    );
+    base.insert(
+        "clip:20".to_owned(),
+        r#"{"start":0,"duration":96}"#.to_owned(),
+    );
+
+    // Host isolates its work on clip 10 and track 1.
+    let mut host = base.clone();
+    host.insert(
+        "clip:10".to_owned(),
+        r#"{"start":6,"duration":42}"#.to_owned(),
+    );
+    host.insert(
+        "track:0000:1".to_owned(),
+        r#"{"name":"V1 Host"}"#.to_owned(),
+    );
+
+    // Collaborator works only on clip 20 and audio track 2.
+    let mut collaborator = base.clone();
+    collaborator.insert(
+        "clip:20".to_owned(),
+        r#"{"start":12,"duration":84}"#.to_owned(),
+    );
+    collaborator.insert(
+        "track:0001:2".to_owned(),
+        r#"{"name":"A1 Collab"}"#.to_owned(),
+    );
+
+    let merged = merge_edits(&base, &host, &collaborator);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(
+        merged.merged_edits.get("clip:10").map(String::as_str),
+        Some(r#"{"start":6,"duration":42}"#)
+    );
+    assert_eq!(
+        merged.merged_edits.get("clip:20").map(String::as_str),
+        Some(r#"{"start":12,"duration":84}"#)
+    );
+    assert_eq!(
+        merged.merged_edits.get("track:0000:1").map(String::as_str),
+        Some(r#"{"name":"V1 Host"}"#)
+    );
+    assert_eq!(
+        merged.merged_edits.get("track:0001:2").map(String::as_str),
+        Some(r#"{"name":"A1 Collab"}"#)
+    );
+
+    // Same clip edited on both hosts must be reported, never silently overwritten.
+    // The collaborator still has its non-overlapping clip 20 edit.
+    let mut conflicting_host = collaborator.clone();
+    conflicting_host.insert(
+        "clip:10".to_owned(),
+        r#"{"start":8,"duration":40}"#.to_owned(),
+    );
+    let blocked = merge_edits(&base, &host, &conflicting_host);
+    assert_eq!(blocked.conflicts.len(), 1);
+    assert_eq!(blocked.conflicts[0].key, "clip:10");
+    // Conflicting key is excluded from merged edits until the user chooses.
+    assert!(!blocked.merged_edits.contains_key("clip:10"));
+    assert_eq!(
+        blocked.merged_edits.get("clip:20").map(String::as_str),
+        Some(r#"{"start":12,"duration":84}"#)
+    );
+    Ok(())
+}
+
+#[test]
 fn three_way_merge_auto_merges_and_flags_conflicts_plus_refs() -> TestResult {
     let mut base = BTreeMap::new();
     base.insert("clip:1".to_owned(), r#"{"trim":0}"#.to_owned());
