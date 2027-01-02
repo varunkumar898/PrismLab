@@ -299,6 +299,10 @@ impl EditorEngine {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         };
         let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let next_id = next_available_id(&project);
@@ -3084,6 +3088,91 @@ impl EditorEngine {
         appended
     }
 
+    /// Returns the shared active version identity fields.
+    #[must_use]
+    pub fn active_version_identity(&self) -> (String, String, Option<String>, String) {
+        (
+            self.project.active_version_id.clone(),
+            self.project.active_version_label.clone(),
+            self.project.owner_label.clone(),
+            self.project.host_id.clone(),
+        )
+    }
+
+    /// Switches the shared project to an isolated version timeline snapshot (undoable).
+    pub fn load_version_timeline(
+        &mut self,
+        version_id: &str,
+        label: &str,
+        owner: Option<&str>,
+        host_id: &str,
+        mut timeline: Timeline,
+    ) {
+        self.stop_playback_session();
+        self.playing = false;
+        self.shuttle_speed = 0;
+        let prev = self.project.timeline.clone();
+        let max_frame = timeline.total_duration_frames().max(0);
+        timeline.playhead_frame = timeline.playhead_frame.clamp(0, max_frame);
+        self.project.timeline = timeline;
+        self.project.active_version_id = version_id.to_owned();
+        self.project.active_version_label = label.to_owned();
+        self.project.owner_label = owner
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        if !host_id.trim().is_empty() {
+            self.project.host_id = host_id.trim().to_owned();
+        }
+        self.next_id = self.next_id.max(next_available_id(&self.project));
+        self.selected_clip_id = None;
+        self.history.push(prev);
+        self.preview_cache = None;
+        self.preview_source = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.mark_mutated();
+        self.last_status = format!("Switched to version '{label}'");
+    }
+
+    /// Replaces the current version timeline after a merge while keeping undo history.
+    pub fn replace_timeline_for_merge(&mut self, mut timeline: Timeline) {
+        self.stop_playback_session();
+        self.playing = false;
+        self.shuttle_speed = 0;
+        let prev = self.project.timeline.clone();
+        let max_frame = timeline.total_duration_frames().max(0);
+        timeline.playhead_frame = timeline.playhead_frame.clamp(0, max_frame);
+        self.project.timeline = timeline;
+        self.next_id = self.next_id.max(next_available_id(&self.project));
+        self.selected_clip_id = None;
+        self.history.push(prev);
+        self.preview_cache = None;
+        self.preview_source = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.mark_mutated();
+    }
+
+    /// Updates the shared active version badge metadata without touching the timeline.
+    pub fn set_active_version_metadata(
+        &mut self,
+        version_id: &str,
+        label: &str,
+        owner: Option<&str>,
+        host_id: &str,
+    ) {
+        self.project.active_version_id = version_id.to_owned();
+        self.project.active_version_label = label.to_owned();
+        self.project.owner_label = owner
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        if !host_id.trim().is_empty() {
+            self.project.host_id = host_id.trim().to_owned();
+        }
+        self.mark_mutated();
+        self.last_status = format!("Active version: {label}");
+    }
+
     /// Exports the current project as pretty-printed JSON.
     pub fn export_project_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(&self.project)
@@ -3802,6 +3891,10 @@ fn demo_project() -> Project {
         selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
+        active_version_id: "main".to_owned(),
+        active_version_label: "Main".to_owned(),
+        owner_label: None,
+        host_id: "Host".to_owned(),
     }
 }
 

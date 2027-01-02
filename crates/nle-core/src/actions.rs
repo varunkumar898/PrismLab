@@ -149,7 +149,7 @@ pub const ACTION_REGISTRY: &[ActionDescriptor] = &[
     },
     ActionDescriptor {
         id: "open_branch",
-        name: "Open Copy",
+        name: "Open Version",
         tooltip: "Switch to another saved copy of this project",
         shortcut: "",
         icon_key: "history.open_copy",
@@ -160,7 +160,7 @@ pub const ACTION_REGISTRY: &[ActionDescriptor] = &[
     ActionDescriptor {
         id: "combine",
         name: "Combine Changes",
-        tooltip: "Bring edits from another saved copy into the current timeline",
+        tooltip: "Combine edits from another version into the current timeline",
         shortcut: "",
         icon_key: "history.combine",
         accessible_name: "Combine changes from another copy",
@@ -179,8 +179,8 @@ pub const ACTION_REGISTRY: &[ActionDescriptor] = &[
     },
     ActionDescriptor {
         id: "copy_change",
-        name: "Copy Change",
-        tooltip: "Apply a single edit from another saved version here",
+        name: "Copy Summary",
+        tooltip: "Copy a summary of the selected version",
         shortcut: "",
         icon_key: "history.copy_change",
         accessible_name: "Copy single change into timeline",

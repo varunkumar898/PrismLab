@@ -1488,6 +1488,10 @@ mod parity_audio_tests {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         };
         let mut media = HashMap::new();
         media.insert(
@@ -1669,6 +1673,10 @@ mod parity_audio_tests {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         };
         let mut media = HashMap::new();
         media.insert(1, generate_tone(440.0, 48_000, 0.5, 0.5).conform(48_000, 2));
