@@ -13,6 +13,7 @@ mod pixel_lab;
 mod preview;
 mod project_manager;
 mod theme;
+mod versions;
 
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use nle_core::{
@@ -50,6 +51,8 @@ fn main() -> ExitCode {
         Box::new(move |cc| {
             theme::install_studio_fonts(&cc.egui_ctx);
             cc.egui_ctx.set_style(theme::studio_style());
+            let initial_snapshot = engine.snapshot();
+            let version_book = versions::VersionBook::from_snapshot(&initial_snapshot);
             Ok(Box::new(StudioApp {
                 engine,
                 show_shortcuts: false,
@@ -65,6 +68,7 @@ fn main() -> ExitCode {
                 deliver_state: deliver_page::DeliverPageState::new(),
                 pixel_lab_state: pixel_lab::PixelLabState::new(),
                 branch_state: branch_page::BranchPageState::new(),
+                version_book,
                 show_branch_page: false,
                 pm_state: project_manager::ProjectManagerState::load(),
                 fusion_graph: nodes::NodeGraph::fusion_default(),
@@ -99,6 +103,7 @@ struct StudioApp {
     deliver_state: deliver_page::DeliverPageState,
     pixel_lab_state: pixel_lab::PixelLabState,
     branch_state: branch_page::BranchPageState,
+    version_book: versions::VersionBook,
     show_branch_page: bool,
     pm_state: project_manager::ProjectManagerState,
     fusion_graph: nodes::NodeGraph,
@@ -424,6 +429,7 @@ impl StudioApp {
             show_project_manager: &mut self.pm_state.open,
             show_settings: &mut self.show_settings,
             show_report: &mut self.report_state.open,
+            show_branch_page: &mut self.show_branch_page,
             fusion_graph: &mut self.fusion_graph,
             color_graph: &mut self.color_graph,
         };
@@ -462,7 +468,7 @@ impl StudioApp {
                         ui.label(
                             egui::RichText::new(format!(
                                 "Version: {}",
-                                self.pixel_lab_state.active_branch
+                                snap.project.active_version_label
                             ))
                             .monospace()
                             .size(10.5_f32)
@@ -476,7 +482,7 @@ impl StudioApp {
                             self.show_branch_page = false;
                         }
                         if ui
-                            .selectable_label(self.show_branch_page, "Branch History")
+                            .selectable_label(self.show_branch_page, "Versions")
                             .clicked()
                         {
                             self.show_branch_page = true;
@@ -652,6 +658,7 @@ impl StudioApp {
         active_page: Page,
         prev_cut_zoom: f32,
         prev_edit_zoom: f32,
+        prev_pixel_zoom: f32,
     ) {
         if self.pm_state.open || self.show_shortcuts || self.show_settings {
             return;
@@ -669,6 +676,25 @@ impl StudioApp {
             Page::Edit if (self.edit_state.timeline_zoom - prev_edit_zoom).abs() <= 1e-6_f32 => {
                 self.edit_state.timeline_zoom =
                     (self.edit_state.timeline_zoom * zoom_delta).clamp(1.0_f32, 16.0_f32);
+            }
+            Page::Plugins
+                if (self.pixel_lab_state.timeline_zoom - prev_pixel_zoom).abs() <= 1e-6_f32 =>
+            {
+                let snap = self.engine.snapshot();
+                let tl = &snap.project.timeline;
+                let base = tl.total_duration_frames().max(24) as f32;
+                let old_vis =
+                    (base / self.pixel_lab_state.timeline_zoom.max(0.25_f32)).max(12.0_f32);
+                let ph = tl.playhead_frame as f32;
+                let ratio = ((ph - self.pixel_lab_state.timeline_scroll_frames) / old_vis)
+                    .clamp(0.0_f32, 1.0_f32);
+                self.pixel_lab_state.timeline_zoom =
+                    (self.pixel_lab_state.timeline_zoom * zoom_delta).clamp(0.5_f32, 12.0_f32);
+                let new_vis =
+                    (base / self.pixel_lab_state.timeline_zoom.max(0.25_f32)).max(12.0_f32);
+                let max_scroll = (base - new_vis).max(0.0_f32);
+                self.pixel_lab_state.timeline_scroll_frames =
+                    (ph - ratio * new_vis).clamp(0.0_f32, max_scroll);
             }
             _ => {}
         }
@@ -988,6 +1014,7 @@ impl eframe::App for StudioApp {
             let active_zoom = match snap_before.active_page {
                 Page::Cut => self.cut_state.timeline_zoom,
                 Page::Edit => self.edit_state.timeline_zoom,
+                Page::Plugins => self.pixel_lab_state.timeline_zoom,
                 _ => 1.0_f32,
             };
             let zoom_factor = active_zoom.max(1.0_f32).sqrt().clamp(1.0_f32, 4.0_f32);
@@ -1002,6 +1029,7 @@ impl eframe::App for StudioApp {
 
         let prev_cut_zoom = self.cut_state.timeline_zoom;
         let prev_edit_zoom = self.edit_state.timeline_zoom;
+        let prev_pixel_zoom = self.pixel_lab_state.timeline_zoom;
 
         egui::CentralPanel::default()
             .frame(
@@ -1060,14 +1088,41 @@ impl eframe::App for StudioApp {
                             &mut self.engine,
                             &mut self.branch_state,
                             &snap,
+                            &self.version_book,
                         ) {
                             match action {
-                                branch_page::BranchAction::OpenBranch(name)
-                                | branch_page::BranchAction::StartFromHere(name) => {
-                                    self.pixel_lab_state.active_branch = name;
+                                branch_page::BranchAction::OpenVersion(id) => {
+                                    self.version_book.switch_to(&mut self.engine, &id);
+                                    self.branch_state.status_message =
+                                        self.version_book.status.clone();
                                     self.show_branch_page = false;
                                 }
-                                branch_page::BranchAction::CopyChange(summary) => {
+                                branch_page::BranchAction::StartNewVersion(id) => {
+                                    self.version_book.create_from(
+                                        &mut self.engine,
+                                        Some(&id),
+                                        None,
+                                    );
+                                    self.branch_state.status_message =
+                                        self.version_book.status.clone();
+                                    self.show_branch_page = false;
+                                }
+                                branch_page::BranchAction::MergeInto {
+                                    source_id,
+                                    target_id,
+                                } => {
+                                    if let Err(err) = self.version_book.merge_into(
+                                        &mut self.engine,
+                                        &source_id,
+                                        &target_id,
+                                    ) {
+                                        self.branch_state.status_message = err;
+                                    } else {
+                                        self.branch_state.status_message =
+                                            self.version_book.status.clone();
+                                    }
+                                }
+                                branch_page::BranchAction::CopySummary(summary) => {
                                     ui.ctx().copy_text(summary);
                                 }
                             }
@@ -1078,13 +1133,21 @@ impl eframe::App for StudioApp {
                             &mut self.engine,
                             &snap,
                             &mut self.pixel_lab_state,
+                            &mut self.version_book,
                         );
                     }
                 }
             });
 
-        self.handle_trackpad_zoom(ctx, snap.active_page, prev_cut_zoom, prev_edit_zoom);
+        self.handle_trackpad_zoom(
+            ctx,
+            snap.active_page,
+            prev_cut_zoom,
+            prev_edit_zoom,
+            prev_pixel_zoom,
+        );
 
+        self.version_book.draw_conflict_modal(ctx, &mut self.engine);
         self.update_state.poll();
         self.draw_shortcut_modal(ctx);
         self.draw_settings_modal(ctx, &snap);
@@ -1106,6 +1169,9 @@ impl eframe::App for StudioApp {
                 let _ = fresh.save_project_atomic(&path);
                 self.engine = fresh;
             }
+            self.version_book = versions::VersionBook::from_snapshot(&self.engine.snapshot());
+            self.branch_state = branch_page::BranchPageState::new();
+            self.show_branch_page = false;
         }
     }
 }

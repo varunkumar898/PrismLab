@@ -1759,6 +1759,7 @@ dependencies = [
  "eframe",
  "nle-agents",
  "nle-core",
+ "nle-vcs",
  "serde",
  "serde_json",
 ]

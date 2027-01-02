@@ -12,6 +12,7 @@ pub struct MenuCtx<'a> {
     pub show_project_manager: &'a mut bool,
     pub show_settings: &'a mut bool,
     pub show_report: &'a mut bool,
+    pub show_branch_page: &'a mut bool,
     pub fusion_graph: &'a mut NodeGraph,
     pub color_graph: &'a mut NodeGraph,
 }
@@ -841,6 +842,55 @@ pub fn draw_menu_bar(ctx: &egui::Context, mc: &mut MenuCtx<'_>) {
                         .clicked()
                     {
                         *mc.show_report = true;
+                    }
+
+                    // Global active-version badge shown in every workspace.
+                    let badge_text = mc.snap.project.active_version_badge();
+                    let badge_w = (badge_text.chars().count() as f32 * 6.3_f32 + 22.0_f32)
+                        .clamp(92.0_f32, 190.0_f32);
+                    let (br, bresp) =
+                        ui.allocate_exact_size(egui::vec2(badge_w, 18.0_f32), egui::Sense::click());
+                    let bp = ui.painter_at(br);
+                    let bfill = if bresp.hovered() {
+                        Color32::from_rgb(28, 44, 52)
+                    } else {
+                        Color32::from_rgb(24, 34, 40)
+                    };
+                    let bstroke = if bresp.hovered() {
+                        theme::ACCENT_CYAN
+                    } else {
+                        Color32::from_rgb(54, 92, 108)
+                    };
+                    bp.rect_filled(br, egui::CornerRadius::same(9), bfill);
+                    bp.rect_stroke(
+                        br,
+                        egui::CornerRadius::same(9),
+                        Stroke::new(1.0_f32, bstroke),
+                        egui::StrokeKind::Inside,
+                    );
+                    bp.circle_filled(
+                        egui::pos2(br.left() + 9.0_f32, br.center().y),
+                        2.6_f32,
+                        theme::ACCENT_CYAN,
+                    );
+                    bp.text(
+                        egui::pos2(br.left() + 16.0_f32, br.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &badge_text,
+                        egui::FontId::monospace(9.5_f32),
+                        theme::TEXT_PRIMARY,
+                    );
+                    if bresp
+                        .on_hover_text(
+                            "Active version across all workspaces - click to open Versions",
+                        )
+                        .clicked()
+                    {
+                        mc.engine.apply_action(Action::SwitchPage {
+                            page: Page::Plugins,
+                        });
+                        *mc.show_branch_page = true;
+                        ui.close_menu();
                     }
                 });
             });

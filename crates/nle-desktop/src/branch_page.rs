@@ -19,9 +19,13 @@ use nle_core::{EditorEngine, EditorSnapshot};
 /// Read-only action returned by `draw_branch_page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchAction {
-    OpenBranch(String),
-    StartFromHere(String),
-    CopyChange(String),
+    OpenVersion(String),
+    StartNewVersion(String),
+    MergeInto {
+        source_id: String,
+        target_id: String,
+    },
+    CopySummary(String),
 }
 
 /// A single version dot on the branch timeline.
@@ -38,6 +42,7 @@ pub struct BranchNode {
     pub is_audio_only: bool,
     pub thumbnail_ready: bool,
     pub merged_to: Option<String>,
+    pub merged_badge: bool,
 }
 
 /// A horizontal lane on the branch timeline (`Main` or a curved branch).
@@ -76,6 +81,8 @@ pub struct BranchPageState {
     pub scroll_x: f32,
     pub active_menu: Option<String>,
     pub status_message: String,
+    book_revision: u64,
+    pending_action: Option<BranchAction>,
     thumb_key: Option<(u64, i64)>,
     thumb_tex: Option<TextureHandle>,
 }
@@ -148,6 +155,7 @@ impl BranchPageState {
                 is_audio_only: false,
                 thumbnail_ready: true,
                 merged_to: None,
+                merged_badge: false,
             },
             BranchNode {
                 id: "v-2".to_owned(),
@@ -161,6 +169,7 @@ impl BranchPageState {
                 is_audio_only: false,
                 thumbnail_ready: true,
                 merged_to: None,
+                merged_badge: false,
             },
             BranchNode {
                 id: "v-3".to_owned(),
@@ -174,6 +183,7 @@ impl BranchPageState {
                 is_audio_only: false,
                 thumbnail_ready: false,
                 merged_to: Some("main".to_owned()),
+                merged_badge: false,
             },
             BranchNode {
                 id: "v-4".to_owned(),
@@ -187,6 +197,7 @@ impl BranchPageState {
                 is_audio_only: false,
                 thumbnail_ready: true,
                 merged_to: None,
+                merged_badge: false,
             },
             BranchNode {
                 id: "v-5".to_owned(),
@@ -200,6 +211,7 @@ impl BranchPageState {
                 is_audio_only: true,
                 thumbnail_ready: false,
                 merged_to: None,
+                merged_badge: false,
             },
             BranchNode {
                 id: "v-6".to_owned(),
@@ -213,6 +225,7 @@ impl BranchPageState {
                 is_audio_only: false,
                 thumbnail_ready: true,
                 merged_to: None,
+                merged_badge: false,
             },
         ];
 
@@ -239,11 +252,129 @@ impl BranchPageState {
             zoom: 1.0_f32,
             scroll_x: 0.0_f32,
             active_menu: None,
-            status_message: "Read-only version map. Select a version to open or start from here."
-                .to_owned(),
+            status_message:
+                "Versions are host-isolated. Select a version to open, start a new version, or merge.".to_owned(),
+            book_revision: 0,
+            pending_action: None,
             thumb_key: None,
             thumb_tex: None,
         }
+    }
+
+    /// Rebuilds the visible version graph from the live host-isolated version book.
+    pub fn sync_from_book(&mut self, book: &crate::versions::VersionBook) {
+        if self.book_revision == book.revision && !self.nodes.is_empty() {
+            return;
+        }
+        let mut lanes: Vec<BranchLane> = Vec::with_capacity(book.versions.len());
+        let mut node_positions: std::collections::BTreeMap<String, f32> =
+            std::collections::BTreeMap::new();
+        let mut non_main_ord = 0_i32;
+        for (idx, version) in book.versions.iter().enumerate() {
+            let x_index = (idx as f32) + 1.0_f32;
+            node_positions.insert(version.id.clone(), x_index);
+        }
+        for (idx, version) in book.versions.iter().enumerate() {
+            let x_index = (idx as f32) + 1.0_f32;
+            let is_audio_only = !version.timeline.tracks.is_empty()
+                && version
+                    .timeline
+                    .tracks
+                    .iter()
+                    .all(|t| t.kind == nle_core::TrackKind::Audio);
+            let parent_lane_id = version.parent_commit.as_deref().and_then(|pid| {
+                book.versions
+                    .iter()
+                    .find(|v| v.commit_id == pid)
+                    .map(|v| v.id.clone())
+            });
+            let split_at_x = parent_lane_id
+                .as_deref()
+                .and_then(|pid| node_positions.get(pid).copied())
+                .unwrap_or(0.0_f32);
+            let rejoin_at_x = version
+                .merged_into
+                .as_deref()
+                .and_then(|tid| node_positions.get(tid).copied());
+            let row_offset = if version.is_main {
+                0
+            } else {
+                non_main_ord += 1;
+                if non_main_ord % 2 == 1 {
+                    -((non_main_ord + 1) / 2)
+                } else {
+                    non_main_ord / 2
+                }
+            };
+            lanes.push(BranchLane {
+                id: version.id.clone(),
+                label: version.label.clone(),
+                is_main: version.is_main,
+                parent_lane_id,
+                split_at_x,
+                rejoin_at_x,
+                row_offset,
+                is_audio_only,
+            });
+            let _ = x_index;
+        }
+        let mut nodes = Vec::with_capacity(book.versions.len());
+        let mut changes = Vec::with_capacity(book.versions.len());
+        for (idx, version) in book.versions.iter().enumerate() {
+            let (date, time) = crate::versions::format_unix_utc(version.created_at);
+            let owner = version.owner.as_deref().unwrap_or(version.host_id.as_str());
+            let summary = format!(
+                "{} @ {} - {} track / {} clip edit(s) - commit {}",
+                owner,
+                version.host_id,
+                version.modified_tracks,
+                version.modified_clips,
+                crate::versions::short_commit(&version.commit_id)
+            );
+            let is_audio_only = !version.timeline.tracks.is_empty()
+                && version
+                    .timeline
+                    .tracks
+                    .iter()
+                    .all(|t| t.kind == nle_core::TrackKind::Audio);
+            nodes.push(BranchNode {
+                id: version.id.clone(),
+                lane_id: version.id.clone(),
+                x_index: (idx as f32) + 1.0_f32,
+                title: version.label.clone(),
+                date: date.clone(),
+                time: time.clone(),
+                location: version.label.clone(),
+                summary: summary.clone(),
+                is_audio_only,
+                thumbnail_ready: !is_audio_only,
+                merged_to: version.merged_into.clone(),
+                merged_badge: version.merged || version.merged_into.is_some(),
+            });
+            changes.push(ChangeRow {
+                number: idx + 1,
+                node_id: version.id.clone(),
+                date,
+                time,
+                location: version.label.clone(),
+                summary,
+            });
+        }
+        self.lanes = lanes;
+        self.nodes = nodes;
+        self.changes = changes;
+        if !self
+            .selected_node_id
+            .as_deref()
+            .is_some_and(|id| self.nodes.iter().any(|n| n.id == id))
+        {
+            self.selected_node_id = Some(book.active_id.clone());
+            self.selected_change_index = self
+                .changes
+                .iter()
+                .position(|c| c.node_id == book.active_id);
+        }
+        self.book_revision = book.revision;
     }
 
     fn selected_node(&self) -> Option<&BranchNode> {
@@ -268,15 +399,18 @@ fn lane_color(lane: &BranchLane) -> Color32 {
     }
 }
 
-/// Draws the read-only sacred-timeline-style Branch page.
+/// Draws the Versions page with host-isolated version lanes and change summaries.
 ///
-/// Only `Open Branch`, `Start From Here`, and `Copy Change` trigger returned actions.
+/// `Open Version`, `Start New Version`, `Merge Into...`, and `Copy Summary` trigger returned actions.
 pub fn draw_branch_page(
     ui: &mut Ui,
     engine: &mut EditorEngine,
     state: &mut BranchPageState,
     snap: &EditorSnapshot,
+    book: &crate::versions::VersionBook,
 ) -> Option<BranchAction> {
+    state.sync_from_book(book);
+    state.pending_action = None;
     let mut action: Option<BranchAction> = None;
 
     // Lazily refresh the shared 160x90 video thumbnail texture only when revision or playhead changes.
@@ -319,8 +453,6 @@ pub fn draw_branch_page(
                         .color(TEXT_PRIMARY),
                 );
                 ui.separator();
-                ui.label(RichText::new("Read-Only").size(10.5_f32).color(TEXT_MUTED));
-                ui.separator();
                 ui.label(
                     RichText::new(&snap.project.name)
                         .size(11.0_f32)
@@ -354,22 +486,23 @@ pub fn draw_branch_page(
 
                     let start_enabled = selected_id.is_some();
                     if ui
-                        .add_enabled(start_enabled, egui::Button::new("Start From Here"))
-                        .on_hover_text("Create a copy starting at the selected version")
+                        .add_enabled(start_enabled, egui::Button::new("Start New Version"))
+                        .on_hover_text("Start a new isolated version from the selected version")
                         .clicked()
                         && let Some(id) = selected_id.clone()
                     {
-                        state.status_message = format!("Requested new copy from {id}");
-                        action = Some(BranchAction::StartFromHere(id));
+                        state.status_message = format!("Starting a new version from {id}");
+                        action = Some(BranchAction::StartNewVersion(id));
                     }
 
                     if ui
-                        .add_enabled(start_enabled, egui::Button::new("Open Branch"))
-                        .on_hover_text("Open the selected version lane in Pixel Lab")
+                        .add_enabled(start_enabled, egui::Button::new("Open Version"))
+                        .on_hover_text("Open the selected version in Pixel Lab")
                         .clicked()
+                        && let Some(id) = selected_id.clone()
                     {
                         state.status_message = format!("Opening {selected_location}");
-                        action = Some(BranchAction::OpenBranch(selected_location));
+                        action = Some(BranchAction::OpenVersion(id));
                     }
                 });
             });
@@ -390,6 +523,9 @@ pub fn draw_branch_page(
             ui.set_max_height(graph_h);
             draw_branch_graph(ui, state, graph_h);
         });
+    if let Some(pending) = state.pending_action.take() {
+        action = Some(pending);
+    }
 
     ui.add_space(3.0_f32);
 
@@ -607,7 +743,7 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
                         CornerRadius::ZERO,
                         Color32::from_rgba_unmultiplied(10, 12, 16, 185),
                     );
-                    let badge = if node.merged_to.is_some() {
+                    let badge = if node.merged_badge || node.merged_to.is_some() {
                         "MERGED"
                     } else if node.title.contains("Cut") || node.title.contains("Pass") {
                         "CUT"
@@ -708,35 +844,51 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
                 if resp.clicked() {
                     clicked_node = Some(node.id.clone());
                 }
+                let node_id_ctx = node.id.clone();
                 let node_title_ctx = node.title.clone();
-                let node_lane_ctx = node.lane_id.clone();
-                let other_lanes: Vec<String> = state
+                let summary_ctx = format!(
+                    "{} | {} {} | {} | {}",
+                    node.title, node.date, node.time, node.location, node.summary
+                );
+                let other_versions: Vec<(String, String)> = state
                     .lanes
                     .iter()
-                    .filter(|l| l.id != node_lane_ctx)
-                    .map(|l| l.label.clone())
+                    .filter(|l| l.id != node.lane_id)
+                    .map(|l| (l.id.clone(), l.label.clone()))
                     .collect();
-                let mut ctx_status: Option<String> = None;
                 resp.context_menu(|ui| {
                     if ui.button("Open Version").clicked() {
-                        clicked_node = Some(node.id.clone());
-                        ctx_status = Some(format!("Opened {node_title_ctx}"));
+                        clicked_node = Some(node_id_ctx.clone());
+                        state.pending_action = Some(BranchAction::OpenVersion(node_id_ctx.clone()));
+                        state.status_message = format!("Opened {node_title_ctx}");
                         ui.close_menu();
                     }
-                    ui.menu_button("Merge into...", |ui| {
-                        for target in &other_lanes {
-                            if ui.button(target).clicked() {
-                                ctx_status = Some(format!(
-                                    "Combined \"{node_title_ctx}\" into \"{target}\""
-                                ));
+                    if ui.button("Start New Version From Here").clicked() {
+                        state.pending_action =
+                            Some(BranchAction::StartNewVersion(node_id_ctx.clone()));
+                        state.status_message =
+                            format!("Starting new version from {node_title_ctx}");
+                        ui.close_menu();
+                    }
+                    ui.menu_button("Merge Into...", |ui| {
+                        for (target_id, target_label) in &other_versions {
+                            if ui.button(target_label).clicked() {
+                                state.pending_action = Some(BranchAction::MergeInto {
+                                    source_id: node_id_ctx.clone(),
+                                    target_id: target_id.clone(),
+                                });
+                                state.status_message =
+                                    format!("Merging \"{node_title_ctx}\" into \"{target_label}\"");
                                 ui.close_menu();
                             }
                         }
                     });
+                    if ui.button("Copy Summary").clicked() {
+                        state.pending_action = Some(BranchAction::CopySummary(summary_ctx.clone()));
+                        state.status_message = "Copied version summary".to_owned();
+                        ui.close_menu();
+                    }
                 });
-                if let Some(msg) = ctx_status {
-                    state.status_message = msg;
-                }
             }
 
             if let Some(id) = clicked_node {
@@ -806,8 +958,8 @@ fn draw_change_table(ui: &mut Ui, state: &mut BranchPageState) -> Option<BranchA
                 .and_then(|idx| state.changes.get(idx))
                 .cloned();
             if ui
-                .add_enabled(selected_row.is_some(), egui::Button::new("Copy Change"))
-                .on_hover_text("Copy selected change details")
+                .add_enabled(selected_row.is_some(), egui::Button::new("Copy Summary"))
+                .on_hover_text("Copy selected version summary")
                 .clicked()
                 && let Some(row) = selected_row
             {
@@ -816,8 +968,8 @@ fn draw_change_table(ui: &mut Ui, state: &mut BranchPageState) -> Option<BranchA
                     row.number, row.date, row.time, row.location, row.summary
                 );
                 ui.ctx().copy_text(copied.clone());
-                state.status_message = format!("Copied change #{}", row.number);
-                action = Some(BranchAction::CopyChange(copied));
+                state.status_message = format!("Copied version summary #{}", row.number);
+                action = Some(BranchAction::CopySummary(copied));
             }
         });
     });
