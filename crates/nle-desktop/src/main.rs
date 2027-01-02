@@ -810,7 +810,7 @@ impl StudioApp {
                         "Color",
                         "Audio",
                         "Export",
-                        "Plugins",
+                        "Pixel Lab",
                         "Project Manager",
                         "Playback / Audio Engine",
                         "Other",
@@ -1055,9 +1055,12 @@ impl eframe::App for StudioApp {
                 }
                 Page::Plugins => {
                     if self.show_branch_page {
-                        if let Some(action) =
-                            branch_page::draw_branch_page(ui, &mut self.branch_state, &snap)
-                        {
+                        if let Some(action) = branch_page::draw_branch_page(
+                            ui,
+                            &mut self.engine,
+                            &mut self.branch_state,
+                            &snap,
+                        ) {
                             match action {
                                 branch_page::BranchAction::OpenBranch(name)
                                 | branch_page::BranchAction::StartFromHere(name) => {

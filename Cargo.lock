@@ -1757,6 +1757,7 @@ name = "nle-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "nle-agents",
  "nle-core",
  "serde",
  "serde_json",

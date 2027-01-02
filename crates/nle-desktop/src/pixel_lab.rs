@@ -39,6 +39,8 @@ pub struct ConnectModalState {
     pub model_tier: String,
     pub endpoint: String,
     pub api_key_input: String,
+    pub ram_gb: u32,
+    pub vram_gb: u32,
     pub status: String,
 }
 
@@ -50,6 +52,8 @@ impl Default for ConnectModalState {
             model_tier: "Balanced".to_owned(),
             endpoint: String::new(),
             api_key_input: String::new(),
+            ram_gb: 16,
+            vram_gb: 8,
             status: "API keys are held in memory only and never written to run logs.".to_owned(),
         }
     }
@@ -74,7 +78,7 @@ pub struct ChatEntry {
 }
 
 /// Persistent UI state for the Pixel Lab page.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PixelLabState {
     pub active_branch: String,
     pub saved_branches: Vec<String>,
@@ -88,6 +92,7 @@ pub struct PixelLabState {
     pub conflict_prompt_open: bool,
     pub last_conflict_choice: Option<ConflictChoice>,
     pub connect_modal: ConnectModalState,
+    pub preview: crate::preview::PreviewTexture,
     pub status_message: String,
 }
 
@@ -138,6 +143,7 @@ impl PixelLabState {
             conflict_prompt_open: false,
             last_conflict_choice: None,
             connect_modal: ConnectModalState::default(),
+            preview: crate::preview::PreviewTexture::default(),
             status_message: "Ready".to_owned(),
         }
     }
@@ -170,20 +176,28 @@ impl PixelLabState {
             return;
         }
         if trimmed.eq_ignore_ascii_case("/model") {
-            let cores = std::thread::available_parallelism()
-                .map(std::num::NonZeroUsize::get)
-                .unwrap_or(1);
-            let arch = std::env::consts::ARCH;
+            let hw = nle_agents::HardwareProfile::detect(
+                self.connect_modal.ram_gb,
+                self.connect_modal.vram_gb,
+            );
+            let mut lines = vec![format!(
+                "Video models (this PC: {}, {} cores, {} GB RAM / {} GB VRAM):",
+                hw.arch, hw.cpu_cores, hw.ram_gb, hw.vram_gb
+            )];
+            for m in nle_agents::VIDEO_MODEL_CATALOG {
+                let fit = nle_agents::check_video_model_fit(m, &hw);
+                lines.push(format!(
+                    "- {} ({}) - {} - {} GB RAM / {} GB VRAM",
+                    m.name,
+                    m.params_label,
+                    fit.label(),
+                    m.min_ram_gb,
+                    m.min_vram_gb
+                ));
+            }
             self.chat_history.push(ChatEntry {
                 sender: "Assistant".to_owned(),
-                text: format!(
-                    "Video generation models (this PC: {arch}, {cores} cores):\n\
-                     - Wan 2.1 (1.3B) â€” 12 GB RAM / 6 GB VRAM (huggingface.co/Wan-AI/Wan2.1-T2V-1.3B)\n\
-                     - LTX-Video (2B) â€” 16 GB RAM / 8 GB VRAM (huggingface.co/Lightricks/LTX-Video)\n\
-                     - Wan 2.1 (14B) â€” 48 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
-                     - HunyuanVideo (13B) â€” 64 GB RAM / 24 GB VRAM (Studio/Server PC)\n\
-                     - Mochi 1 Preview (10B) â€” 64 GB RAM / 40 GB VRAM (Server PC)"
-                ),
+                text: lines.join("\n"),
             });
             self.status_message = "Listed video models (/model)".to_owned();
             return;
@@ -228,7 +242,7 @@ pub fn draw_pixel_lab_page(
     snap: &EditorSnapshot,
     state: &mut PixelLabState,
 ) {
-    // 1. Minimal version indicator strip (no cluttered buttons â€” use /connect, /model, /branch in chat)
+    // 1. Minimal version indicator strip (no cluttered buttons - use /connect, /model, /branch in chat)
     draw_branching_strip(ui, state);
 
     ui.add_space(2.0_f32);
@@ -343,37 +357,39 @@ fn draw_center_viewer(
         frame_w = frame_h * target_aspect;
     }
     let frame_rect = Rect::from_center_size(viewer_rect.center(), Vec2::new(frame_w, frame_h));
-    painter.rect_filled(frame_rect, CornerRadius::ZERO, BG_CANVAS);
-    painter.rect_stroke(
+    let (pw, ph) = engine.preview_dimensions(960, 540);
+    let preview_img = engine.preview_frame(pw, ph);
+    state.preview.paint_with_source(
+        ui,
+        frame_rect,
+        &preview_img,
+        (
+            snap.revision,
+            snap.project.timeline.playhead_frame,
+            0,
+            "pixel_lab_preview",
+        ),
+    );
+    let overlay_painter = ui.painter_at(frame_rect);
+    overlay_painter.rect_stroke(
         frame_rect,
         CornerRadius::ZERO,
         Stroke::new(1.0_f32, BORDER_STRONG),
         StrokeKind::Inside,
     );
-
-    painter.text(
-        Pos2::new(frame_rect.left() + 10.0_f32, frame_rect.top() + 10.0_f32),
+    overlay_painter.text(
+        Pos2::new(frame_rect.left() + 8.0_f32, frame_rect.top() + 8.0_f32),
         Align2::LEFT_TOP,
         format!("{} | {}", snap.project.name, state.active_branch),
-        FontId::proportional(11.0_f32),
-        TEXT_SECONDARY,
+        FontId::proportional(10.5_f32),
+        Color32::WHITE,
     );
-    painter.text(
-        frame_rect.center(),
-        Align2::CENTER_CENTER,
-        &snap.timecode,
-        FontId::monospace(18.0_f32),
-        TEXT_PRIMARY,
-    );
-    painter.text(
-        Pos2::new(
-            frame_rect.right() - 10.0_f32,
-            frame_rect.bottom() - 10.0_f32,
-        ),
+    overlay_painter.text(
+        Pos2::new(frame_rect.right() - 8.0_f32, frame_rect.bottom() - 8.0_f32),
         Align2::RIGHT_BOTTOM,
-        format!("{} fps", snap.project.timeline.fps),
+        format!("{} · {} fps", snap.timecode, snap.project.timeline.fps),
         FontId::monospace(10.0_f32),
-        TEXT_MUTED,
+        Color32::WHITE,
     );
 
     ui.add_space(4.0_f32);
@@ -892,6 +908,60 @@ fn draw_connect_modal(ctx: &egui::Context, state: &mut PixelLabState) {
                     ui.end_row();
                 });
 
+            ui.add_space(6.0_f32);
+            ui.separator();
+            ui.label(
+                RichText::new("Video Generation Models (Local / Hugging Face)")
+                    .strong()
+                    .size(11.0_f32)
+                    .color(TEXT_PRIMARY),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut state.connect_modal.ram_gb, 4..=128).text("RAM (GB)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut state.connect_modal.vram_gb, 0..=80).text("VRAM (GB)"),
+                );
+            });
+            let hw = nle_agents::HardwareProfile::detect(
+                state.connect_modal.ram_gb,
+                state.connect_modal.vram_gb,
+            );
+            let mut open_hf_url: Option<&'static str> = None;
+            egui::ScrollArea::vertical()
+                .id_salt("pixel_lab_video_models")
+                .max_height(130.0_f32)
+                .show(ui, |ui| {
+                    for m in nle_agents::VIDEO_MODEL_CATALOG {
+                        let fit = nle_agents::check_video_model_fit(m, &hw);
+                        let fit_col = match fit {
+                            nle_agents::ModelFit::CanRun => ACCENT_GREEN,
+                            nle_agents::ModelFit::TightFit => ACCENT_AMBER,
+                            nle_agents::ModelFit::NeedsStudioHardware => TEXT_MUTED,
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} ({})", m.name, m.params_label))
+                                    .size(10.5_f32)
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.label(RichText::new(fit.label()).size(9.5_f32).color(fit_col));
+                            ui.label(
+                                RichText::new(format!("{}G / {}G", m.min_ram_gb, m.min_vram_gb))
+                                    .monospace()
+                                    .size(9.0_f32)
+                                    .color(TEXT_MUTED),
+                            );
+                            if ui.small_button("HF").on_hover_text(m.hf_url).clicked() {
+                                open_hf_url = Some(m.hf_url);
+                            }
+                        });
+                    }
+                });
+            if let Some(url) = open_hf_url {
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
             ui.add_space(6.0_f32);
             ui.label(
                 RichText::new(&state.connect_modal.status)

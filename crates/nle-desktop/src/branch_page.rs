@@ -10,11 +10,11 @@ use crate::theme::{
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Color32, ColorImage, CornerRadius, FontId, Pos2, Rect, RichText, ScrollArea,
+    Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
     epaint::{CubicBezierShape, PathShape},
 };
-use nle_core::EditorSnapshot;
+use nle_core::{EditorEngine, EditorSnapshot};
 
 /// Read-only action returned by `draw_branch_page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +65,6 @@ pub struct ChangeRow {
 }
 
 /// Persistent UI state for the read-only Branch page.
-#[derive(Debug, Clone)]
 pub struct BranchPageState {
     pub lanes: Vec<BranchLane>,
     pub nodes: Vec<BranchNode>,
@@ -77,6 +76,20 @@ pub struct BranchPageState {
     pub scroll_x: f32,
     pub active_menu: Option<String>,
     pub status_message: String,
+    thumb_key: Option<(u64, i64)>,
+    thumb_tex: Option<TextureHandle>,
+}
+
+impl std::fmt::Debug for BranchPageState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BranchPageState")
+            .field("lanes", &self.lanes.len())
+            .field("nodes", &self.nodes.len())
+            .field("selected_node_id", &self.selected_node_id)
+            .field("zoom", &self.zoom)
+            .field("has_thumb", &self.thumb_tex.is_some())
+            .finish()
+    }
 }
 
 impl Default for BranchPageState {
@@ -228,6 +241,8 @@ impl BranchPageState {
             active_menu: None,
             status_message: "Read-only version map. Select a version to open or start from here."
                 .to_owned(),
+            thumb_key: None,
+            thumb_tex: None,
         }
     }
 
@@ -258,10 +273,37 @@ fn lane_color(lane: &BranchLane) -> Color32 {
 /// Only `Open Branch`, `Start From Here`, and `Copy Change` trigger returned actions.
 pub fn draw_branch_page(
     ui: &mut Ui,
+    engine: &mut EditorEngine,
     state: &mut BranchPageState,
     snap: &EditorSnapshot,
 ) -> Option<BranchAction> {
     let mut action: Option<BranchAction> = None;
+
+    // Lazily refresh the shared 160x90 video thumbnail texture only when revision or playhead changes.
+    let key = (snap.revision, snap.project.timeline.playhead_frame);
+    if state.thumb_key != Some(key) || state.thumb_tex.is_none() {
+        let img = engine.preview_frame(160, 90);
+        let expected = (img.width as usize)
+            .saturating_mul(img.height as usize)
+            .saturating_mul(4);
+        if img.width > 0 && img.height > 0 && img.data.len() >= expected {
+            let color = ColorImage::from_rgba_unmultiplied(
+                [img.width as usize, img.height as usize],
+                &img.data[..expected],
+            );
+            match &mut state.thumb_tex {
+                Some(tex) => tex.set(color, TextureOptions::LINEAR),
+                None => {
+                    state.thumb_tex = Some(ui.ctx().load_texture(
+                        "branch_node_thumb",
+                        color,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+            }
+            state.thumb_key = Some(key);
+        }
+    }
 
     // Top read-only header bar
     egui::Frame::NONE
@@ -372,7 +414,7 @@ pub fn draw_branch_page(
 
 fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
     let spacing_x = 175.0_f32 * state.zoom;
-    let lane_step_y = 74.0_f32;
+    let lane_step_y = 92.0_f32;
     let max_x_index = state
         .nodes
         .iter()
@@ -381,7 +423,7 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
     let pad_left = 108.0_f32;
     let pad_right = 140.0_f32;
     let canvas_w = (pad_left + max_x_index * spacing_x + pad_right).max(ui.available_width());
-    let canvas_h = (height - 14.0_f32).max(180.0_f32);
+    let canvas_h = (height - 14.0_f32).max(240.0_f32);
 
     let scroll_out = ScrollArea::horizontal()
         .id_salt("branch_graph_scroll")
@@ -507,24 +549,104 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
 
                 // Thumbnail capsule slot above Main/upper lanes, below lower lanes
                 let cap_y = if row_offset > 0 {
-                    center.y + 24.0_f32
+                    center.y + 34.0_f32
                 } else {
-                    center.y - 24.0_f32
+                    center.y - 34.0_f32
                 };
                 let cap_rect = Rect::from_center_size(
                     Pos2::new(center.x, cap_y),
-                    Vec2::new(66.0_f32, 22.0_f32),
+                    Vec2::new(78.0_f32, 42.0_f32),
                 );
                 painter.rect_filled(
                     cap_rect,
-                    CornerRadius::same(11),
+                    CornerRadius::same(7),
                     if is_selected { BG_PANEL_RAISED } else { BG_BAR },
                 );
+
+                if node.is_audio_only {
+                    // Waveform fallback for audio-only branches
+                    draw_mini_waveform(
+                        &painter,
+                        cap_rect.shrink2(Vec2::new(8.0_f32, 6.0_f32)),
+                        col,
+                    );
+                    painter.text(
+                        Pos2::new(cap_rect.left() + 6.0_f32, cap_rect.top() + 5.0_f32),
+                        Align2::LEFT_TOP,
+                        "AUDIO",
+                        FontId::monospace(7.5_f32),
+                        col,
+                    );
+                } else {
+                    let inner = cap_rect.shrink(3.0_f32);
+                    if let Some(tex) = &state.thumb_tex {
+                        let tint = if is_selected {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_rgba_unmultiplied(230, 234, 240, 225)
+                        };
+                        painter.image(
+                            tex.id(),
+                            inner,
+                            Rect::from_min_max(
+                                Pos2::new(0.0_f32, 0.0_f32),
+                                Pos2::new(1.0_f32, 1.0_f32),
+                            ),
+                            tint,
+                        );
+                    } else {
+                        painter.rect_filled(inner, CornerRadius::same(4), BG_CANVAS);
+                    }
+                    // Subtle dark scrim at bottom for readable edit badge
+                    let scrim = Rect::from_min_max(
+                        Pos2::new(inner.left(), inner.bottom() - 12.0_f32),
+                        inner.max,
+                    );
+                    painter.rect_filled(
+                        scrim,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(10, 12, 16, 185),
+                    );
+                    let badge = if node.merged_to.is_some() {
+                        "MERGED"
+                    } else if node.title.contains("Cut") || node.title.contains("Pass") {
+                        "CUT"
+                    } else if node.title.contains("Review") {
+                        "REV"
+                    } else {
+                        "VID"
+                    };
+                    painter.text(
+                        Pos2::new(inner.left() + 4.0_f32, inner.bottom() - 6.0_f32),
+                        Align2::LEFT_CENTER,
+                        badge,
+                        FontId::monospace(7.5_f32),
+                        col,
+                    );
+                    painter.text(
+                        Pos2::new(inner.right() - 4.0_f32, inner.bottom() - 6.0_f32),
+                        Align2::RIGHT_CENTER,
+                        &node.time,
+                        FontId::monospace(7.0_f32),
+                        TEXT_PRIMARY,
+                    );
+                    // Mini color-dot indicating pending vs cached frame
+                    painter.circle_filled(
+                        Pos2::new(inner.right() - 5.0_f32, inner.top() + 5.0_f32),
+                        2.5_f32,
+                        if node.thumbnail_ready {
+                            ACCENT_GREEN
+                        } else {
+                            ACCENT_AMBER
+                        },
+                    );
+                }
+
                 painter.rect_stroke(
                     cap_rect,
-                    CornerRadius::same(11),
+                    CornerRadius::same(7),
                     Stroke::new(
-                        if is_selected { 1.4_f32 } else { 1.0_f32 },
+                        if is_selected { 1.6_f32 } else { 1.0_f32 },
                         if is_selected {
                             ACCENT_ORANGE
                         } else {
@@ -533,34 +655,6 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
                     ),
                     StrokeKind::Inside,
                 );
-
-                if node.is_audio_only {
-                    // Waveform fallback for audio-only branches
-                    draw_mini_waveform(
-                        &painter,
-                        cap_rect.shrink2(Vec2::new(9.0_f32, 4.0_f32)),
-                        col,
-                    );
-                } else if node.thumbnail_ready {
-                    // Lazy thumbnail placeholder bars
-                    let inner = cap_rect.shrink2(Vec2::new(8.0_f32, 4.0_f32));
-                    painter.rect_filled(inner, CornerRadius::same(5), BG_CANVAS);
-                    painter.line_segment(
-                        [
-                            Pos2::new(inner.left() + 6.0_f32, inner.center().y),
-                            Pos2::new(inner.right() - 6.0_f32, inner.center().y),
-                        ],
-                        Stroke::new(1.0_f32, col),
-                    );
-                } else {
-                    painter.text(
-                        cap_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "Lazy",
-                        FontId::monospace(8.5_f32),
-                        TEXT_MUTED,
-                    );
-                }
 
                 // Commit dot
                 let dot_r = if is_selected { 7.5_f32 } else { 5.5_f32 };
@@ -595,7 +689,7 @@ fn draw_branch_graph(ui: &mut Ui, state: &mut BranchPageState, height: f32) {
                 // Click target spanning dot and capsule
                 let hit = Rect::from_center_size(
                     Pos2::new(center.x, (center.y + cap_y) * 0.5_f32),
-                    Vec2::new(72.0_f32, 52.0_f32),
+                    Vec2::new(84.0_f32, 76.0_f32),
                 );
                 let resp = ui
                     .interact(hit, ui.id().with(("branch_node", &node.id)), Sense::click())
