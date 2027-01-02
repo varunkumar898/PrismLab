@@ -4,10 +4,14 @@ members = [
     "crates/nle-core",
     "crates/nle-desktop",
     "crates/nle-app",
+    "crates/nle-vcs",
+    "crates/nle-agents",
 ]
 default-members = [
     "crates/nle-core",
     "crates/nle-desktop",
+    "crates/nle-vcs",
+    "crates/nle-agents",
 ]
 
 [workspace.package]
@@ -40,6 +44,8 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
 ] }
+onnx = { version = "0.21", features = ["cuda", "directml"] }
+ort = { version = "0.18", features = ["tracing"] }
 nle-core = { path = "crates/nle-core" }
 
 # Keep debug builds fast for CPU-bound timeline rendering/export: optimize the core crate while

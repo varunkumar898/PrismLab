@@ -86,7 +86,7 @@ pub fn shortcut_catalog() -> Vec<ShortcutDoc> {
         },
         ShortcutDoc {
             binding: "Shift+9",
-            action: "Plugins Page",
+            action: "Pixel Lab Page",
             category: "Pages",
         },
         ShortcutDoc {

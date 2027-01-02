@@ -1,8 +1,10 @@
 # PrismLab
 
-A lightweight, modular **Rust non-linear video editor (NLE)** engineered for crisp studio UI responsiveness, frame-accurate editing, unified preview/export rendering, and pure-Rust audio/video processing.
+A **free, open-source**, modular **Rust non-linear video editor (NLE)** built for crisp studio responsiveness, frame-accurate editing, unified preview/export rendering, and cross-platform audio/video processing on **Windows (x86_64 & ARM64), macOS, and Linux**.
 
-> **Design Principles:** Non-blocking background workers · `unsafe_code = "deny"` outside isolated `native/*` modules · Single `render_timeline_frame()` pipeline for both viewer preview and export · Zero hardcoded user paths or demo telemetry.
+**Everyone is welcome to contribute!** Bug reports, feature requests, documentation, and pull requests are all open — see [CONTRIBUTING.md](CONTRIBUTING.md) or click the **Report** capsule button in the top-right corner of the app to open a pre-filled GitHub issue.
+
+> **Design Principles:** Free & open source (MIT OR Apache-2.0) · Non-blocking background workers · `unsafe_code = "deny"` outside isolated `native/*` modules · Single `render_timeline_frame()` pipeline for viewer preview and export · Zero hardcoded user paths, secrets, or demo telemetry.
 
 ---
 

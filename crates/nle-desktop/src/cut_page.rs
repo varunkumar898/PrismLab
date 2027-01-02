@@ -1290,32 +1290,6 @@ pub fn draw_cut_page(
         .show(ui, |ui| {
             ui.set_min_size(Vec2::new(avail.x - 16.0_f32, strip_h - 8.0_f32));
             ui.horizontal(|ui| {
-                // Compact Timeline switcher dropdown
-                let tl_names = engine.timeline_names();
-                let active_tl_idx = engine.active_timeline_index();
-                let active_tl_label: String = tl.name.chars().take(16).collect();
-                egui::ComboBox::from_id_salt("cut_timeline_switcher")
-                    .selected_text(
-                        egui::RichText::new(active_tl_label)
-                            .strong()
-                            .size(10.0_f32)
-                            .color(theme::TEXT_PRIMARY),
-                    )
-                    .width(96.0_f32)
-                    .show_ui(ui, |ui| {
-                        for (idx, name) in tl_names.iter().enumerate() {
-                            if ui.selectable_label(idx == active_tl_idx, name).clicked()
-                                && idx != active_tl_idx
-                            {
-                                let _ = engine.switch_timeline(idx);
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("+ New").clicked() {
-                            let _ = engine.create_timeline(None);
-                        }
-                    });
-                ui.separator();
                 // Compact +V / +A pill buttons to add video and audio tracks directly on Cut
                 let draw_track_pill =
                     |ui: &mut egui::Ui, label: &str, accent: Color32, tip: &str| -> bool {

@@ -1,3 +1,4 @@
+mod branch_page;
 mod color_page;
 mod cut_page;
 mod deliver_page;
@@ -8,10 +9,11 @@ mod icons;
 mod media_page;
 mod menus;
 mod nodes;
-mod plugins_page;
+mod pixel_lab;
 mod preview;
 mod project_manager;
 mod theme;
+mod versions;
 
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use nle_core::{
@@ -49,6 +51,8 @@ fn main() -> ExitCode {
         Box::new(move |cc| {
             theme::install_studio_fonts(&cc.egui_ctx);
             cc.egui_ctx.set_style(theme::studio_style());
+            let initial_snapshot = engine.snapshot();
+            let version_book = versions::VersionBook::from_snapshot(&initial_snapshot);
             Ok(Box::new(StudioApp {
                 engine,
                 show_shortcuts: false,
@@ -62,12 +66,17 @@ fn main() -> ExitCode {
                 color_state: color_page::ColorPageState::new(),
                 fairlight_state: fairlight_page::FairlightPageState::new(),
                 deliver_state: deliver_page::DeliverPageState::new(),
-                plugins_state: plugins_page::PluginsPageState::new(),
+                pixel_lab_state: pixel_lab::PixelLabState::new(),
+                branch_state: branch_page::BranchPageState::new(),
+                version_book,
+                show_branch_page: false,
                 pm_state: project_manager::ProjectManagerState::load(),
                 fusion_graph: nodes::NodeGraph::fusion_default(),
                 color_graph: nodes::NodeGraph::color_default(),
                 last_playback_tick: Instant::now(),
                 last_autosave: Instant::now(),
+                report_state: ReportState::default(),
+                update_state: UpdateState::spawn_check(),
             }))
         }),
     );
@@ -92,12 +101,116 @@ struct StudioApp {
     color_state: color_page::ColorPageState,
     fairlight_state: fairlight_page::FairlightPageState,
     deliver_state: deliver_page::DeliverPageState,
-    plugins_state: plugins_page::PluginsPageState,
+    pixel_lab_state: pixel_lab::PixelLabState,
+    branch_state: branch_page::BranchPageState,
+    version_book: versions::VersionBook,
+    show_branch_page: bool,
     pm_state: project_manager::ProjectManagerState,
     fusion_graph: nodes::NodeGraph,
     color_graph: nodes::NodeGraph,
     last_playback_tick: Instant,
     last_autosave: Instant,
+    report_state: ReportState,
+    update_state: UpdateState,
+}
+
+struct UpdateInfo {
+    version: String,
+    notes: String,
+    url: String,
+}
+
+struct UpdateState {
+    open: bool,
+    info: Option<UpdateInfo>,
+    status: String,
+    rx: Option<std::sync::mpsc::Receiver<Option<UpdateInfo>>>,
+}
+
+impl UpdateState {
+    fn spawn_check() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let output = std::process::Command::new("curl")
+                .args([
+                    "-fsSL",
+                    "--max-time",
+                    "4",
+                    "-H",
+                    "Accept: application/vnd.github+json",
+                    "https://api.github.com/repos/varunkumar898/PrismLab/releases/latest",
+                ])
+                .output();
+            let parsed = output.ok().and_then(|out| {
+                if !out.status.success() {
+                    return None;
+                }
+                let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+                let tag = json.get("tag_name")?.as_str()?.trim_start_matches('v');
+                let cur = env!("CARGO_PKG_VERSION");
+                if tag.is_empty() || tag == cur {
+                    return None;
+                }
+                let notes = json
+                    .get("body")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("New improvements and bug fixes.")
+                    .to_owned();
+                let url = json
+                    .get("html_url")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("https://github.com/varunkumar898/PrismLab/releases/latest")
+                    .to_owned();
+                Some(UpdateInfo {
+                    version: tag.to_owned(),
+                    notes,
+                    url,
+                })
+            });
+            let _ = tx.send(parsed);
+        });
+        Self {
+            open: false,
+            info: None,
+            status: String::new(),
+            rx: Some(rx),
+        }
+    }
+
+    fn poll(&mut self) {
+        if let Some(rx) = &self.rx
+            && let Ok(result) = rx.try_recv()
+        {
+            self.rx = None;
+            if let Some(info) = result {
+                self.info = Some(info);
+                self.open = true;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReportState {
+    open: bool,
+    kind: u8, // 0 = Bug, 1 = Crash, 2 = Feedback
+    location: String,
+    title: String,
+    description: String,
+    status: String,
+}
+
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{b:02X}"));
+        }
+    }
+    out
 }
 
 impl StudioApp {
@@ -163,6 +276,12 @@ impl StudioApp {
                         if !allow_while_typing {
                             continue;
                         }
+                    }
+                    if *key == egui::Key::Escape {
+                        self.engine.apply_action(Action::SelectTool {
+                            tool: nle_core::Tool::Select,
+                        });
+                        continue;
                     }
                     if *key == egui::Key::Slash && modifiers.shift {
                         self.show_shortcuts = !self.show_shortcuts;
@@ -309,6 +428,8 @@ impl StudioApp {
             show_inspector: &mut self.show_inspector,
             show_project_manager: &mut self.pm_state.open,
             show_settings: &mut self.show_settings,
+            show_report: &mut self.report_state.open,
+            show_branch_page: &mut self.show_branch_page,
             fusion_graph: &mut self.fusion_graph,
             color_graph: &mut self.color_graph,
         };
@@ -337,7 +458,36 @@ impl StudioApp {
                 }
                 Page::Deliver => deliver_page::draw_deliver_toolbar(ui, snap),
                 Page::Plugins => {
-                    plugins_page::draw_plugins_toolbar(ui, &mut self.plugins_state, snap)
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Pixel Lab")
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Version: {}",
+                                snap.project.active_version_label
+                            ))
+                            .monospace()
+                            .size(10.5_f32)
+                            .color(theme::ACCENT_CYAN),
+                        );
+                        ui.separator();
+                        if ui
+                            .selectable_label(!self.show_branch_page, "Editor")
+                            .clicked()
+                        {
+                            self.show_branch_page = false;
+                        }
+                        if ui
+                            .selectable_label(self.show_branch_page, "Versions")
+                            .clicked()
+                        {
+                            self.show_branch_page = true;
+                        }
+                    });
                 }
             });
     }
@@ -508,6 +658,7 @@ impl StudioApp {
         active_page: Page,
         prev_cut_zoom: f32,
         prev_edit_zoom: f32,
+        prev_pixel_zoom: f32,
     ) {
         if self.pm_state.open || self.show_shortcuts || self.show_settings {
             return;
@@ -526,8 +677,282 @@ impl StudioApp {
                 self.edit_state.timeline_zoom =
                     (self.edit_state.timeline_zoom * zoom_delta).clamp(1.0_f32, 16.0_f32);
             }
+            Page::Plugins
+                if (self.pixel_lab_state.timeline_zoom - prev_pixel_zoom).abs() <= 1e-6_f32 =>
+            {
+                let snap = self.engine.snapshot();
+                let tl = &snap.project.timeline;
+                let base = tl.total_duration_frames().max(24) as f32;
+                let old_vis =
+                    (base / self.pixel_lab_state.timeline_zoom.max(0.25_f32)).max(12.0_f32);
+                let ph = tl.playhead_frame as f32;
+                let ratio = ((ph - self.pixel_lab_state.timeline_scroll_frames) / old_vis)
+                    .clamp(0.0_f32, 1.0_f32);
+                self.pixel_lab_state.timeline_zoom =
+                    (self.pixel_lab_state.timeline_zoom * zoom_delta).clamp(0.5_f32, 12.0_f32);
+                let new_vis =
+                    (base / self.pixel_lab_state.timeline_zoom.max(0.25_f32)).max(12.0_f32);
+                let max_scroll = (base - new_vis).max(0.0_f32);
+                self.pixel_lab_state.timeline_scroll_frames =
+                    (ph - ratio * new_vis).clamp(0.0_f32, max_scroll);
+            }
             _ => {}
         }
+    }
+
+    fn draw_update_modal(&mut self, ctx: &egui::Context) {
+        if !self.update_state.open {
+            return;
+        }
+        let Some(info) = self.update_state.info.as_ref() else {
+            self.update_state.open = false;
+            return;
+        };
+        let mut open = self.update_state.open;
+        let screen = ctx.screen_rect().size();
+        let modal_w = (screen.x * 0.35_f32).clamp(300.0_f32, 480.0_f32);
+        let modal_h = (screen.y * 0.35_f32).clamp(210.0_f32, 340.0_f32);
+        let mut open_url: Option<String> = None;
+        let mut dismiss = false;
+        egui::Window::new(format!("Update Available — v{}", info.version))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::Vec2::new(modal_w, modal_h))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Current: v{}  →  New: v{}",
+                        env!("CARGO_PKG_VERSION"),
+                        info.version
+                    ))
+                    .monospace()
+                    .size(10.5_f32)
+                    .color(theme::ACCENT_CYAN),
+                );
+                ui.add_space(6.0_f32);
+                ui.label(egui::RichText::new("What's updated / added:").strong());
+                egui::ScrollArea::vertical()
+                    .max_height((modal_h - 115.0_f32).max(70.0_f32))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(&info.notes)
+                                .size(10.5_f32)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                ui.add_space(8.0_f32);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(
+                            egui::RichText::new("Update Now")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .clicked()
+                    {
+                        open_url = Some(info.url.clone());
+                    }
+                    if ui.button("Not Now").clicked() {
+                        dismiss = true;
+                    }
+                });
+                if !self.update_state.status.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&self.update_state.status)
+                            .size(9.5_f32)
+                            .color(theme::ACCENT_GREEN),
+                    );
+                }
+            });
+        if let Some(url) = open_url {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+            self.update_state.status = "Opened release page in browser.".to_owned();
+        }
+        if dismiss {
+            open = false;
+        }
+        self.update_state.open = open;
+    }
+
+    fn draw_report_modal(&mut self, ctx: &egui::Context, snap: &EditorSnapshot) {
+        if !self.report_state.open {
+            return;
+        }
+        if self.report_state.location.is_empty() {
+            self.report_state.location = snap.active_page.label().to_owned();
+        }
+        let mut open = self.report_state.open;
+        let screen = ctx.screen_rect().size();
+        let modal_w = (screen.x * 0.45_f32).clamp(360.0_f32, 640.0_f32);
+        let modal_h = (screen.y * 0.35_f32).clamp(240.0_f32, 380.0_f32);
+        egui::Window::new("Report Issue / Feedback")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::Vec2::new(modal_w, modal_h))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("Submit bugs, crashes, or feedback straight to GitHub Issues.")
+                        .size(11.0_f32)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.add_space(6.0_f32);
+
+                ui.horizontal(|ui| {
+                    ui.label("Type:");
+                    for (idx, lbl, col) in [
+                        (0_u8, "Bug", theme::ACCENT_AMBER),
+                        (1_u8, "Crash", theme::ACCENT_RED),
+                        (2_u8, "Feedback", theme::ACCENT_CYAN),
+                    ] {
+                        let sel = self.report_state.kind == idx;
+                        if ui
+                            .selectable_label(
+                                sel,
+                                egui::RichText::new(lbl).color(if sel {
+                                    col
+                                } else {
+                                    theme::TEXT_PRIMARY
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.report_state.kind = idx;
+                        }
+                    }
+                });
+
+                ui.add_space(4.0_f32);
+                ui.horizontal(|ui| {
+                    ui.label("Where:");
+                    let areas = [
+                        "Media",
+                        "Cut",
+                        "Edit",
+                        "Compose",
+                        "Color",
+                        "Audio",
+                        "Export",
+                        "Pixel Lab",
+                        "Project Manager",
+                        "Playback / Audio Engine",
+                        "Other",
+                    ];
+                    egui::ComboBox::from_id_salt("report_area_combo")
+                        .selected_text(self.report_state.location.as_str())
+                        .show_ui(ui, |ui| {
+                            for area in areas {
+                                ui.selectable_value(
+                                    &mut self.report_state.location,
+                                    area.to_owned(),
+                                    area,
+                                );
+                            }
+                        });
+                });
+
+                ui.add_space(4.0_f32);
+                ui.label("Summary:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.report_state.title)
+                        .hint_text("Short summary of the issue...")
+                        .desired_width(f32::INFINITY),
+                );
+
+                ui.add_space(4.0_f32);
+                ui.label("Description (steps to reproduce, expected vs actual):");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.report_state.description)
+                        .hint_text("Describe what happened and how to reproduce it...")
+                        .desired_rows(5)
+                        .desired_width(f32::INFINITY),
+                );
+
+                let (kind_tag, gh_label) = match self.report_state.kind {
+                    1 => ("Crash", "crash,bug"),
+                    2 => ("Feedback", "enhancement"),
+                    _ => ("Bug", "bug"),
+                };
+                let diag = format!(
+                    "PrismLab v{} | {} ({}) | Page: {} | Timeline: {} fps, {} tracks, {} clips",
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    snap.active_page.label(),
+                    snap.project.timeline.fps,
+                    snap.project.timeline.tracks.len(),
+                    snap.project
+                        .timeline
+                        .tracks
+                        .iter()
+                        .map(|t| t.clips.len())
+                        .sum::<usize>(),
+                );
+                ui.add_space(4.0_f32);
+                ui.label(
+                    egui::RichText::new(format!("Diagnostics: {diag}"))
+                        .monospace()
+                        .size(9.5_f32)
+                        .color(theme::TEXT_MUTED),
+                );
+
+                ui.add_space(8.0_f32);
+                let issue_title = format!(
+                    "[{kind_tag}][{}] {}",
+                    self.report_state.location,
+                    if self.report_state.title.trim().is_empty() {
+                        "Issue report"
+                    } else {
+                        self.report_state.title.trim()
+                    }
+                );
+                let issue_body = format!(
+                    "### Type\n{kind_tag}\n\n### Where\n{}\n\n### Description\n{}\n\n### System Info\n`{diag}`\n",
+                    self.report_state.location,
+                    if self.report_state.description.trim().is_empty() {
+                        "(no description provided)"
+                    } else {
+                        self.report_state.description.trim()
+                    }
+                );
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(
+                            egui::RichText::new("Submit to GitHub Issues")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .clicked()
+                    {
+                        let url = format!(
+                            "https://github.com/varunkumar898/PrismLab/issues/new?title={}&labels={}&body={}",
+                            url_encode_component(&issue_title),
+                            url_encode_component(gh_label),
+                            url_encode_component(&issue_body),
+                        );
+                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                        self.report_state.status =
+                            "Opened pre-filled GitHub issue in your browser.".to_owned();
+                    }
+                    if ui.button("Copy Report").clicked() {
+                        ctx.copy_text(format!("# {issue_title}\n\n{issue_body}"));
+                        self.report_state.status = "Copied report to clipboard.".to_owned();
+                    }
+                });
+                if !self.report_state.status.is_empty() {
+                    ui.add_space(4.0_f32);
+                    ui.label(
+                        egui::RichText::new(&self.report_state.status)
+                            .size(10.0_f32)
+                            .color(theme::ACCENT_GREEN),
+                    );
+                }
+            });
+        self.report_state.open = open;
     }
 
     fn draw_shortcut_modal(&mut self, ctx: &egui::Context) {
@@ -589,6 +1014,7 @@ impl eframe::App for StudioApp {
             let active_zoom = match snap_before.active_page {
                 Page::Cut => self.cut_state.timeline_zoom,
                 Page::Edit => self.edit_state.timeline_zoom,
+                Page::Plugins => self.pixel_lab_state.timeline_zoom,
                 _ => 1.0_f32,
             };
             let zoom_factor = active_zoom.max(1.0_f32).sqrt().clamp(1.0_f32, 4.0_f32);
@@ -603,6 +1029,7 @@ impl eframe::App for StudioApp {
 
         let prev_cut_zoom = self.cut_state.timeline_zoom;
         let prev_edit_zoom = self.edit_state.timeline_zoom;
+        let prev_pixel_zoom = self.pixel_lab_state.timeline_zoom;
 
         egui::CentralPanel::default()
             .frame(
@@ -655,19 +1082,77 @@ impl eframe::App for StudioApp {
                     );
                 }
                 Page::Plugins => {
-                    plugins_page::draw_plugins_page(
-                        ui,
-                        &mut self.engine,
-                        &snap,
-                        &mut self.plugins_state,
-                    );
+                    if self.show_branch_page {
+                        if let Some(action) = branch_page::draw_branch_page(
+                            ui,
+                            &mut self.engine,
+                            &mut self.branch_state,
+                            &snap,
+                            &self.version_book,
+                        ) {
+                            match action {
+                                branch_page::BranchAction::OpenVersion(id) => {
+                                    self.version_book.switch_to(&mut self.engine, &id);
+                                    self.branch_state.status_message =
+                                        self.version_book.status.clone();
+                                    self.show_branch_page = false;
+                                }
+                                branch_page::BranchAction::StartNewVersion(id) => {
+                                    self.version_book.create_from(
+                                        &mut self.engine,
+                                        Some(&id),
+                                        None,
+                                    );
+                                    self.branch_state.status_message =
+                                        self.version_book.status.clone();
+                                    self.show_branch_page = false;
+                                }
+                                branch_page::BranchAction::MergeInto {
+                                    source_id,
+                                    target_id,
+                                } => {
+                                    if let Err(err) = self.version_book.merge_into(
+                                        &mut self.engine,
+                                        &source_id,
+                                        &target_id,
+                                    ) {
+                                        self.branch_state.status_message = err;
+                                    } else {
+                                        self.branch_state.status_message =
+                                            self.version_book.status.clone();
+                                    }
+                                }
+                                branch_page::BranchAction::CopySummary(summary) => {
+                                    ui.ctx().copy_text(summary);
+                                }
+                            }
+                        }
+                    } else {
+                        pixel_lab::draw_pixel_lab_page(
+                            ui,
+                            &mut self.engine,
+                            &snap,
+                            &mut self.pixel_lab_state,
+                            &mut self.version_book,
+                        );
+                    }
                 }
             });
 
-        self.handle_trackpad_zoom(ctx, snap.active_page, prev_cut_zoom, prev_edit_zoom);
+        self.handle_trackpad_zoom(
+            ctx,
+            snap.active_page,
+            prev_cut_zoom,
+            prev_edit_zoom,
+            prev_pixel_zoom,
+        );
 
+        self.version_book.draw_conflict_modal(ctx, &mut self.engine);
+        self.update_state.poll();
         self.draw_shortcut_modal(ctx);
         self.draw_settings_modal(ctx, &snap);
+        self.draw_report_modal(ctx, &snap);
+        self.draw_update_modal(ctx);
 
         if let Some(project_manager::PmAction::OpenProject(entry)) =
             project_manager::draw_project_manager(ctx, &mut self.pm_state)
@@ -684,6 +1169,9 @@ impl eframe::App for StudioApp {
                 let _ = fresh.save_project_atomic(&path);
                 self.engine = fresh;
             }
+            self.version_book = versions::VersionBook::from_snapshot(&self.engine.snapshot());
+            self.branch_state = branch_page::BranchPageState::new();
+            self.show_branch_page = false;
         }
     }
 }

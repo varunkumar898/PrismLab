@@ -1,0 +1,20 @@
+[package]
+name = "nle-vcs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chacha20poly1305 = "0.10"
+aes-gcm = "0.10"
+argon2 = "0.5"
+blake3 = { version = "1.5", features = ["pure"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = { version = "1.8", features = ["derive"] }
+hex = "0.4"
+
+[lints]
+workspace = true

@@ -299,6 +299,10 @@ impl EditorEngine {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         };
         let cached_project = RwLock::new((1, 1, Arc::new(project.clone())));
         let next_id = next_available_id(&project);
@@ -1549,6 +1553,7 @@ impl EditorEngine {
                         self.playback_dropped_frames
                     );
                 }
+                self.playback_accum_secs = 0.0;
                 return true;
             }
             // Fall through to loop or end-of-timeline stop.
@@ -1570,7 +1575,9 @@ impl EditorEngine {
                 self.last_status = "Reached end of timeline".to_owned();
                 return true;
             }
-            return false;
+            // While the background decoder warms up or seeks to the first keyframe,
+            // fall through to smooth wall-clock advancement so pressing Play responds
+            // instantaneously instead of stalling for 2-3 seconds.
         }
         self.playback_accum_secs += elapsed.as_secs_f64().min(0.25);
         let frame_dur = 1.0 / fps;
@@ -3081,6 +3088,91 @@ impl EditorEngine {
         appended
     }
 
+    /// Returns the shared active version identity fields.
+    #[must_use]
+    pub fn active_version_identity(&self) -> (String, String, Option<String>, String) {
+        (
+            self.project.active_version_id.clone(),
+            self.project.active_version_label.clone(),
+            self.project.owner_label.clone(),
+            self.project.host_id.clone(),
+        )
+    }
+
+    /// Switches the shared project to an isolated version timeline snapshot (undoable).
+    pub fn load_version_timeline(
+        &mut self,
+        version_id: &str,
+        label: &str,
+        owner: Option<&str>,
+        host_id: &str,
+        mut timeline: Timeline,
+    ) {
+        self.stop_playback_session();
+        self.playing = false;
+        self.shuttle_speed = 0;
+        let prev = self.project.timeline.clone();
+        let max_frame = timeline.total_duration_frames().max(0);
+        timeline.playhead_frame = timeline.playhead_frame.clamp(0, max_frame);
+        self.project.timeline = timeline;
+        self.project.active_version_id = version_id.to_owned();
+        self.project.active_version_label = label.to_owned();
+        self.project.owner_label = owner
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        if !host_id.trim().is_empty() {
+            self.project.host_id = host_id.trim().to_owned();
+        }
+        self.next_id = self.next_id.max(next_available_id(&self.project));
+        self.selected_clip_id = None;
+        self.history.push(prev);
+        self.preview_cache = None;
+        self.preview_source = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.mark_mutated();
+        self.last_status = format!("Switched to version '{label}'");
+    }
+
+    /// Replaces the current version timeline after a merge while keeping undo history.
+    pub fn replace_timeline_for_merge(&mut self, mut timeline: Timeline) {
+        self.stop_playback_session();
+        self.playing = false;
+        self.shuttle_speed = 0;
+        let prev = self.project.timeline.clone();
+        let max_frame = timeline.total_duration_frames().max(0);
+        timeline.playhead_frame = timeline.playhead_frame.clamp(0, max_frame);
+        self.project.timeline = timeline;
+        self.next_id = self.next_id.max(next_available_id(&self.project));
+        self.selected_clip_id = None;
+        self.history.push(prev);
+        self.preview_cache = None;
+        self.preview_source = None;
+        self.waveform_samples = self.compute_waveform_summary(256);
+        self.mark_mutated();
+    }
+
+    /// Updates the shared active version badge metadata without touching the timeline.
+    pub fn set_active_version_metadata(
+        &mut self,
+        version_id: &str,
+        label: &str,
+        owner: Option<&str>,
+        host_id: &str,
+    ) {
+        self.project.active_version_id = version_id.to_owned();
+        self.project.active_version_label = label.to_owned();
+        self.project.owner_label = owner
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        if !host_id.trim().is_empty() {
+            self.project.host_id = host_id.trim().to_owned();
+        }
+        self.mark_mutated();
+        self.last_status = format!("Active version: {label}");
+    }
+
     /// Exports the current project as pretty-printed JSON.
     pub fn export_project_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(&self.project)
@@ -3480,31 +3572,25 @@ impl EditorEngine {
         let mut original_by_right: HashMap<u64, u64> = HashMap::new();
 
         // If a specific clip is selected and straddles the playhead on an unlocked track,
-        // split ONLY that clip (and its linked A/V partner) instead of cutting every track.
+        // split ONLY that exact selected clip on its own track (never cutting the other track).
         let target_ids: Option<std::collections::HashSet<u64>> =
             self.selected_clip_id.and_then(|sel_id| {
-                let mut sel_clip = None;
-                for track in &self.project.timeline.tracks {
-                    if track.locked {
-                        continue;
-                    }
-                    if let Some(c) = track
-                        .clips
-                        .iter()
-                        .find(|c| c.id == sel_id && ph > c.start_frame && ph < c.end_frame())
-                    {
-                        sel_clip = Some((c.id, c.linked_clip_id));
-                        break;
-                    }
-                }
-                sel_clip.map(|(id, linked)| {
-                    let mut set = std::collections::HashSet::new();
-                    set.insert(id);
-                    if let Some(lid) = linked {
-                        set.insert(lid);
-                    }
-                    set
-                })
+                self.project
+                    .timeline
+                    .tracks
+                    .iter()
+                    .filter(|t| !t.locked)
+                    .find_map(|t| {
+                        t.clips
+                            .iter()
+                            .find(|c| c.id == sel_id && ph > c.start_frame && ph < c.end_frame())
+                            .map(|c| c.id)
+                    })
+                    .map(|id| {
+                        let mut set = std::collections::HashSet::new();
+                        set.insert(id);
+                        set
+                    })
             });
 
         for track in &mut self.project.timeline.tracks {
@@ -3805,6 +3891,10 @@ fn demo_project() -> Project {
         selected_lut: None,
         extra_timelines: Vec::new(),
         active_timeline_idx: 0,
+        active_version_id: "main".to_owned(),
+        active_version_label: "Main".to_owned(),
+        owner_label: None,
+        host_id: "Host".to_owned(),
     }
 }
 

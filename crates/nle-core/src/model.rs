@@ -18,6 +18,7 @@ pub enum Page {
     Fairlight,
     #[serde(alias = "export")]
     Deliver,
+    #[serde(alias = "plugins", alias = "pixellab")]
     Plugins,
 }
 
@@ -43,7 +44,7 @@ impl Page {
             Self::Color => "Color",
             Self::Fairlight => "Audio",
             Self::Deliver => "Export",
-            Self::Plugins => "Plugins",
+            Self::Plugins => "Pixel Lab",
         }
     }
 
@@ -200,6 +201,8 @@ pub enum RetimeProcess {
     Nearest,
     FrameBlend,
     OpticalFlow,
+    /// Frame generation using RIFE-tiny model for motion-based interpolation
+    FrameGeneration,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -942,6 +945,29 @@ pub struct Project {
     pub extra_timelines: Vec<Timeline>,
     #[serde(default)]
     pub active_timeline_idx: usize,
+    /// Shared active version identity. Older projects default cleanly to `main` / `Main`.
+    #[serde(default = "default_active_version_id")]
+    pub active_version_id: String,
+    #[serde(default = "default_active_version_label")]
+    pub active_version_label: String,
+    /// Optional collaborator / owner label attached to the active version.
+    #[serde(default)]
+    pub owner_label: Option<String>,
+    /// Stable host identifier for host-isolated versions and merge attribution.
+    #[serde(default = "default_host_id")]
+    pub host_id: String,
+}
+
+fn default_active_version_id() -> String {
+    "main".to_owned()
+}
+
+fn default_active_version_label() -> String {
+    "Main".to_owned()
+}
+
+fn default_host_id() -> String {
+    "Host".to_owned()
 }
 
 /// Migrates older project schemas forward to [`PROJECT_SCHEMA_VERSION`].
@@ -961,6 +987,17 @@ pub fn migrate_project(project: &mut Project) -> bool {
 }
 
 impl Project {
+    /// Compact global active-version badge, e.g. `v: Main - Host`.
+    #[must_use]
+    pub fn active_version_badge(&self) -> String {
+        let owner = self
+            .owner_label
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(self.host_id.as_str());
+        format!("v: {} \u{00b7} {owner}", self.active_version_label)
+    }
+
     /// Counts how many clips across all timelines (active + extra) reference `asset_id`.
     /// Drives the Media Pool "used" indicator badge.
     #[must_use]
@@ -1295,6 +1332,10 @@ mod tests {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         };
         assert_eq!(project.name, "Test");
         assert!(validate_project(&project).is_ok());
@@ -1533,6 +1574,10 @@ mod tests {
             selected_lut: Some("Rec.709 Linear".to_owned()),
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: Some("Varun".to_owned()),
+            host_id: "Host".to_owned(),
         };
 
         let json = serde_json::to_string(&project)?;
@@ -1589,6 +1634,49 @@ mod tests {
         );
         assert!(legacy.timeline.tracks[0].clips[0].node_graph.is_none());
         assert!(!migrate_project(&mut legacy));
+        // Old project JSON without version fields defaults to Main/Host cleanly.
+        assert_eq!(legacy.active_version_id, "main");
+        assert_eq!(legacy.active_version_label, "Main");
+        assert_eq!(legacy.owner_label, None);
+        assert_eq!(legacy.host_id, "Host");
+        Ok(())
+    }
+
+    #[test]
+    fn active_version_fields_roundtrip_and_serde_default_compat()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Legacy JSON lacking all active-version fields must still deserialize.
+        let legacy_json = r#"{
+            "schema_version": 2,
+            "name": "Legacy No Version",
+            "media_pool": [],
+            "timeline": {
+                "name": "T1", "fps": 24, "playhead_frame": 0,
+                "mark_in": null, "mark_out": null, "tracks": [], "markers": []
+            }
+        }"#;
+        let legacy: Project = serde_json::from_str(legacy_json)?;
+        assert_eq!(legacy.active_version_id, "main");
+        assert_eq!(legacy.active_version_label, "Main");
+        assert_eq!(legacy.owner_label, None);
+        assert_eq!(legacy.host_id, "Host");
+        assert_eq!(legacy.active_version_badge(), "v: Main \u{00b7} Host");
+
+        let mut project = legacy;
+        project.active_version_id = "ver-7".to_owned();
+        project.active_version_label = "Tighten Cuts".to_owned();
+        project.owner_label = Some("Partner".to_owned());
+        project.host_id = "Studio-A".to_owned();
+        let json = serde_json::to_string(&project)?;
+        let back: Project = serde_json::from_str(&json)?;
+        assert_eq!(back.active_version_id, "ver-7");
+        assert_eq!(back.active_version_label, "Tighten Cuts");
+        assert_eq!(back.owner_label.as_deref(), Some("Partner"));
+        assert_eq!(back.host_id, "Studio-A");
+        assert_eq!(
+            back.active_version_badge(),
+            "v: Tighten Cuts \u{00b7} Partner"
+        );
         Ok(())
     }
 

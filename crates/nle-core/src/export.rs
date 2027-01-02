@@ -2210,6 +2210,10 @@ mod tests {
             selected_lut: None,
             extra_timelines: Vec::new(),
             active_timeline_idx: 0,
+            active_version_id: "main".to_owned(),
+            active_version_label: "Main".to_owned(),
+            owner_label: None,
+            host_id: "Host".to_owned(),
         }
     }
 

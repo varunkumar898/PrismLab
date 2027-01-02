@@ -190,7 +190,8 @@ impl Drop for WinAudioOutput {
 
 impl AudioOutput for WinAudioOutput {
     fn write_pcm(&mut self, interleaved_f32: &[f32]) -> Result<usize, AudioError> {
-        let frames_capacity = interleaved_f32.len() / self.bytes_per_frame;
+        let ch = usize::from(self.channels.max(1));
+        let frames_capacity = interleaved_f32.len() / ch;
         if frames_capacity == 0 {
             return Ok(0);
         }
@@ -204,10 +205,7 @@ impl AudioOutput for WinAudioOutput {
         let frames = frames_capacity.min(self.max_frames_per_slot);
         let n_bytes = frames * self.bytes_per_frame;
         let slot = &mut self.slots[idx];
-        for (frame_idx, chunk) in interleaved_f32[..frames * self.bytes_per_frame]
-            .chunks_exact(self.bytes_per_frame)
-            .enumerate()
-        {
+        for (frame_idx, chunk) in interleaved_f32[..frames * ch].chunks_exact(ch).enumerate() {
             let dst = frame_idx * self.bytes_per_frame;
             for (ch_idx, sample) in chunk.iter().enumerate() {
                 let scaled = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
